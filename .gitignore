@@ -1,1 +1,8 @@
 .superpowers/
+.venv/
+runs/*
+!runs/NOTES.md
+__pycache__/
+*.egg-info/
+logs/
+.pytest_cache/
