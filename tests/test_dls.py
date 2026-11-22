@@ -4,7 +4,15 @@ import numpy as np
 import pytest
 
 from conftest import valid_q
-from so101ik.controllers import DQ_MAX, DLSController, run_to_target, within_tolerance
+from so101ik.arm import CONTROL_HZ
+from so101ik.controllers import (
+    MAX_JOINT_SPEED,
+    DLSController,
+    run_to_target,
+    step_limit,
+    task_weights,
+    within_tolerance,
+)
 from so101ik.kinematics import HOME_Q, Target
 from so101ik.sim import SimArm
 
@@ -42,14 +50,52 @@ def test_dls_position_only_holds_still(arm, dls):
     assert np.max(np.linalg.norm(np.diff(log["q_cmd"][-30:], axis=0), axis=1)) < 1e-3
 
 
-def test_dls_step_bounded(arm, dls):
-    """For any pose and target, every joint step is within +/- DQ_MAX."""
+def test_dls_step_bounded(arm):
+    """For any pose, target and speed, both presets keep every joint step within step_limit."""
     rng = np.random.default_rng(2)
+    controllers = [DLSController(arm.kin, preset="tuned"), DLSController(arm.kin, preset="naive")]
     for _ in range(200):
         q = rng.uniform(arm.kin.q_lo, arm.kin.q_hi)
         target = Target(pos=rng.uniform(-0.5, 0.5, 3), pitch=rng.uniform(-3, 3),
-                        roll=rng.uniform(-3, 3), w_pitch=rng.uniform(), w_roll=rng.uniform())
-        assert np.max(np.abs(dls.step(q, q, target))) <= DQ_MAX + 1e-12
+                        roll=rng.uniform(-3, 3), w_pitch=rng.uniform(), w_roll=rng.uniform(),
+                        speed=rng.uniform(0.1, 1.0))
+        for controller in controllers:
+            assert np.max(np.abs(controller.step(q, q, target))) <= step_limit(target) + 1e-12
+
+
+def test_step_limit_follows_speed():
+    """step_limit is speed * MAX_JOINT_SPEED / CONTROL_HZ, and a far target hits it exactly."""
+    target = Target(pos=np.array([0.3, 0.0, 0.1]), speed=0.25)
+    assert np.isclose(step_limit(target), 0.25 * MAX_JOINT_SPEED / CONTROL_HZ)
+    assert np.isclose(Target(pos=np.zeros(3)).speed, 1.0)
+
+
+def test_far_target_moves_at_the_speed_limit(arm, dls):
+    """Far from the goal, the largest joint step equals the speed limit (DLS is speed-capped)."""
+    target = Target(pos=np.array([0.0, 0.25, 0.1]), speed=0.5)
+    dq = dls.step(HOME_Q, HOME_Q, target)
+    assert np.isclose(np.max(np.abs(dq)), step_limit(target))
+
+
+def test_naive_preset_is_pseudo_inverse(arm):
+    """The naive preset is the plain weighted pseudo-inverse step (before the speed cap)."""
+    naive = DLSController(arm.kin, preset="naive")
+    rng = np.random.default_rng(5)
+    q = valid_q(arm, rng)
+    x = arm.kin.task(q)
+    target = Target(pos=x[:3] + 0.0002, pitch=x[3] + 0.001, w_pitch=1.0)  # tiny error: no capping
+    w = task_weights(target)
+    J, e = arm.kin.jacobian(q), arm.kin.pose_error(q, target)
+    expected = np.linalg.pinv(w[:, None] * J) @ (w * naive.gain * e)
+    np.testing.assert_allclose(naive.step(q, q, target), expected, atol=1e-9)
+
+
+def test_naive_chatters_near_singularity(arm):
+    """Documents the classic failure: naive IK on an out-of-reach target never settles."""
+    naive = DLSController(arm.kin, preset="naive")
+    arm.reset(np.zeros(5))
+    log = run_to_target(arm, naive, Target(pos=np.array([1.0, 0.0, 0.2])), ticks=300)
+    assert np.max(np.linalg.norm(np.diff(log["q_cmd"][-60:], axis=0), axis=1)) > 1e-2
 
 
 def test_dls_unreachable_target_bounded(arm, dls):

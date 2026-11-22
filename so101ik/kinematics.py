@@ -73,6 +73,8 @@ class Target:
         roll: Desired roll, radians.
         w_pitch: Weight on the pitch error, 0..1. 0 means "don't care about pitch".
         w_roll: Weight on the roll error, 0..1. 0 means "don't care about roll".
+        speed: Fraction of the maximum joint speed allowed, in (0, 1]. This is the sim-to-real
+            knob: slow moves transfer well, full-speed moves stress the servo model.
     """
 
     pos: np.ndarray
@@ -80,6 +82,7 @@ class Target:
     roll: float = 0.0
     w_pitch: float = 0.0
     w_roll: float = 0.0
+    speed: float = 1.0
 
 
 def wrap(angle):
