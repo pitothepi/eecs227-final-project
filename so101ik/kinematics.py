@@ -58,6 +58,10 @@ PITCH_JOINT = 1
 
 Z_WORLD = np.array([0.0, 0.0, 1.0])
 
+#: A comfortable mid-workspace pose: gripper ~22 cm forward, 15 cm up, tilted 30 deg down.
+#: Used as the starting pose for tests, traces and simulated teleop.
+HOME_Q = np.array([0.0, -1.35, 0.889, 0.961, 0.0])
+
 
 @dataclass(frozen=True)
 class Target:
