@@ -7,7 +7,7 @@ with numpy alone. Each task adds its runtime modules to RUNTIME_MODULES.
 import subprocess
 import sys
 
-RUNTIME_MODULES = ["so101ik.kinematics"]
+RUNTIME_MODULES = ["so101ik.kinematics", "so101ik.arm"]
 HEAVY = ["mujoco", "torch", "gymnasium", "stable_baselines3"]
 
 
