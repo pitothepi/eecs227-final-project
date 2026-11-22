@@ -99,23 +99,27 @@ class SimArm(Arm):
                 return True
         return False
 
-    def set_target_marker(self, target: Target) -> None:
-        """Draw the target in the viewer: a sphere, plus an arrow for pitch if it's weighted.
+    def set_target_marker(
+        self,
+        target: Target,
+        desired_path: np.ndarray | None = None,
+        trail: np.ndarray | None = None,
+    ) -> None:
+        """Draw the target in the viewer: a sphere, an arrow for pitch if it's weighted, and
+        optionally the desired path and the gripper's recent trail as lines.
 
         Does nothing without a viewer.
 
         Args:
             target: The goal to draw.
+            desired_path: Points of the path to follow, shape (N, 3), metres (drawn green).
+            trail: Recent gripper positions, shape (M, 3), metres (drawn blue).
         """
         if self._viewer is None:
             return
         scene = self._viewer.user_scn
         scene.ngeom = 0
-        mujoco.mjv_initGeom(
-            scene.geoms[0], mujoco.mjtGeom.mjGEOM_SPHERE, np.array([MARKER_RADIUS, 0, 0]),
-            np.asarray(target.pos, dtype=float), np.eye(3).flatten(), np.array([1, 0.3, 0.3, 0.6]),
-        )
-        scene.ngeom = 1
+        self._add_geom(scene, mujoco.mjtGeom.mjGEOM_SPHERE, target.pos, [1, 0.3, 0.3, 0.6])
         if target.w_pitch > 0:
             heading = np.arctan2(target.pos[1], target.pos[0])  # approximate arm heading
             direction = np.array([
@@ -123,12 +127,35 @@ class SimArm(Arm):
                 np.cos(target.pitch) * np.sin(heading),
                 np.sin(target.pitch),
             ])
-            mujoco.mjv_connector(
-                scene.geoms[1], mujoco.mjtGeom.mjGEOM_ARROW, 0.004,
-                np.asarray(target.pos, dtype=float), target.pos + ARROW_LENGTH * direction,
-            )
-            scene.geoms[1].rgba[:] = [1, 0.6, 0.2, 0.8]
-            scene.ngeom = 2
+            self._add_line(scene, mujoco.mjtGeom.mjGEOM_ARROW, 0.004, target.pos,
+                           target.pos + ARROW_LENGTH * direction, [1, 0.6, 0.2, 0.8])
+        for points, rgba in ((desired_path, [0.2, 0.9, 0.2, 0.8]), (trail, [0.2, 0.5, 1.0, 1.0])):
+            if points is not None:
+                for a, b in zip(points[:-1], points[1:]):
+                    self._add_line(scene, mujoco.mjtGeom.mjGEOM_LINE, 3.0, a, b, rgba)
+
+    @staticmethod
+    def _add_geom(scene, geom_type, pos, rgba) -> None:
+        """Append a marker sphere to a viewer scene (silently skips if the scene is full)."""
+        if scene.ngeom >= scene.maxgeom:
+            return
+        mujoco.mjv_initGeom(
+            scene.geoms[scene.ngeom], geom_type, np.array([MARKER_RADIUS, 0, 0]),
+            np.asarray(pos, dtype=float), np.eye(3).flatten(), np.array(rgba, dtype=np.float32),
+        )
+        scene.ngeom += 1
+
+    @staticmethod
+    def _add_line(scene, geom_type, width, start, end, rgba) -> None:
+        """Append a line or arrow between two points (silently skips if the scene is full)."""
+        if scene.ngeom >= scene.maxgeom:
+            return
+        geom = scene.geoms[scene.ngeom]
+        mujoco.mjv_initGeom(geom, geom_type, np.zeros(3), np.zeros(3), np.eye(3).flatten(),
+                            np.array(rgba, dtype=np.float32))
+        mujoco.mjv_connector(geom, geom_type, width, np.asarray(start, dtype=float),
+                             np.asarray(end, dtype=float))
+        scene.ngeom += 1
 
     def _sync_viewer(self) -> None:
         """Push the latest state to the viewer window, if one is open."""

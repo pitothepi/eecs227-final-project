@@ -8,12 +8,12 @@ from so101ik.arm import CONTROL_HZ
 from so101ik.controllers import (
     MAX_JOINT_SPEED,
     DLSController,
-    run_to_target,
     step_limit,
     task_weights,
     within_tolerance,
 )
 from so101ik.kinematics import HOME_Q, Target
+from so101ik.loop import run_to_target
 from so101ik.sim import SimArm
 
 

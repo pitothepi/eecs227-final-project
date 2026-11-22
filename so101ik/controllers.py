@@ -25,7 +25,7 @@ from typing import Protocol
 
 import numpy as np
 
-from so101ik.arm import CONTROL_HZ, Arm
+from so101ik.arm import CONTROL_HZ
 from so101ik.kinematics import Kinematics, Target
 
 #: Fastest any joint may move, rad/s, at Target.speed = 1. The STS3215 servo is specced at about
@@ -229,32 +229,3 @@ class DLSController:
     def reset(self) -> None:
         """DLS has no internal state."""
 
-
-def run_to_target(arm: Arm, controller: Controller, target: Target, ticks: int) -> dict:
-    """Run a controller on an arm toward one fixed target (helper for tests and evaluation).
-
-    The command starts at the measured joints, so the arm doesn't jump.
-
-    Args:
-        arm: The arm to drive.
-        controller: The controller to use.
-        target: The goal.
-        ticks: Number of control ticks to run.
-
-    Returns:
-        Dict of arrays, one row per tick: ``"q"`` measured joints (T, 5), ``"q_cmd"`` commanded
-        joints (T, 5), ``"err"`` pose error after the tick (T, 5).
-    """
-    kin = controller.kin
-    controller.reset()
-    q_cmd = arm.read_q()
-    log = {"q": [], "q_cmd": [], "err": []}
-    for _ in range(ticks):
-        q = arm.read_q()
-        q_cmd = apply_dq(q_cmd, controller.step(q, q_cmd, target), kin)
-        arm.write_q_cmd(q_cmd)
-        q_after = arm.read_q()
-        log["q"].append(q_after)
-        log["q_cmd"].append(q_cmd)
-        log["err"].append(kin.pose_error(q_after, target))
-    return {key: np.array(rows) for key, rows in log.items()}
