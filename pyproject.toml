@@ -21,6 +21,7 @@ sim = [
     "torch",
     "tensorboard",
     "matplotlib",
+    "viser==1.1.1",
 ]
 
 [dependency-groups]

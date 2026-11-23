@@ -154,3 +154,49 @@ def test_overhead_scenario_reachable():
             best = min(best, np.linalg.norm(run_to_target(arm, dls, target, 240)["err"][-1][:3]))
 
         assert best < 0.005, f"t={t}: best {1000 * best:.1f} mm"
+
+
+def tilted_plane() -> tuple[np.ndarray, np.ndarray]:
+    """An arbitrary orthonormal pair of in-plane axes (a plane tilted in every direction)."""
+    u = np.array([1.0, 2.0, 0.5])
+    u = u / np.linalg.norm(u)
+    v = np.cross(u, np.array([0.3, -0.2, 1.0]))
+    v = v / np.linalg.norm(v)
+
+    return u, v
+
+
+def test_explicit_default_plane_matches_default():
+    """Passing the facing-the-arm plane explicitly gives exactly the old default shapes."""
+    from so101ik.trajectories import _plane_axes
+
+    plane = _plane_axes(CENTER)
+
+    for make, size in ((circle, 0.05), (square, 0.1)):
+        default = make(CENTER, size, 8.0)
+        explicit = make(CENTER, size, 8.0, plane=plane)
+
+        for t in np.linspace(0, 8, 13):
+            np.testing.assert_array_equal(default(t).pos, explicit(t).pos)
+
+
+def test_shapes_lie_in_an_arbitrary_plane():
+    """With a custom plane, every circle and square point stays in that plane through the center."""
+    u, v = tilted_plane()
+    normal = np.cross(u, v)
+
+    for make, size in ((circle, 0.05), (square, 0.1)):
+        shape = make(CENTER, size, 8.0, plane=(u, v))
+
+        for t in np.linspace(0, 8, 21):
+            assert abs((shape(t).pos - CENTER) @ normal) < 1e-12
+
+
+def test_square_in_arbitrary_plane_keeps_side_length():
+    """A square in a tilted plane still has 4 corners exactly `side` apart."""
+    side, period = 0.08, 8.0
+    shape = square(CENTER, side, period, plane=tilted_plane())
+    corners = [shape(k * period / 4).pos for k in range(4)]
+
+    for k in range(4):
+        assert np.isclose(np.linalg.norm(corners[(k + 1) % 4] - corners[k]), side)

@@ -1,8 +1,9 @@
 """Shapes to trace in the air: functions of time that return a Target.
 
 A trajectory is just ``target_fn(t) -> Target``, where t is seconds since the start. The control
-loop (``loop.py``) asks for the target every tick and the controller chases it. Shapes lie in a
-vertical plane facing the arm: as seen from the base, they go left/right and up/down.
+loop (``loop.py``) asks for the target every tick and the controller chases it. By default,
+shapes lie in a vertical plane facing the arm: as seen from the base, they go left/right and
+up/down. Pass ``plane=(u, v)`` to put them in any other plane (the playground app does this).
 
 Numpy only (runtime-safe).
 
@@ -36,6 +37,10 @@ SCENARIOS = {
 
 TargetFn = Callable[[float], Target]
 
+#: Two orthonormal in-plane directions ``(u, v)``, each shape (3,). A shape's "sideways" runs
+#: along u and its "up" along v. For the default plane, u = the arm's left and v = world up.
+Plane = tuple[np.ndarray, np.ndarray]
+
 
 def _plane_axes(center: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Unit vectors spanning the vertical plane that faces the arm at ``center``.
@@ -62,9 +67,14 @@ def _make_target(pos: np.ndarray, level: bool, speed: float) -> Target:
 
 
 def circle(
-    center: np.ndarray, radius: float, period_s: float, level: bool = False, speed: float = 1.0
+    center: np.ndarray,
+    radius: float,
+    period_s: float,
+    level: bool = False,
+    speed: float = 1.0,
+    plane: Plane | None = None,
 ) -> TargetFn:
-    """A circle in the vertical plane facing the arm, starting at its rightmost point.
+    """A circle, by default in the vertical plane facing the arm, starting at its rightmost point.
 
     Args:
         center: Circle center, shape (3,), metres, base frame.
@@ -72,12 +82,14 @@ def circle(
         period_s: Time for one lap, seconds.
         level: If True, also ask for the gripper to stay level (pitch 0, weight 1).
         speed: Target.speed for every point (fraction of MAX_JOINT_SPEED).
+        plane: In-plane unit directions ``(u, v)``, each shape (3,), orthonormal. None = the
+            vertical plane facing the arm (see ``_plane_axes``).
 
     Returns:
         ``target_fn(t)`` giving the Target at time t seconds.
     """
     center = np.asarray(center, dtype=float)
-    left, up = _plane_axes(center)
+    left, up = plane if plane is not None else _plane_axes(center)
 
     def target_fn(t: float) -> Target:
         angle = 2.0 * np.pi * t / period_s
@@ -89,9 +101,14 @@ def circle(
 
 
 def square(
-    center: np.ndarray, side: float, period_s: float, level: bool = False, speed: float = 1.0
+    center: np.ndarray,
+    side: float,
+    period_s: float,
+    level: bool = False,
+    speed: float = 1.0,
+    plane: Plane | None = None,
 ) -> TargetFn:
-    """A square in the vertical plane facing the arm, traversed at constant speed.
+    """A square, by default in the vertical plane facing the arm, traversed at constant speed.
 
     It starts at the lower-right corner (as seen from the base) and goes up first.
 
@@ -101,12 +118,14 @@ def square(
         period_s: Time for one lap, seconds.
         level: If True, also ask for the gripper to stay level (pitch 0, weight 1).
         speed: Target.speed for every point (fraction of MAX_JOINT_SPEED).
+        plane: In-plane unit directions ``(u, v)``, each shape (3,), orthonormal. None = the
+            vertical plane facing the arm (see ``_plane_axes``).
 
     Returns:
         ``target_fn(t)`` giving the Target at time t seconds.
     """
     center = np.asarray(center, dtype=float)
-    left, up = _plane_axes(center)
+    left, up = plane if plane is not None else _plane_axes(center)
     half = side / 2.0
     corners = [  # counter-clockwise as seen from the base
         center - half * left - half * up,
