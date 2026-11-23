@@ -108,3 +108,38 @@ points). It stays numpy-only.
 exact `export_policy` format (`tests/conftest.py`, `tiny_policy_dir`; one oldest-format, one
 `multi` / `absolute` / squashed), so no torch or real files are needed. The GUI smoke tests
 start a real viser server on a free port, fetch the page, and drive widgets from Python.
+
+## Addendum (2026-11-23): several arms chasing the same goal
+
+**Why:** to compare controllers side by side on exactly the same goal (e.g. tuned DLS vs. a
+policy on the same circle), live.
+
+**What:** the Controller box keeps its dropdown. An **Add arm** button below it adds another
+arm, starting at rest, with its own controller dropdown (defaulting to the first arm's
+choice) in its own box. Each added box has a small red ✕ button that removes that arm. (A ✕
+in the box's corner isn't possible: viser folder headers can't hold buttons.) Up to 4 arms.
+The first arm can't be removed.
+
+**How it's built:**
+- `session.py`: the per-arm state (SimArm, `q_cmd`, controller, trail, flip and speed history)
+  moves into a small `Rig` class. `Session` keeps the shared goal, clock, pause and lock, and
+  a list of rigs. Each tick computes the target once and steps every rig against it. Reset
+  and pause act on all rigs. `add_rig(choice)` / `remove_rig(index)` / `set_controller(index,
+  choice)`; `status()` returns one row per rig; `frame()` returns each rig's geom poses and
+  trail.
+- `gui.py`: all arms are drawn overlaid at the same base (they chase one goal in one place).
+  Arm 1 keeps its MuJoCo colours and the blue trail; added arms are drawn in one solid tint
+  each (orange, purple, teal) at ~45% opacity, with a trail in the same tint. Removing an arm
+  removes its meshes, trail and box. The readout becomes a table with one row per arm:
+  controller, position error, pitch and roll error, flips/s.
+- **Flips/s is now per joint** (total reversals / 5 joints / s), matching the training log's
+  eval `flips_per_s`. Before, it summed all 5 joints, so it read ~5x the eval number.
+
+**Approaches considered:** overlay (chosen) vs. arms side by side with the goal copied into
+each arm's offset frame. Overlay keeps one goal in one place and compares on the very same
+target; side by side would be less cluttered but every goal and path would be drawn N times.
+
+**Tests:** every rig gets the same target each tick; add/remove leaves the other rigs'
+`q_cmd` and arm untouched; reset and pause cover all rigs; the 4-arm limit; arm 1 can't be
+removed; per-rig controller switching; per-joint flips; a GUI smoke test that adds and
+removes an arm.
