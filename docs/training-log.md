@@ -18,6 +18,89 @@ How to read the numbers (full graph-by-graph guide: [tensorboard-guide.md](tenso
 
 ---
 
+## Reference: observations, rewards and actions per run
+
+Kept current: add a row to the run table **before** each launch, and update the definitions
+below whenever a new layout, reward version or action mode is added. Source of truth:
+`so101ik/obs.py`, `so101ik/env.py` (`reward`, `REWARDS`), `so101ik/controllers.py`
+(`action_to_dq`), and each run's `runs/<name>/config.json`.
+
+### Observation layouts (`obs.py`)
+
+Every entry is then normalized by SB3's `VecNormalize` (running mean/std per entry, clipped).
+The joint angles the policy sees carry ±0.005 rad uniform noise (`env.OBS_NOISE`).
+
+| Layout | Size | Contents |
+|---|---|---|
+| `base` | 23 | `q` (5, rad) · `q_cmd − q` (5, rad) · pose error `[dx, dy, dz, dpitch, droll]` (5; m, rad) · `[w_pitch, w_roll, speed]` (3) · `prev_action` (5, the executed action in [−1, 1], i.e. after tanh when squashing) |
+| `fine` | 28 | `base` + `tanh(pos error / 1 cm)` (3) + `tanh(angle error / 0.05 rad)` (2) |
+| `fine_vel` | 33 | `fine` + joint velocity `(q − q_prev) × 30` (5, rad/s) |
+| `multi` | 33 | `fine` + `tanh(pos error / 8 cm)` (3) + `tanh(angle error / 0.25 rad)` (2) |
+
+### Reward versions (`env.py`)
+
+Per tick, with d = position error (m), θ = |pitch error|, |roll error| (rad), w = their
+weights, a = executed action, a_raw = pre-tanh action (= a when not squashing):
+
+```
+r = − ( d / 0.05  +  (0.1 / 0.05) · Σ w·θ )                        coarse: linear, steers from far away
+    + fine_w · ( (1 − tanh(d / 0.01)) + Σ w·(1 − tanh(θ / 0.05)) )   fine: steep in the last cm / few deg
+    + mid_w  · ( (1 − tanh(d / 0.08)) + Σ w·(1 − tanh(θ / 0.25)) )   mid: slope in the few-cm band
+    − 0.05 · ||a_raw||²                                              effort
+    − rate · g(d) · ||a − a_prev||²                                  action rate (thrashing)
+    + bonus · [within 5 mm / 5°]                                     success bonus
+g(d) = 1 − tanh(d / 0.08) if gated (full strength at the target, ~0 beyond 15–20 cm), else 1.
+```
+
+| Version | fine_w | mid_w | rate | gated | bonus |
+|---|---|---|---|---|---|
+| `v1` | 0 | 0 | 0 | – | 1 |
+| `v2` | 1 | 0 | 0.02 | no | 0 |
+| `v3` | 1 | 1 | 0 | – | 0 |
+| `v3_smooth` | 1 | 1 | 0.1 | yes | 0 |
+
+### Action modes (`controllers.action_to_dq`)
+
+MAX_STEP = 3 rad/s ÷ 30 Hz = 0.1 rad; every mode is finally capped at the target's speed limit
+(speed × 0.1 rad per tick).
+
+| Mode | dq per tick |
+|---|---|
+| `relative` | a × speed × 0.1 rad |
+| `absolute` | a × 0.1 rad, capped |
+| `cubic` | a³ × 0.1 rad, capped |
+| `expo` | (0.1·a + 0.9·a³) × 0.1 rad, capped |
+
+Action a: clipped to [−1, 1], or with `squash` a = tanh(a_raw), a_raw ∈ [−raw_bound, raw_bound].
+
+### Runs
+
+Common to all: PPO, MLP 2×256 (separate actor and critic), n_steps 128, batch 4096, 10 epochs,
+lr 3e-4, γ 0.99, λ 0.95, clip 0.2, ent 0. Exploration "Gauss" = SB3's default independent
+per-tick noise; "gSDE" = state-dependent noise redrawn once per rollout (log_std_init −2).
+
+| Run | Reward | Obs | Action mode | Exploration | Squash | Near practice | Raw bound | target_kl | Steps |
+|---|---|---|---|---|---|---|---|---|---|
+| v1 | v1 | base | relative | Gauss | clip | no | – | – | 10M |
+| v2a | v1 | base | relative | Gauss | clip | no | – | – | v1 + 40M |
+| v2b | v2 | base | relative | Gauss | clip | no | – | – | 40M |
+| v3a | v2 | fine | relative | Gauss | clip | no | – | 0.02 | 40M |
+| v3b | v2 | fine_vel | relative | Gauss | clip | no | – | 0.02 | 40M |
+| v4a | v3 | multi | relative | Gauss | clip | no | – | 0.02 | 40M |
+| v4b | v3_smooth | multi | relative | Gauss | clip | no | – | 0.02 | 40M |
+| v5a | v3_smooth | multi | absolute | gSDE | SB3 `squash_output` | no | – | 0.02 | diverged ~5M |
+| v5b | v3_smooth | multi | relative | gSDE | SB3 `squash_output` | no | – | 0.02 | diverged ~8M |
+| v6a | v3_smooth | multi | absolute | gSDE | env tanh | no | 3 | 0.02 | 40M |
+| v6b | v3_smooth | multi | absolute | gSDE | clip | no | – | 0.02 | 40M |
+| v7a | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 53M (OOM) |
+| v7b | v3_smooth | multi | absolute | gSDE | env tanh | no | 3 | 0.02 | v6a + 26M |
+| v8 | v3_smooth | multi | absolute | gSDE | env tanh | yes | 10 | 0.02 | 50M (stopped) |
+| v9 | v3_smooth | multi | cubic | gSDE | env tanh | yes | 10 | 0.02 | 44M (stopped) |
+| v10 | v3_smooth | multi | expo | gSDE | env tanh | yes | 10 | 0.02 | 80M |
+| v7a_rerun | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M |
+
+---
+
 ## v1: baseline
 
 - **Date:** 2026-11-22. **Status:** done.
