@@ -123,6 +123,37 @@ def limit_step(dq: np.ndarray, max_step: float) -> np.ndarray:
     return dq
 
 
+#: How a policy's action a in [-1, 1] becomes a joint step (saved with each exported policy).
+#:   "relative" (v1-v4): dq = a * step_limit(target). a is a fraction of the *current* speed
+#:       limit, so the same small correction needs a 10x bigger action at speed 0.1 than at 1.
+#:   "absolute" (v5a on): dq = a * MAX_STEP, then capped at the speed limit by limit_step, as
+#:       DLS does. a means the same number of radians at every speed.
+ACTION_MODES = ("relative", "absolute")
+
+#: Largest joint step at full speed, radians per tick: the scale of an "absolute" action.
+MAX_STEP = MAX_JOINT_SPEED / CONTROL_HZ
+
+
+def action_to_dq(action: np.ndarray, target: Target, mode: str) -> np.ndarray:
+    """Turn a policy action into a joint step (training env and PolicyController share this).
+
+    Args:
+        action: Policy action, shape (5,), in [-1, 1].
+        target: The goal; its ``speed`` sets the step limit.
+        mode: "relative" or "absolute" (see ACTION_MODES).
+
+    Returns:
+        Joint step dq, shape (5,), radians, with |dq_i| <= step_limit(target).
+    """
+    if mode == "relative":
+        return action * step_limit(target)
+
+    if mode == "absolute":
+        return limit_step(action * MAX_STEP, step_limit(target))
+
+    raise ValueError(f"unknown action mode {mode!r}; expected one of {ACTION_MODES}")
+
+
 def apply_dq(q_cmd: np.ndarray, dq: np.ndarray, kin: Kinematics) -> np.ndarray:
     """Add a joint step to the commanded joints and clip to the joint limits.
 
@@ -257,7 +288,8 @@ class PolicyController:
     Loads the .npz written by ``training.export_policy``: the input normalization statistics and
     the actor's weights. Each tick it builds the same observation the policy saw in training
     (``obs.policy_obs``), normalizes it the same way VecNormalize did, runs the small MLP, and
-    scales the resulting action by the speed limit, exactly like the training env.
+    turns the resulting action into a joint step with ``action_to_dq``, exactly like the
+    training env.
     """
 
     def __init__(self, kin: Kinematics, npz_path: Path):
@@ -281,6 +313,11 @@ class PolicyController:
 
         # Which observation layout it was trained with (older exports: the original "base").
         self.obs_layout = str(data["obs_layout"]) if "obs_layout" in data else "base"
+
+        # How actions become joint steps, and whether the output is tanh-squashed (gSDE runs)
+        # rather than clipped. Older exports: "relative" and clipped.
+        self.action_mode = str(data["action_mode"]) if "action_mode" in data else "relative"
+        self.squash = bool(data["squash"]) if "squash" in data else False
 
         self.prev_action = np.zeros(5, dtype=np.float32)
         self.prev_q = None    # last measured joints (for the velocity input)
@@ -306,9 +343,14 @@ class PolicyController:
 
         # Output layer: linear. This is the mean of the action distribution PPO trained.
         W, b = self.weights[-1]
-        action = W @ x + b
+        mean = W @ x + b
 
-        return np.clip(action, -1.0, 1.0).astype(np.float32)
+        # Squashed policies (gSDE) were trained on tanh(mean + noise), so deploy tanh(mean);
+        # the others had their actions clipped to [-1, 1] by the environment.
+        if self.squash:
+            return np.tanh(mean).astype(np.float32)
+
+        return np.clip(mean, -1.0, 1.0).astype(np.float32)
 
 
     def step(self, q: np.ndarray, q_cmd: np.ndarray, target: Target) -> np.ndarray:
@@ -320,7 +362,7 @@ class PolicyController:
             target: The goal.
 
         Returns:
-            Joint step dq = action * step_limit(target), shape (5,), radians.
+            Joint step, shape (5,), radians (see ``action_to_dq``).
         """
         obs = policy_obs(self.kin, q, q_cmd, target, self.prev_action, self.prev_q, self.obs_layout)
         action = self.act(obs)
@@ -329,7 +371,7 @@ class PolicyController:
         self.prev_q = np.array(q, copy=True)
         self.last_obs = obs
 
-        return action * step_limit(target)
+        return action_to_dq(action, target, self.action_mode)
 
 
     def reset(self) -> None:

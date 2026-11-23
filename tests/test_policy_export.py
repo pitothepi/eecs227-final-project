@@ -3,7 +3,8 @@
 import numpy as np
 import pytest
 
-from so101ik.controllers import PolicyController, make_controller, step_limit
+from so101ik.controllers import (MAX_STEP, PolicyController, action_to_dq, make_controller,
+                                  step_limit)
 from so101ik.env import ReachEnv
 from so101ik.kinematics import HOME_Q, Target
 from so101ik.obs import policy_obs
@@ -126,3 +127,66 @@ def test_policy_controller_feeds_previous_reading(tiny_fine_vel):
     obs = policy_obs(policy.kin, q1, HOME_Q, target, first_action, HOME_Q, "fine_vel")
     np.testing.assert_array_equal(policy.last_obs, obs)
     assert dq.shape == (5,)
+
+
+def test_relative_action_scales_with_speed():
+    """"relative" (v1-v4): dq = action * step_limit, so a = 1 is the current speed limit."""
+    a = np.array([1.0, -0.5, 0.2, 0.0, 0.1])
+    target = Target(pos=np.zeros(3), speed=0.3)
+    np.testing.assert_allclose(action_to_dq(a, target, "relative"), a * step_limit(target))
+
+
+def test_absolute_action_is_fixed_radians_capped_by_speed():
+    """"absolute": small actions mean the same radians at any speed; big ones are capped by
+    the speed limit with their direction kept (like DLS's limit_step)."""
+    small = np.array([0.05, -0.02, 0.0, 0.01, 0.0])
+    for speed in (0.1, 1.0):
+        target = Target(pos=np.zeros(3), speed=speed)
+        np.testing.assert_allclose(action_to_dq(small, target, "absolute"), small * MAX_STEP)
+
+    big = np.array([1.0, 0.5, 0.0, 0.0, 0.0])
+    slow = Target(pos=np.zeros(3), speed=0.3)
+    dq = action_to_dq(big, slow, "absolute")
+    assert np.isclose(np.max(np.abs(dq)), step_limit(slow))
+    np.testing.assert_allclose(dq / np.linalg.norm(dq), big / np.linalg.norm(big))
+
+
+@pytest.fixture(scope="module")
+def tiny_sde(tmp_path_factory):
+    """Like tiny_trained, but with gSDE + tanh-squashed actions and "absolute" action units."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1, obs_layout="multi", action_mode="absolute")
+    model = make_model(venv, sde=True, n_steps=512, batch_size=128, n_epochs=2)
+    model.learn(total_timesteps=1024)
+    path = tmp_path_factory.mktemp("policy") / "tiny_sde.npz"
+    export_policy(model, venv, path)
+    return model, venv, path
+
+
+def test_numpy_policy_matches_sb3_with_sde(tiny_sde):
+    """A gSDE export is tanh-squashed and "absolute", and still equals SB3's deterministic action."""
+    model, venv, path = tiny_sde
+    policy = PolicyController(ReachEnv().sim.kin, path)
+    assert policy.squash and policy.action_mode == "absolute"
+
+    env = ReachEnv(obs_layout="multi", action_mode="absolute")
+    obs, _ = env.reset(seed=0)
+    rng = np.random.default_rng(0)
+    for _ in range(50):
+        expected, _ = model.predict(venv.normalize_obs(obs), deterministic=True)
+        np.testing.assert_allclose(policy.act(obs), expected, atol=1e-5)
+        obs, *_ = env.step(rng.uniform(-1, 1, 5).astype(np.float32))
+
+
+def test_env_and_controller_step_the_same_way(tiny_sde):
+    """In "absolute" mode the env moves q_cmd by exactly what PolicyController.step returns."""
+    _, _, path = tiny_sde
+    env = ReachEnv(obs_noise=0.0, obs_layout="multi", action_mode="absolute")
+    env.reset(seed=3)
+    policy = PolicyController(env.sim.kin, path)
+    q, q_cmd, target = env.sim.read_q(), env.q_cmd.copy(), env.target
+
+    dq = policy.step(q, q_cmd, target)
+    env.step(policy.prev_action)
+
+    np.testing.assert_allclose(env.q_cmd, np.clip(q_cmd + dq, env.sim.kin.q_lo, env.sim.kin.q_hi),
+                               atol=1e-7)

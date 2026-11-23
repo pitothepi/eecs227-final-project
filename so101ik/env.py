@@ -10,8 +10,9 @@ random path (see ``sampling.sample_segment``). Some segments jump to a new targe
 which teaches reaching. Others glide in a straight line, which teaches tracking. The arm is never
 reset between segments, so it learns to start from wherever it happens to be.
 
-**Each step:** the policy outputs an action ``a`` in [-1, 1]^5, scaled to a joint step
-``dq = a * step_limit(target)`` and added to the commanded joints, exactly like the DLS
+**Each step:** the policy outputs an action ``a`` in [-1, 1]^5, turned into a joint step
+``dq`` by ``controllers.action_to_dq`` (scaled by the speed limit, or in fixed radians capped by
+it, depending on ``action_mode``) and added to the commanded joints, exactly like the DLS
 controller. The reward says how well it did on that tick (see ``reward``).
 
 Read next: ``apps/train.py``.
@@ -22,7 +23,7 @@ from dataclasses import dataclass
 import gymnasium as gym
 import numpy as np
 
-from so101ik.controllers import ANGLE_SCALE, apply_dq, step_limit, within_tolerance
+from so101ik.controllers import ANGLE_SCALE, action_to_dq, apply_dq, within_tolerance
 from so101ik.kinematics import Target
 from so101ik.obs import obs_dim, policy_obs
 from so101ik.sampling import Segment, sample_segment, sample_valid_q, segment_target
@@ -154,17 +155,23 @@ class ReachEnv(gym.Env):
     """
 
     def __init__(
-        self, obs_noise: float = OBS_NOISE, reward: str = DEFAULT_REWARD, obs_layout: str = "base"
+        self,
+        obs_noise: float = OBS_NOISE,
+        reward: str = DEFAULT_REWARD,
+        obs_layout: str = "base",
+        action_mode: str = "relative",
     ):
         """Create the environment.
 
         Args:
             obs_noise: Half-width of the uniform noise on observed joint angles, radians.
             reward: Name of the reward version (a key of REWARDS).
-            obs_layout: Observation layout: "base", "fine" or "fine_vel" (see obs.py).
+            obs_layout: Observation layout (see obs.OBS_LAYOUTS).
+            action_mode: "relative" or "absolute" (see controllers.ACTION_MODES).
         """
         self.reward_weights = REWARDS[reward]
         self.obs_layout = obs_layout
+        self.action_mode = action_mode
         self._q_seen_before = None  # the joint reading the policy saw last tick (for velocity)
         self.sim = SimArm()
         self._scratch = SimArm()  # sampling teleports its arm; keep that away from self.sim
@@ -210,8 +217,8 @@ class ReachEnv(gym.Env):
         a = np.clip(np.asarray(action, dtype=np.float32), -1.0, 1.0)
         target = self.target
 
-        # Act exactly like a controller: scale to a joint step, add it to the command, simulate.
-        dq = a * step_limit(target)
+        # Act exactly like a controller: turn into a joint step, add it to the command, simulate.
+        dq = action_to_dq(a, target, self.action_mode)
         self.q_cmd = apply_dq(self.q_cmd, dq, self.sim.kin)
         self.sim.write_q_cmd(self.q_cmd)
 

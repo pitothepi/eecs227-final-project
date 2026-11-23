@@ -30,6 +30,7 @@ from pathlib import Path  # noqa: E402
 import torch  # noqa: E402
 from stable_baselines3.common.callbacks import CallbackList  # noqa: E402
 
+from so101ik.controllers import ACTION_MODES  # noqa: E402
 from so101ik.env import DEFAULT_REWARD, REWARDS  # noqa: E402
 from so101ik.obs import OBS_LAYOUTS  # noqa: E402
 from so101ik.training import (  # noqa: E402
@@ -63,6 +64,11 @@ def parse_args() -> argparse.Namespace:
                    help=f"reward version (default {DEFAULT_REWARD}, or the resumed run's)")
     p.add_argument("--obs", choices=list(OBS_LAYOUTS), default="base",
                    help="observation layout (see so101ik/obs.py); ignored when resuming")
+    p.add_argument("--action-mode", choices=list(ACTION_MODES), default="relative",
+                   help="how actions become joint steps (see controllers.ACTION_MODES); "
+                        "ignored when resuming")
+    p.add_argument("--sde", action="store_true",
+                   help="gSDE exploration + tanh-squashed actions (see training.SDE_POLICY_KWARGS)")
     p.add_argument("--resume", type=Path, default=None,
                    help="continue training a saved run (e.g. runs/v1); --steps are then *extra* steps")
 
@@ -79,12 +85,14 @@ def main() -> None:
                                  reward=args.reward, seed=args.seed, tensorboard_log=str(run_dir))
     else:
         venv = make_vec_env(args.workers, args.envs_per_worker, seed=args.seed,
-                            reward=args.reward or DEFAULT_REWARD, obs_layout=args.obs)
-        model = make_model(venv, tensorboard_log=str(run_dir), device=args.device, seed=args.seed)
+                            reward=args.reward or DEFAULT_REWARD, obs_layout=args.obs,
+                            action_mode=args.action_mode)
+        model = make_model(venv, tensorboard_log=str(run_dir), device=args.device, sde=args.sde,
+                           seed=args.seed)
 
     reward = venv.get_attr("reward_weights")[0]
     print(f"training on {model.device}, {venv.num_envs} envs, obs {venv.get_attr('obs_layout')[0]}, "
-          f"reward {reward}")
+          f"actions {venv.get_attr('action_mode')[0]}, gSDE {model.use_sde}, reward {reward}")
 
     # Callbacks: training-time averages every rollout, and a deterministic benchmark eval
     # every EVAL_EVERY steps (TensorBoard "eval/..." graphs).

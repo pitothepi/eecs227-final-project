@@ -125,7 +125,7 @@ How to read the numbers (full graph-by-graph guide: [tensorboard-guide.md](tenso
 
 ## v4a: second (8 cm) scale in reward and observation
 
-- **Date:** 2026-11-22. **Status:** running.
+- **Date:** 2026-11-22.
 - **Goal:** v3's policies oscillate 2–6 cm from the target (moving ~13 mm/tick), exactly where
   the 1 cm tanh terms are flat (reward 1 − tanh(3.2) ≈ 0.004) and the 1 cm input is saturated
   (≈ 0.996). Give both reward and input a useful slope in that band.
@@ -136,17 +136,96 @@ How to read the numbers (full graph-by-graph guide: [tensorboard-guide.md](tenso
 - **Note:** the tanh terms reward getting *closer on average*; they do not penalize oscillation
   as such. Being convex, they even favour swinging through the target over parking beside it
   at the same mean distance (Jensen). v4b adds an explicit anti-oscillation term.
-- **Results:** (pending)
+- **Status:** finished, 40M.
+- **Results (40M):** eval reached 30%, **held 0%**, median final 25 mm, **flips 28/s (worse
+  than v3)**; square 29 mm, overhead 88 mm RMS. σ stuck at ~0.22; action_change 0.80 (≈3.6 ×
+  the 1.13σ noise floor). Explained variance 0.85, KL ~0.03 (KL-limited, healthy).
+- **Observations:** the wider band did not help. Without any rate penalty, flipping got worse.
+  Negative result: what the policy can see or what the reward asks for was not the bottleneck
+  (see "Diagnosis after v4" below).
 
 ## v4b: as v4a + louder, distance-gated action-rate penalty
 
-- **Date:** 2026-11-22. **Status:** running.
+- **Date:** 2026-11-22.
 - **Goal:** does an anti-oscillation penalty that only applies near the target stop the
   thrashing, without slowing far-away reaching?
 - **Changes vs v4a:** reward `v3_smooth`: action-rate cost 0 → 0.1 (a typical thrash then
   costs ~0.3/tick, comparable to the distance terms instead of ~10× quieter), multiplied by
   1 − tanh(distance / 8 cm) (full at the target, ~0.02 at 20 cm).
 - **Config:** as v4a.
+- **Status:** finished, 40M.
+- **Results (40M):** eval reached 40%, **held 0%**, median final 38 mm, flips 16.7/s; square
+  39 mm, overhead 46 mm RMS. σ 0.20; action_change 0.54 (lower than v4a, but ≈2.7 × noise).
+  Reach benchmark subset (60 problems, home start, eval policy at 32M): speed 0.3 → median
+  18 mm, 11 flips/s; speed 1.0 → 37 mm, 16 flips/s.
+- **Observations:** the rate penalty reduced flipping a little (17 vs 28/s) but did not stop it,
+  and nothing holds. **The oscillation size scales with the speed limit**, i.e. with the
+  largest step, not with anything learned: classic saturated bang-bang. Negative result; see
+  "Diagnosis after v4".
+
+## Diagnosis after v4 (2026-11-22): why reward and input changes didn't help
+
+Four reward/observation variants (v2–v4) all thrash the same way. Probes on v4a/v4b, run with
+the arm placed still at the target (a state training rarely produces, so partly
+out-of-distribution):
+
+- **Saturated outputs at the target.** At 3 mm error, ~50% of the raw (unclipped) action means
+  are past ±1, median |μ| ≈ 1.7 (elbow 77–90%, wrist roll 67–75% when roll isn't weighted).
+  A 1 mm error makes the hand jump ~2 cm sideways. Tuned DLS moves ~0.35× the error per tick,
+  never saturated.
+- **The clip makes the gradient flat.** With μ ≈ 1.7 and σ ≈ 0.2, ~0.1% of samples land inside
+  ±1; all others act identically (clipped to 1), so PPO has no comparison saying "smaller is
+  better". Penalties on the clipped action are equally flat. During travel, "bigger is
+  better" pushes μ out past the edge, and nothing pulls it back: a one-way ratchet. That also
+  explains σ stalling at ~0.2 (clipped noise doesn't matter).
+- **Not the cause:** the noisy sampled action in the rate penalty (squared, so the noise adds a
+  constant 2σ², no bias on the mean); `prev_action` input (explains ≤ 20% of output variance,
+  no "do the opposite" pattern).
+- **Design flaw: action units depend on speed.** dq = a × speed × 0.1 rad, so the same 5 mm
+  correction needs a ≈ 0.15 at speed 1 but ≈ 1.0 at speed 0.1: the network must learn to divide
+  by speed. DLS instead computes dq in radians and caps it (`limit_step`).
+- **Exploration noise > tolerance.** σ 0.2 × 0.1 rad ≈ 6 mm of hand motion per tick, more than
+  the 5 mm window, and it accumulates in q_cmd (random walk). Training almost never sees the
+  arm settled at the target.
+- **Sim servo rings.** A 0.1 rad command step reaches ~50% after 1 tick, overshoots to ~130%
+  on tick 2, settles by tick 4 (all joints). Full-gain per-tick control oscillates on this
+  plant. Unknown whether the real STS3215 does this: check in the Task 7 step-response test
+  and retune the MJCF servo if not.
+- **Checked and fine:** time-limit truncation is bootstrapped (SB3 + our vec env); training
+  and eval use the same sampler and observation code; jump-and-hold segments are 47% of
+  training ticks, and a good controller (tuned DLS) spends ~10% of ticks holding within 5 mm,
+  so holding practice exists.
+- **Parked:** every reward term is cone-shaped at the target (non-zero slope at zero distance),
+  which in theory favours bang-bang; a quadratic shape near zero would favour smooth
+  convergence. Also, `flips_per_s` counts "don't care" joints (e.g. wrist roll when roll isn't
+  weighted), which DLS leaves still.
+- **Proposed v5:** tanh-squashed actions with gSDE (smooth, state-dependent exploration;
+  SB3 `use_sde=True, squash_output=True`) and fixed action units (dq = a × 0.1 rad, then capped
+  by the speed limit as in DLS). Run as a pair, so the action-units change is ablated from the
+  start (user's call): v5a has both, v5b only gSDE + squashing.
+
+## v5a: gSDE + tanh-squashed actions + fixed action units
+
+- **Date:** 2026-11-22.
+- **Goal:** stop the saturated bang-bang (see "Diagnosis after v4"): does a slope past ±1
+  (tanh instead of clip), smooth state-dependent exploration (the arm can settle while
+  exploring), and speed-independent action units let the policy learn to hold still?
+- **Changes vs v4b:** `--sde` (SB3 `use_sde=True`, `squash_output=True`, `log_std_init=-2`,
+  noise matrix redrawn once per 128-tick rollout); `--action-mode absolute` (dq = a × 0.1 rad,
+  then capped at the speed limit by `limit_step`). Reward `v3_smooth`, observation `multi`, as
+  v4b. Fresh network.
+- **Config:** 8 workers × 16 envs, GPU, 40M steps, target_kl 0.02, side by side with v5b.
+- **Reading the graphs:** with gSDE, `train/std` is the mean std of the noise *matrix* entries,
+  not the action noise, so it isn't comparable with v1–v4. Use `env/action_change` (no longer
+  ≈ 1.13σ when noise is smooth) and eval `flips_per_s` for jitter.
+- **Results:** (pending)
+
+## v5b: gSDE + tanh-squashed actions (speed-relative action units)
+
+- **Date:** 2026-11-22.
+- **Goal:** ablation of v5a: how much of any improvement comes from gSDE + squashing alone?
+- **Changes vs v5a:** `--action-mode relative` (dq = a × speed × 0.1 rad, as v1–v4).
+- **Config:** as v5a.
 - **Results:** (pending)
 
 ## Candidate ideas (not scheduled)

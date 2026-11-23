@@ -75,6 +75,22 @@ PPO_KWARGS = {
     "target_kl": 0.02,
 }
 
+#: gSDE settings, used with ``sde=True`` ("generalized State-Dependent Exploration", Raffin et
+#: al., "Smooth Exploration for Robotic RL", 2021). Instead of fresh noise every tick, the
+#: noise is theta @ features(state): the actor's last hidden layer (256 numbers) times a random
+#: matrix theta, redrawn once per rollout (n_steps ticks). So exploration is smooth in time and
+#: the arm can actually settle while exploring (white noise random-walks q_cmd).
+#:   squash_output: the action is tanh(mean + noise) instead of clip(mean + noise). A clipped
+#:       action is flat past +/-1 (every sample acts the same, so PPO gets no signal to shrink a
+#:       saturated mean); tanh keeps a slope. SB3 only allows it together with gSDE.
+#:   log_std_init: starting log of the std of theta's entries (SB3 zoo's usual -2). The action
+#:       noise is that std times the size of the feature vector, so it still starts sizeable.
+#:       Higher = more exploration at the start.
+SDE_POLICY_KWARGS = {
+    "squash_output": True,
+    "log_std_init": -2.0,
+}
+
 #: Where the networks train. "auto" = the GPU if torch can see one, else the CPU. Only the
 #: gradient updates benefit: the physics always runs on the CPU workers.
 DEVICE = "auto"
@@ -101,6 +117,7 @@ def make_vec_env(
     reward: str = DEFAULT_REWARD,
     vecnorm_path: Path | None = None,
     obs_layout: str = "base",
+    action_mode: str = "relative",
 ) -> VecNormalize:
     """Create n_workers x envs_per_worker ReachEnvs, wrapped in VecMonitor and VecNormalize.
 
@@ -111,12 +128,13 @@ def make_vec_env(
         seed: Base random seed (env i gets seed + i).
         reward: Reward version for the environments (a key of env.REWARDS).
         vecnorm_path: Saved normalization statistics to continue from (when resuming), or None.
-        obs_layout: Observation layout for the environments ("base", "fine" or "fine_vel").
+        obs_layout: Observation layout for the environments (see obs.OBS_LAYOUTS).
+        action_mode: How actions become joint steps (see controllers.ACTION_MODES).
 
     Returns:
         The normalized vectorized environment.
     """
-    env_fn = partial(ReachEnv, reward=reward, obs_layout=obs_layout)
+    env_fn = partial(ReachEnv, reward=reward, obs_layout=obs_layout, action_mode=action_mode)
     if n_workers == 1 and envs_per_worker == 1:
         venv = DummyVecEnv([env_fn])
     else:
@@ -135,7 +153,11 @@ def make_vec_env(
 
 
 def make_model(
-    venv: VecNormalize, tensorboard_log: str | None = None, device: str = DEVICE, **overrides
+    venv: VecNormalize,
+    tensorboard_log: str | None = None,
+    device: str = DEVICE,
+    sde: bool = False,
+    **overrides,
 ) -> PPO:
     """Create the PPO learner.
 
@@ -143,17 +165,24 @@ def make_model(
         venv: The (normalized) training environment.
         tensorboard_log: Folder for TensorBoard logs, or None.
         device: Where the networks live and train: "cuda", "cpu", or "auto" (GPU if available).
+        sde: Use gSDE exploration with tanh-squashed actions (see SDE_POLICY_KWARGS) instead of
+            independent per-tick noise with clipped actions.
         **overrides: Replace any of PPO_KWARGS (e.g. n_steps=512 for a quick test).
 
     Returns:
         An untrained PPO model.
     """
     kwargs = {**PPO_KWARGS, **overrides}
+    policy_kwargs = {"net_arch": {"pi": NET_ARCH, "vf": NET_ARCH}}
+
+    if sde:
+        kwargs["use_sde"] = True
+        policy_kwargs.update(SDE_POLICY_KWARGS)
 
     return PPO(
         "MlpPolicy",
         venv,
-        policy_kwargs={"net_arch": {"pi": NET_ARCH, "vf": NET_ARCH}},
+        policy_kwargs=policy_kwargs,
         tensorboard_log=tensorboard_log,
         device=device,
         verbose=0,
@@ -320,7 +349,11 @@ def save_run(model: PPO, venv: VecNormalize, run_dir: Path) -> None:
 
     weights = venv.get_attr("reward_weights")[0]
     reward = next(name for name, w in REWARDS.items() if w == weights)
-    config = {"reward": reward, "obs_layout": venv.get_attr("obs_layout")[0]}
+    config = {
+        "reward": reward,
+        "obs_layout": venv.get_attr("obs_layout")[0],
+        "action_mode": venv.get_attr("action_mode")[0],
+    }
     (run_dir / "config.json").write_text(json.dumps(config))
 
 
@@ -357,7 +390,8 @@ def resume_run(
 
     venv = make_vec_env(n_workers, envs_per_worker, seed=seed, reward=reward,
                         vecnorm_path=run_dir / "vecnorm.pkl",
-                        obs_layout=config.get("obs_layout", "base"))
+                        obs_layout=config.get("obs_layout", "base"),
+                        action_mode=config.get("action_mode", "relative"))
     model = PPO.load(run_dir / "model.zip", env=venv, device=device,
                      tensorboard_log=tensorboard_log)
 
@@ -368,7 +402,8 @@ def export_policy(model: PPO, venv: VecNormalize, path: Path) -> None:
     """Save the actor network and observation normalization as plain numpy arrays.
 
     The actor is ``tanh(W0 x + b0) -> tanh(W1 . + b1) -> W2 . + b2`` (the action mean; at
-    deployment we use the mean, not a random sample).
+    deployment we use the mean, not a random sample). Also saved: the observation layout, the
+    action mode, and whether the output is tanh-squashed (gSDE runs) or clipped.
 
     Args:
         model: The trained PPO model.
@@ -393,5 +428,7 @@ def export_policy(model: PPO, venv: VecNormalize, path: Path) -> None:
         clip_obs=np.array(venv.clip_obs),
         n_layers=np.array(len(layers)),
         obs_layout=np.array(venv.get_attr("obs_layout")[0]),
+        action_mode=np.array(venv.get_attr("action_mode")[0]),
+        squash=np.array(bool(model.policy.squash_output)),
         **arrays,
     )

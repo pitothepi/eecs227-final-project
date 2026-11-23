@@ -63,5 +63,10 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
   regression: the logged value averages only the passes that ran, and early passes have
   less-negative loss than later ones. Healthy. If progress still stalls here, the limit is
   what the policy can see or what the reward asks for, not the optimizer.
+- **Saturated bang-bang** (v1–v4): `std` stops falling around 0.2 while `env/action_change`
+  stays 2.5–4 × the 1.13σ noise floor, and eval `flips_per_s` doesn't drop no matter how the
+  reward changes. The action means sit past ±1, where clipping makes every sample act the
+  same, so neither σ nor the mean gets a learning signal. Confirm by probing raw (unclipped)
+  outputs near the target; see the "Diagnosis after v4" entry in the training log.
 - **Early learning** looks like: `ep_rew` up fast, `explained_variance` past 0.5 within ~1M
   steps, `std` barely moving.
