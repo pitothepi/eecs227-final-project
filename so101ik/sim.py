@@ -10,6 +10,8 @@ Needs the ``sim`` extra (MuJoCo). Linux / WSL2 only.
 Read next: ``controllers.py``.
 """
 
+import time
+
 import mujoco
 import numpy as np
 
@@ -25,6 +27,12 @@ MARKER_RADIUS = 0.01
 
 #: Length of the target's approach-direction arrow in the viewer, metres.
 ARROW_LENGTH = 0.06
+
+#: Viewer keys (GLFW key codes). Space pauses/resumes the control loop; while paused, the right
+#: arrow lets one control tick through. (The viewer's own Pause button doesn't help here: our
+#: code steps the physics, not the viewer.)
+KEY_SPACE = 32
+KEY_RIGHT = 262
 
 
 class SimArm(Arm):
@@ -50,11 +58,15 @@ class SimArm(Arm):
         self._site_id = self.model.site(SITE_NAME).id
         self._base_body = self.model.body("base").id
         self.realtime = viewer
+        self.paused = False
+        self._steps_allowed = 0  # ticks the right arrow has released while paused
         self._viewer = None
         if viewer:
             from mujoco import viewer as mj_viewer  # imported lazily: only needed with a display
 
-            self._viewer = mj_viewer.launch_passive(self.model, self.data)
+            self._viewer = mj_viewer.launch_passive(
+                self.model, self.data, key_callback=self.handle_key
+            )
         self.reset(np.zeros(5))
 
     def reset(self, q: np.ndarray) -> None:
@@ -81,10 +93,37 @@ class SimArm(Arm):
         Args:
             q_cmd: Commanded joint angles, shape (5,), radians. The gripper is held at 0.
         """
+        self._wait_while_paused()
         self.data.ctrl[:5] = q_cmd
         self.data.ctrl[5] = 0.0
         mujoco.mj_step(self.model, self.data, nstep=SUBSTEPS)
         self._sync_viewer()
+
+    def handle_key(self, keycode: int) -> None:
+        """React to a key press in the viewer: space = pause/resume, right arrow = one tick.
+
+        Called by the viewer's own thread, so it only flips flags; ``write_q_cmd`` does the waiting.
+
+        Args:
+            keycode: GLFW key code.
+        """
+        if keycode == KEY_SPACE:
+            self.paused = not self.paused
+            self._steps_allowed = 0
+            print("paused (space: resume, right arrow: one tick)" if self.paused else "resumed")
+        elif keycode == KEY_RIGHT and self.paused:
+            self._steps_allowed += 1
+
+    def _wait_while_paused(self) -> None:
+        """Block until unpaused, a single step is released, or the viewer window is closed."""
+        while self.paused:
+            if self._steps_allowed > 0:
+                self._steps_allowed -= 1
+                return
+            if self._viewer is not None and not self._viewer.is_running():
+                self.paused = False  # window closed: don't hang forever
+                return
+            time.sleep(0.01)
 
     def site_pos(self) -> np.ndarray:
         """Gripper site position according to MuJoCo, shape (3,), metres (for checks/tests)."""

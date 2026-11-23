@@ -1,5 +1,7 @@
 """Tests for shape trajectories and the control loop."""
 
+import time
+
 import numpy as np
 
 from so101ik.arm import CONTROL_HZ
@@ -7,7 +9,7 @@ from so101ik.controllers import DLSController, within_tolerance
 from so101ik.kinematics import HOME_Q
 from so101ik.loop import run_loop, run_to_target
 from so101ik.sim import SimArm
-from so101ik.trajectories import DEFAULT_CENTER, circle, square
+from so101ik.trajectories import DEFAULT_CENTER, DEFAULT_SIZE, circle, square
 
 CENTER = np.array(DEFAULT_CENTER)
 
@@ -54,10 +56,13 @@ def test_level_option_sets_pitch_weight():
 
 
 def test_default_shapes_reachable():
-    """Every point of the default circle and square (level) is reachable by tuned DLS from HOME_Q."""
+    """Every point of the default-size circle and square, level or not, is reachable from HOME_Q."""
     arm = SimArm()
     dls = DLSController(arm.kin)
-    for shape in (circle(CENTER, 0.05, 8.0, level=True), square(CENTER, 0.08, 8.0, level=True)):
+    shapes = [make(CENTER, size, 8.0, level=level)
+              for make, size in ((circle, DEFAULT_SIZE / 2), (square, DEFAULT_SIZE))
+              for level in (True, False)]
+    for shape in shapes:
         for t in np.linspace(0, 8, 16, endpoint=False):
             arm.reset(HOME_Q)
             target = shape(t)
@@ -82,3 +87,31 @@ def test_run_loop_first_command_near_measured():
     arm.reset(HOME_Q)
     rows = run_loop(arm, DLSController(arm.kin), circle(CENTER, 0.05, 8.0), ticks=1)
     assert np.max(np.abs(rows[0]["q_cmd"] - HOME_Q)) <= 3.0 / CONTROL_HZ + 1e-9
+
+
+class StallingArm:
+    """A fake real-time arm whose 3rd write stalls for 0.3 s (like a serial hiccup or a pause)."""
+
+    realtime = True
+
+    def __init__(self):
+        self.write_times = []
+
+    def read_q(self):
+        return HOME_Q.copy()
+
+    def write_q_cmd(self, q_cmd):
+        self.write_times.append(time.perf_counter())
+        if len(self.write_times) == 3:
+            time.sleep(0.3)
+
+    def close(self):
+        pass
+
+
+def test_run_loop_does_not_burst_after_stall():
+    """After a stall, the loop resumes its normal rate instead of racing to catch up."""
+    arm = StallingArm()
+    run_loop(arm, DLSController(SimArm().kin), circle(CENTER, 0.05, 8.0), ticks=10)
+    gaps = np.diff(arm.write_times[3:])  # intervals after the stall
+    assert np.all(gaps > 0.8 / CONTROL_HZ)

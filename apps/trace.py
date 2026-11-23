@@ -5,6 +5,8 @@ Examples (from the repo root)::
     uv run python apps/trace.py --controller tuned --shape square --viewer
     uv run python apps/trace.py --controller naive --shape circle --level --speed 0.3
 
+In the viewer: space pauses/resumes, right arrow steps one tick while paused.
+
 Each run does a 3 s move to the shape's start point (not scored), then follows the shape for
 ``--laps`` laps. It prints RMS tracking errors and writes a CSV plus a PNG plot (desired vs.
 actual path, and error over time) to ``results/``.
@@ -22,7 +24,7 @@ from so101ik.arm import CONTROL_HZ
 from so101ik.controllers import DLSController
 from so101ik.kinematics import HOME_Q
 from so101ik.loop import run_loop
-from so101ik.trajectories import DEFAULT_CENTER, circle, square
+from so101ik.trajectories import DEFAULT_CENTER, DEFAULT_SIZE, circle, square
 
 #: Time allowed to move from wherever the arm is to the shape's start point, seconds.
 APPROACH_S = 3.0
@@ -41,7 +43,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--speed", type=float, default=1.0, help="fraction of max joint speed, (0, 1]")
     p.add_argument("--period", type=float, default=8.0, help="seconds per lap")
     p.add_argument("--laps", type=int, default=2)
-    p.add_argument("--size", type=float, default=0.08, help="square side / circle diameter, m")
+    p.add_argument("--size", type=float, default=DEFAULT_SIZE, help="square side / circle diameter, m")
     p.add_argument("--center", type=float, nargs=3, default=DEFAULT_CENTER, metavar=("X", "Y", "Z"))
     p.add_argument("--viewer", action="store_true", help="show the MuJoCo viewer (sim only)")
     p.add_argument("--out", type=Path, default=None, help="CSV path (default: results/trace_*.csv)")

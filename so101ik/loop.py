@@ -6,6 +6,7 @@ startup and logging behave the same way everywhere:
 * The command starts at the measured joints, so the arm never jumps at startup.
 * With a real-time arm (real robot, or a sim with a viewer), the loop sleeps to hold CONTROL_HZ.
   A headless sim runs as fast as the computer allows.
+* After a stall or a pause it resumes its normal rate (it doesn't race to catch up).
 * Ctrl-C stops the loop cleanly and returns what was logged so far. The caller still closes
   the arm, in a ``finally`` block.
 
@@ -70,10 +71,14 @@ def run_loop(
             if on_tick is not None:
                 on_tick(row)
             if arm.realtime:
-                # Sleep until the next tick is due (skip sleeping if we're running late).
+                # Sleep until the next tick is due. If we fell behind by more than a tick (a
+                # pause, a serial hiccup), restart the schedule from now instead of racing
+                # through the missed ticks to catch up.
                 delay = start + (tick + 1) / CONTROL_HZ - time.perf_counter()
                 if delay > 0:
                     time.sleep(delay)
+                elif delay < -1.0 / CONTROL_HZ:
+                    start = time.perf_counter() - (tick + 1) / CONTROL_HZ
     except KeyboardInterrupt:
         print("\nstopped by Ctrl-C")
     return rows

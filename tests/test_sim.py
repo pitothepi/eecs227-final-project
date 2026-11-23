@@ -1,9 +1,11 @@
 """Tests for SimArm: the MuJoCo-simulated SO-101 behind the common Arm interface."""
 
+import threading
+
 import numpy as np
 
 from so101ik.arm import CONTROL_HZ
-from so101ik.sim import SimArm
+from so101ik.sim import KEY_RIGHT, KEY_SPACE, SimArm
 
 
 def test_hold_position():
@@ -43,3 +45,37 @@ def test_zero_pose_not_in_collision():
     arm = SimArm()
     arm.reset(np.zeros(5))
     assert not arm.in_collision()
+
+
+def _write_in_thread(arm: SimArm) -> threading.Thread:
+    """Start a background thread that sends one command (blocks while the sim is paused)."""
+    thread = threading.Thread(target=arm.write_q_cmd, args=(np.zeros(5),), daemon=True)
+    thread.start()
+    return thread
+
+
+def test_pause_blocks_until_resumed():
+    """Space pauses: write_q_cmd waits until space is pressed again."""
+    arm = SimArm()
+    arm.handle_key(KEY_SPACE)
+    thread = _write_in_thread(arm)
+    thread.join(timeout=0.2)
+    assert thread.is_alive()  # still waiting while paused
+    arm.handle_key(KEY_SPACE)
+    thread.join(timeout=1.0)
+    assert not thread.is_alive()
+
+
+def test_step_key_releases_one_tick():
+    """While paused, the right arrow lets exactly one control tick through."""
+    arm = SimArm()
+    arm.handle_key(KEY_SPACE)
+    arm.handle_key(KEY_RIGHT)
+    first = _write_in_thread(arm)
+    first.join(timeout=1.0)
+    assert not first.is_alive()
+    second = _write_in_thread(arm)
+    second.join(timeout=0.2)
+    assert second.is_alive()
+    arm.handle_key(KEY_SPACE)  # unpause so the thread can finish
+    second.join(timeout=1.0)

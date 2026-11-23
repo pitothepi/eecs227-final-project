@@ -15,9 +15,13 @@ import numpy as np
 
 from so101ik.kinematics import Target
 
-#: Default shape center: 25 cm in front of the base, 20 cm up, metres. Lower than about 15 cm,
-#: the arm can no longer hold the gripper level (pitch 0) this far out.
-DEFAULT_CENTER = (0.25, 0.0, 0.20)
+#: Default shape center: 30 cm in front of the base, 21 cm up, metres. Chosen by a sweep so that
+#: every point of a DEFAULT_SIZE circle and square is reachable, with the gripper level (pitch 0)
+#: or free. Feasible centers for that size span about x 0.28-0.32, z 0.20-0.22.
+DEFAULT_CENTER = (0.30, 0.0, 0.21)
+
+#: Default shape size: square side / circle diameter, metres.
+DEFAULT_SIZE = 0.25
 
 TargetFn = Callable[[float], Target]
 
