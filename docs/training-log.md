@@ -548,6 +548,17 @@ out-of-distribution):
   difference of two forward passes may start out tiny, so early actions are small), tracking
   lag on the moving shapes (no error, no motion, as with DLS), or instability if the learned
   gain gets too high for the servo lag (oscillation around the target rather than parking).
+- **Interim (22M):** ahead of v7a_rerun (same seed) almost throughout: 18M reached 44% vs 10%,
+  20M 42% vs 24%, **22M 60% reached** (best eval of any run), median 26 mm, flips ~15/s vs
+  ~22. Held still 0%. Probe of the 22M export: it **reaches and then leaves**. Over 50
+  problems from home it got within tolerance on 30 (usually in 1–4 s), then spent only 1–5%
+  of the remaining time within tolerance, wandering out to 30–80 mm. Started *exactly on* a
+  reachable target, the 0.2–0.4 mm leftover error grows ~2× every tick or two (e.g. 0.2 →
+  0.3 → 0.4 → 0.6 → 1.5 → 12 mm by tick 10). So the false parking point is gone, but the
+  true one (the target) is **unstable**: near it, mean ≈ gain × error, and the learned gain
+  pushes away. Likely untrained there: near practice spans 0–5 cm, and the ±0.005 rad joint
+  noise in training (~1–2 mm at the hand) means it never saw clean sub-mm errors. Left
+  running: still improving fast.
 - **Results:** (pending)
 
 ## v12: v11 + weighted angle errors in the observation (`multi_w`) — branch `experiments`
