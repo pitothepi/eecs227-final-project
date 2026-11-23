@@ -12,6 +12,9 @@ for EPISODE_TICKS, and scores it:
 * **final errors**: mean over the last HOLD_TICKS ticks.
 * **time to reach**, **joint path length** (total joint travel), **compute time per step**.
 
+Each problem can start from its own random pose (``start="random"``, sometimes awkward) or from
+HOME_Q (``start="home"``). Random starts expose joint-limit traps; home starts measure precision.
+
 Read next: ``apps/eval_reach.py`` (the command-line runner).
 """
 
@@ -23,7 +26,7 @@ import numpy as np
 
 from so101ik.arm import CONTROL_HZ
 from so101ik.controllers import Controller, within_tolerance
-from so101ik.kinematics import Target
+from so101ik.kinematics import HOME_Q, Target
 from so101ik.loop import run_loop
 from so101ik.sampling import sample_target, sample_valid_q
 from so101ik.sim import SimArm
@@ -51,6 +54,13 @@ class Problem:
     q_start: np.ndarray
     target: Target
     mixed: bool
+
+
+#: Kinds of episode start: the problem's own random pose, or the comfortable HOME_Q pose.
+START_POSES = {
+    "random": lambda problem: problem.q_start,
+    "home": lambda problem: HOME_Q,
+}
 
 
 def make_benchmark(n: int, seed: int) -> list[Problem]:
@@ -116,32 +126,38 @@ def run_episode(
     problem: Problem,
     speed: float,
     problem_id: int,
+    start: str = "random",
     on_tick: Callable[[dict], None] | None = None,
 ) -> dict:
     """Run one benchmark problem and score it.
 
     Args:
-        sim: The simulated arm (teleported to the problem's start pose).
+        sim: The simulated arm (teleported to the start pose).
         controller: The controller under test.
         problem: The problem.
         speed: Target.speed to run at, (0, 1].
         problem_id: Index of the problem, copied into the result.
+        start: "random" starts from the problem's own random pose (which can be awkward, e.g.
+            leaning over backwards); "home" starts from HOME_Q. Comparing the two separates
+            "precise but gets stuck from bad starts" from "imprecise".
         on_tick: Optional per-tick callback (e.g. to draw in the viewer).
 
     Returns:
         One result row (see the module docstring for the fields).
     """
     target = replace(problem.target, speed=speed)
-    sim.reset(problem.q_start)
+    q_start = START_POSES[start](problem)
+    sim.reset(q_start)
     rows = run_loop(sim, controller, lambda t: target, EPISODE_TICKS, on_tick)
     err = np.array([row["err"] for row in rows])
     ok = np.array([within_tolerance(e, target) for e in err])
-    q = np.array([problem.q_start] + [row["q"] for row in rows])
+    q = np.array([q_start] + [row["q"] for row in rows])
     final = np.abs(err[-HOLD_TICKS:]).mean(axis=0)
     return {
         "id": problem_id,
         "controller": getattr(controller, "preset", "policy"),
         "speed": speed,
+        "start": start,
         "preset": weight_preset(target),
         "mixed": problem.mixed,
         "reached": bool(ok.any()),

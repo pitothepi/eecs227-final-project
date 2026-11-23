@@ -10,6 +10,7 @@ from so101ik.benchmark import (
     run_episode,
 )
 from so101ik.controllers import DLSController
+from so101ik.kinematics import HOME_Q
 from so101ik.sampling import WEIGHT_CHOICES, sample_target, sample_valid_q
 from so101ik.sim import SimArm
 
@@ -80,3 +81,22 @@ def test_episode_uses_requested_speed():
     row = run_episode(sim, DLSController(sim.kin), problem, speed=0.3, problem_id=0)
     # 8 s at 0.9 rad/s bounds the total motion of the fastest joint; path_len sums all 5 joints.
     assert row["path_len_rad"] <= 5 * 0.3 * 3.0 * EPISODE_TICKS / 30 * 1.2
+
+
+def test_home_start_begins_at_home_pose():
+    """start="home" runs the same target from HOME_Q instead of the problem's random start."""
+    sim = SimArm()
+    problem = make_benchmark(1, seed=6)[0]
+    first_q = []
+    run_episode(sim, DLSController(sim.kin), problem, speed=1.0, problem_id=0, start="home",
+                on_tick=lambda row: first_q.append(row["q_cmd"]) if not first_q else None)
+    assert np.max(np.abs(first_q[0] - HOME_Q)) <= 3.0 / 30 + 1e-9  # one step away from home
+
+
+def test_row_records_start_kind():
+    """Each result row says which kind of start it used."""
+    sim = SimArm()
+    problem = make_benchmark(1, seed=6)[0]
+    for start in ("random", "home"):
+        row = run_episode(sim, DLSController(sim.kin), problem, speed=1.0, problem_id=0, start=start)
+        assert row["start"] == start

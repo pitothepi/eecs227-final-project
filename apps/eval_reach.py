@@ -5,7 +5,8 @@ Examples (from the repo root)::
     uv run python apps/eval_reach.py --controller tuned              # all 500, speeds 0.3 and 1.0
     uv run python apps/eval_reach.py --controller naive --viewer --ids 3 17 42 --speeds 1.0
 
-Headless runs use every CPU core and write ``results/reach_<controller>_s<speed>.csv``. With
+Headless runs use several CPU cores and write ``results/reach_<controller>_<start>_s<speed>.csv``
+(start = "random": the problem's own, sometimes awkward, start pose; "home": HOME_Q). With
 ``--viewer`` the episodes play one by one in real time (space pauses, right arrow steps), the
 arm teleports to each problem's start pose, and each result is printed as it finishes.
 
@@ -43,6 +44,7 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--controller", choices=["naive", "tuned"], default="tuned")
     p.add_argument("--speeds", type=float, nargs="+", default=[0.3, 1.0])
+    p.add_argument("--starts", choices=["random", "home"], nargs="+", default=["random", "home"])
     p.add_argument("--ids", type=int, nargs="+", default=None, help="only these problem ids")
     p.add_argument("--viewer", action="store_true", help="watch episodes in real time")
     p.add_argument("--workers", type=int, default=WORKERS)
@@ -62,20 +64,22 @@ def _init_worker(controller_name: str) -> None:
     _worker["problems"] = load_benchmark()
 
 
-def _run_one(job: tuple[int, float]) -> dict:
-    problem_id, speed = job
+def _run_one(job: tuple[int, float, str]) -> dict:
+    problem_id, speed, start = job
     return run_episode(_worker["sim"], _worker["controller"], _worker["problems"][problem_id],
-                       speed, problem_id)
+                       speed, problem_id, start)
 
 
-def run_parallel(controller_name: str, ids: list[int], speed: float, workers: int) -> list[dict]:
-    """Run the given problems at one speed across worker processes."""
+def run_parallel(
+    controller_name: str, ids: list[int], speed: float, start: str, workers: int
+) -> list[dict]:
+    """Run the given problems at one speed and start kind across worker processes."""
     with Pool(workers, initializer=_init_worker, initargs=(controller_name,)) as pool:
-        return pool.map(_run_one, [(i, speed) for i in ids], chunksize=4)
+        return pool.map(_run_one, [(i, speed, start) for i in ids], chunksize=4)
 
 
 # --- with the viewer -----------------------------------------------------------------------------
-def run_in_viewer(controller_name: str, ids: list[int], speed: float) -> list[dict]:
+def run_in_viewer(controller_name: str, ids: list[int], speed: float, start: str) -> list[dict]:
     """Run problems one at a time in the viewer, drawing the target and the gripper trail."""
     problems = load_benchmark()
     sim = SimArm(viewer=True)
@@ -90,7 +94,8 @@ def run_in_viewer(controller_name: str, ids: list[int], speed: float) -> list[di
                 del trail[:-TRAIL_POINTS]
                 sim.set_target_marker(row["target"], trail=np.array(trail))
 
-            row = run_episode(sim, controller, problems[problem_id], speed, problem_id, on_tick)
+            row = run_episode(sim, controller, problems[problem_id], speed, problem_id, start,
+                              on_tick)
             results.append(row)
             print(f"#{problem_id:3d} {row['preset']:8s} mixed={row['mixed']!s:5s} "
                   f"reached={row['reached']!s:5s} held={row['held']!s:5s} "
@@ -131,14 +136,15 @@ def print_summary(rows: list[dict]) -> None:
 def main() -> None:
     args = parse_args()
     ids = args.ids if args.ids is not None else list(range(len(load_benchmark())))
-    for speed in args.speeds:
-        print(f"\n== {args.controller} DLS, speed {speed}, {len(ids)} problems")
-        if args.viewer:
-            rows = run_in_viewer(args.controller, ids, speed)
-        else:
-            rows = run_parallel(args.controller, ids, speed, args.workers)
-            write_csv(rows, args.out_dir / f"reach_{args.controller}_s{speed}.csv")
-        print_summary(rows)
+    for start in args.starts:
+        for speed in args.speeds:
+            print(f"\n== {args.controller} DLS, {start} start, speed {speed}, {len(ids)} problems")
+            if args.viewer:
+                rows = run_in_viewer(args.controller, ids, speed, start)
+            else:
+                rows = run_parallel(args.controller, ids, speed, start, args.workers)
+                write_csv(rows, args.out_dir / f"reach_{args.controller}_{start}_s{speed}.csv")
+            print_summary(rows)
 
 
 if __name__ == "__main__":
