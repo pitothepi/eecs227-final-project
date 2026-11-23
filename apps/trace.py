@@ -7,8 +7,8 @@ Examples (from the repo root)::
 
 In the viewer: space pauses/resumes, right arrow steps one tick while paused.
 
-Each run does a 3 s move to the shape's start point (not scored), then follows the shape for
-``--laps`` laps. It prints RMS tracking errors and writes a CSV plus a PNG plot (desired vs.
+Each run does a gentle 5 s move to the shape's start point (not scored), then follows the
+shape for ``--laps`` laps. It prints RMS tracking errors and writes a CSV plus a PNG plot (desired vs.
 actual path, and error over time) to ``results/``.
 
 Read next: ``so101ik/loop.py`` (the control loop this app runs).
@@ -16,6 +16,7 @@ Read next: ``so101ik/loop.py`` (the control loop this app runs).
 
 import argparse
 import csv
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -27,7 +28,10 @@ from so101ik.loop import run_loop
 from so101ik.trajectories import DEFAULT_CENTER, DEFAULT_SIZE, circle, square
 
 #: Time allowed to move from wherever the arm is to the shape's start point, seconds.
-APPROACH_S = 3.0
+APPROACH_S = 5.0
+
+#: Speed fraction for that (unscored) approach move: gentle, whatever --speed is.
+APPROACH_SPEED = 0.2
 
 #: How many recent gripper positions the viewer trail shows.
 TRAIL_POINTS = 300
@@ -62,9 +66,7 @@ def make_arm(args: argparse.Namespace):
     """Create the arm. Only the simulator for now; the real arm is added with RealArm."""
     from so101ik.sim import SimArm  # imported here so the real-arm path never needs MuJoCo
 
-    arm = SimArm(viewer=args.viewer)
-    arm.reset(HOME_Q)
-    return arm
+    return SimArm(viewer=args.viewer, q0=HOME_Q)
 
 
 def viewer_callback(arm, shape, period: float):
@@ -152,7 +154,8 @@ def main() -> None:
     controller.kin = arm.kin
     on_tick = viewer_callback(arm, shape, args.period) if args.viewer else None
     try:
-        run_loop(arm, controller, lambda t: shape(0.0), int(APPROACH_S * CONTROL_HZ), on_tick)
+        start = replace(shape(0.0), speed=APPROACH_SPEED)
+        run_loop(arm, controller, lambda t: start, int(APPROACH_S * CONTROL_HZ), on_tick)
         rows = run_loop(arm, controller, shape, int(args.laps * args.period * CONTROL_HZ), on_tick)
     finally:
         arm.close()

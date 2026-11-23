@@ -17,7 +17,7 @@ import numpy as np
 
 from so101ik import SCENE_XML
 from so101ik.arm import CONTROL_HZ, Arm
-from so101ik.kinematics import SITE_NAME, Kinematics, Target
+from so101ik.kinematics import HOME_Q, SITE_NAME, Kinematics, Target
 
 #: Physics steps per control tick. More = more accurate contacts, slower simulation.
 SUBSTEPS = 16
@@ -45,11 +45,13 @@ class SimArm(Arm):
         realtime: True when a viewer is open, so the control loop runs at human speed.
     """
 
-    def __init__(self, viewer: bool = False):
-        """Load the scene and optionally open the interactive viewer.
+    def __init__(self, viewer: bool = False, q0: np.ndarray = HOME_Q):
+        """Load the scene, put the arm at q0, and optionally open the interactive viewer.
 
         Args:
             viewer: Open MuJoCo's passive viewer window (needs a display; WSLg works).
+            q0: Starting joint angles, shape (5,), radians. Set before the viewer opens, so the
+                window never shows a teleport.
         """
         self.model = mujoco.MjModel.from_xml_path(str(SCENE_XML))
         self.model.opt.timestep = 1.0 / (CONTROL_HZ * SUBSTEPS)
@@ -61,13 +63,13 @@ class SimArm(Arm):
         self.paused = False
         self._steps_allowed = 0  # ticks the right arrow has released while paused
         self._viewer = None
+        self.reset(q0)
         if viewer:
             from mujoco import viewer as mj_viewer  # imported lazily: only needed with a display
 
             self._viewer = mj_viewer.launch_passive(
                 self.model, self.data, key_callback=self.handle_key
             )
-        self.reset(np.zeros(5))
 
     def reset(self, q: np.ndarray) -> None:
         """Teleport the arm to joint angles q, at rest, with the servos commanded to hold there.

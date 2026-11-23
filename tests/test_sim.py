@@ -79,3 +79,10 @@ def test_step_key_releases_one_tick():
     assert second.is_alive()
     arm.handle_key(KEY_SPACE)  # unpause so the thread can finish
     second.join(timeout=1.0)
+
+
+def test_starts_at_given_pose():
+    """SimArm(q0=...) starts there, so the viewer never shows a teleport from the zero pose."""
+    q0 = np.array([0.1, -1.0, 0.8, 0.9, 0.2])
+    arm = SimArm(q0=q0)
+    np.testing.assert_array_equal(arm.read_q(), q0)
