@@ -52,6 +52,14 @@ class RewardWeights:
         fine_angle_scale: The same for weighted orientation errors, radians.
         action_rate_cost: Cost per unit of ||a - previous a||^2. Steady motion is free; flipping
             direction every tick (thrashing) is expensive.
+        mid_weight: Weight of a second, wider set of tanh terms (scales mid_pos_scale,
+            mid_angle_scale). Gives a useful slope in the few-cm band where the 1 cm terms are
+            flat (v3's policies oscillated 2-6 cm from the target).
+        mid_pos_scale: Distance scale of the wider position term, metres.
+        mid_angle_scale: Angle scale of the wider orientation terms, radians.
+        gate_action_rate: If True, scale the action-rate penalty by 1 - tanh(distance /
+            mid_pos_scale): full strength at the target, fading to ~0 beyond ~15-20 cm. Fast,
+            steady reaching from far away stays free; flip-flopping near the target is expensive.
     """
 
     pos_scale: float = 0.05
@@ -61,14 +69,22 @@ class RewardWeights:
     fine_pos_scale: float = 0.01
     fine_angle_scale: float = 0.05
     action_rate_cost: float = 0.02
+    mid_weight: float = 0.0
+    mid_pos_scale: float = 0.08
+    mid_angle_scale: float = 0.25
+    gate_action_rate: bool = False
 
 
 #: Named reward versions. "v1" is exactly what policy v1 trained on (linear costs + 5 mm bonus);
 #: v1 learned to reach within a few cm but then thrashed. "v2" swaps the bonus for the smooth
-#: fine-grained terms and adds the action-rate penalty.
+#: fine-grained terms and adds the action-rate penalty. "v3" adds a wider (8 cm) tanh term so the
+#: few-cm band has a slope; "v3_smooth" also makes the action-rate penalty 5x louder, but only near
+#: the target (gated by distance), so fast reaching from far away stays free.
 REWARDS = {
     "v1": RewardWeights(success_bonus=1.0, fine_weight=0.0, action_rate_cost=0.0),
     "v2": RewardWeights(),
+    "v3": RewardWeights(mid_weight=1.0),
+    "v3_smooth": RewardWeights(mid_weight=1.0, action_rate_cost=0.1, gate_action_rate=True),
 }
 
 #: Reward version used unless another is asked for.
@@ -110,13 +126,20 @@ def reward(
     fine = 1.0 - np.tanh(distance / weights.fine_pos_scale)
     fine += float(angle_weights @ (1.0 - np.tanh(angle_errors / weights.fine_angle_scale)))
 
+    # Wider fine terms (only in reward versions that use them).
+    mid = 1.0 - np.tanh(distance / weights.mid_pos_scale)
+    mid += float(angle_weights @ (1.0 - np.tanh(angle_errors / weights.mid_angle_scale)))
+
     # Effort and thrashing.
     effort = weights.action_cost * float(np.sum(np.square(action)))
     thrash = weights.action_rate_cost * float(np.sum(np.square(action - prev_action)))
+    if weights.gate_action_rate:
+        thrash *= 1.0 - np.tanh(distance / weights.mid_pos_scale)  # only near the target
 
     bonus = weights.success_bonus if within_tolerance(err, target) else 0.0
 
-    return float(-coarse + weights.fine_weight * fine - effort - thrash + bonus)
+    return float(-coarse + weights.fine_weight * fine + weights.mid_weight * mid - effort - thrash
+                 + bonus)
 
 
 class ReachEnv(gym.Env):

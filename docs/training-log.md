@@ -116,6 +116,32 @@ How to read the numbers (full graph-by-graph guide: [tensorboard-guide.md](tenso
   (Task 7). If v3a performs about as well in sim, prefer it for the real arm. (Possible
   mitigations if needed: divide by the actual elapsed time, or train with timing noise.)
 
+## v4a: second (8 cm) scale in reward and observation
+
+- **Date:** 2026-11-22. **Status:** queued (launches when v3a/v3b finish).
+- **Goal:** v3's policies oscillate 2–6 cm from the target (moving ~13 mm/tick), exactly where
+  the 1 cm tanh terms are flat (reward 1 − tanh(3.2) ≈ 0.004) and the 1 cm input is saturated
+  (≈ 0.996). Give both reward and input a useful slope in that band.
+- **Changes vs v3a:** reward `v3` (adds 1 − tanh(d / 8 cm) and angle terms at 0.25 rad,
+  weight 1); observation layout `multi` (adds tanh(error / 8 cm), tanh(angle / 0.25 rad)). No
+  velocity input (v3a ≈ v3b, and it avoids the real-arm timing risk).
+- **Config:** 8 workers × 16 envs, GPU, 40M steps, target_kl 0.02, side by side with v4b.
+- **Note:** the tanh terms reward getting *closer on average*; they do not penalize oscillation
+  as such. Being convex, they even favour swinging through the target over parking beside it
+  at the same mean distance (Jensen). v4b adds an explicit anti-oscillation term.
+- **Results:** (pending)
+
+## v4b: as v4a + louder, distance-gated action-rate penalty
+
+- **Date:** 2026-11-22. **Status:** queued.
+- **Goal:** does an anti-oscillation penalty that only applies near the target stop the
+  thrashing, without slowing far-away reaching?
+- **Changes vs v4a:** reward `v3_smooth`: action-rate cost 0.02 → 0.1 (a typical thrash then
+  costs ~0.3/tick, comparable to the distance terms instead of ~10× quieter), multiplied by
+  1 − tanh(distance / 8 cm) (full at the target, ~0.02 at 20 cm).
+- **Config:** as v4a.
+- **Results:** (pending)
+
 ## Candidate ideas (not scheduled)
 
 - **Log-magnitude error input** (user idea, 2026-11-22): instead of (or alongside) the fine

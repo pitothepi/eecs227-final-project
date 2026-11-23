@@ -5,11 +5,13 @@ This one function is used both during training (``env.py``) and at runtime on th
 inputs, in the same order, in both places. A mismatch here is the classic silent sim-to-real
 bug.
 
-There are three named layouts (the one a policy was trained with is saved alongside it):
+There are four named layouts (the one a policy was trained with is saved alongside it):
 
 * ``base`` (23 numbers): joints, command gap, pose error, weights/speed, previous action.
 * ``fine`` (28): base + a magnified view of the pose error near the target (as in PolicyIK).
 * ``fine_vel`` (33): fine + joint velocity.
+* ``multi`` (33): fine + a second, wider magnified view (8 cm), so the 2–6 cm band where v3
+  oscillated is visible too (the 1 cm channel is saturated there).
 
 Numpy only (runtime-safe).
 
@@ -22,7 +24,7 @@ from so101ik.arm import CONTROL_HZ
 from so101ik.kinematics import Kinematics, Target
 
 #: Observation layouts, in order of how much they add (see the module docstring).
-OBS_LAYOUTS = ("base", "fine", "fine_vel")
+OBS_LAYOUTS = ("base", "fine", "fine_vel", "multi")
 
 #: Position error at which the fine channel reaches tanh(1) ~ 0.76, metres. The fine channel is
 #: steep inside ~1 cm and saturates beyond. Smaller = sharper close in, blind sooner.
@@ -31,10 +33,15 @@ FINE_POS_SCALE = 0.01
 #: The same for the pitch/roll errors, radians (~3 degrees).
 FINE_ANGLE_SCALE = 0.05
 
+#: Scales of the wider "multi" channel: position (m) and angles (rad, ~15 degrees). v3's policies
+#: oscillated 2-6 cm from the target, where the 1 cm channel reads a constant ~1.
+MID_POS_SCALE = 0.08
+MID_ANGLE_SCALE = 0.25
+
 
 def obs_dim(layout: str) -> int:
-    """Length of the observation vector for a layout ("base", "fine" or "fine_vel")."""
-    return {"base": 23, "fine": 28, "fine_vel": 33}[layout]
+    """Length of the observation vector for a layout ("base", "fine", "fine_vel" or "multi")."""
+    return {"base": 23, "fine": 28, "fine_vel": 33, "multi": 33}[layout]
 
 
 def policy_obs(
@@ -76,7 +83,7 @@ def policy_obs(
         prev_action: Previous policy action, shape (5,), in [-1, 1] (dq / step_limit).
         q_prev: Measured joint angles one tick earlier, shape (5,), radians (None = same as q,
             i.e. zero velocity; only used by "fine_vel").
-        layout: "base", "fine" or "fine_vel".
+        layout: "base", "fine", "fine_vel" or "multi".
 
     Returns:
         Observation, shape (obs_dim(layout),), float32.
@@ -90,9 +97,13 @@ def policy_obs(
         prev_action,
     ]
 
-    if layout in ("fine", "fine_vel"):
+    if layout in ("fine", "fine_vel", "multi"):
         parts.append(np.tanh(error[:3] / FINE_POS_SCALE))
         parts.append(np.tanh(error[3:] / FINE_ANGLE_SCALE))
+
+    if layout == "multi":
+        parts.append(np.tanh(error[:3] / MID_POS_SCALE))
+        parts.append(np.tanh(error[3:] / MID_ANGLE_SCALE))
 
     if layout == "fine_vel":
         previous = q if q_prev is None else q_prev

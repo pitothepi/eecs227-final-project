@@ -224,3 +224,31 @@ def test_fine_vel_obs_matches_policy_obs():
     q1 = env.sim.read_q()
     expected = policy_obs(env.sim.kin, q1, env.q_cmd, env.target, action, q0, "fine_vel")
     np.testing.assert_allclose(obs, expected, atol=1e-5)
+
+
+def test_v3_reward_has_slope_in_the_oscillation_band():
+    """Reward "v3" adds an 8 cm tanh term, so moving from 4 cm to 2 cm earns clearly more than in
+    "v2" (whose 1 cm term is flat out there)."""
+    target = Target(pos=np.zeros(3))
+
+    def gain(weights):
+        at_4cm = reward(np.array([0.04, 0, 0, 0, 0]), target, ZERO, ZERO, weights)
+        at_2cm = reward(np.array([0.02, 0, 0, 0, 0]), target, ZERO, ZERO, weights)
+        return at_2cm - at_4cm
+
+    assert gain(REWARDS["v3"]) > gain(REWARDS["v2"]) + 0.2
+
+
+def test_v3_smooth_penalizes_flipping_only_near_the_target():
+    """"v3_smooth" charges 5x more for flipping near the target, but almost nothing far away
+    (its action-rate penalty is gated by 1 - tanh(distance / 8 cm)): reach fast, settle calmly."""
+    target = Target(pos=np.zeros(3))
+    a = np.full(5, 0.5)
+
+    def flip_cost(distance, weights):
+        err = np.array([distance, 0, 0, 0, 0])
+        return reward(err, target, a, a, weights) - reward(err, target, a, -a, weights)
+
+    v3, smooth = REWARDS["v3"], REWARDS["v3_smooth"]
+    assert flip_cost(0.0, smooth) > 4.9 * flip_cost(0.0, v3)    # near: ~5x louder than v3
+    assert flip_cost(0.30, smooth) < 0.01 * flip_cost(0.0, smooth)  # 30 cm away: nearly free

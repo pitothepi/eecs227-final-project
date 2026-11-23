@@ -4,7 +4,7 @@ import numpy as np
 
 from so101ik.arm import CONTROL_HZ
 from so101ik.kinematics import HOME_Q, Kinematics, Target
-from so101ik.obs import FINE_POS_SCALE, OBS_LAYOUTS, obs_dim, policy_obs
+from so101ik.obs import FINE_POS_SCALE, MID_POS_SCALE, OBS_LAYOUTS, obs_dim, policy_obs
 
 KIN = Kinematics()
 ZERO = np.zeros(5)
@@ -15,6 +15,7 @@ def test_obs_dims():
     assert obs_dim("base") == 23
     assert obs_dim("fine") == 28
     assert obs_dim("fine_vel") == 33
+    assert obs_dim("multi") == 33
     for layout in OBS_LAYOUTS:
         obs = policy_obs(KIN, HOME_Q, HOME_Q, Target(pos=np.ones(3)), ZERO, HOME_Q, layout)
         assert obs.shape == (obs_dim(layout),)
@@ -52,3 +53,13 @@ def test_velocity_channel_is_finite_difference():
     q_prev = HOME_Q - np.array([0.01, 0.0, -0.02, 0.0, 0.005])
     obs = policy_obs(KIN, HOME_Q, HOME_Q, Target(pos=np.ones(3)), ZERO, q_prev, "fine_vel")
     np.testing.assert_allclose(obs[28:33], (HOME_Q - q_prev) * CONTROL_HZ, atol=1e-5)
+
+
+def test_multi_layout_adds_a_wider_scale():
+    """"multi" = "fine" + tanh(error / 8 cm): a 3 cm error is ~0.995 in the 1 cm channel (blind)
+    but ~0.36 in the 8 cm one, so the 2-6 cm oscillation band is visible."""
+    target = Target(pos=KIN.task(HOME_Q)[:3] + np.array([0.03, 0.0, 0.0]))
+    obs = policy_obs(KIN, HOME_Q, HOME_Q, target, ZERO, HOME_Q, "multi")
+    np.testing.assert_array_equal(obs[:28], policy_obs(KIN, HOME_Q, HOME_Q, target, ZERO, HOME_Q, "fine"))
+    assert np.isclose(obs[28], np.tanh(0.03 / MID_POS_SCALE), atol=1e-6)
+    assert obs[23] > 0.99  # the 1 cm channel is saturated at 3 cm
