@@ -5,6 +5,7 @@ Examples (from the repo root)::
     uv run python apps/trace.py --controller tuned --shape square --viewer
     uv run python apps/trace.py --controller naive --shape circle --level --speed 0.3
     uv run python apps/trace.py --controller tuned --shape circle --scenario overhead --viewer
+    uv run python apps/trace.py --controller policy --policy policies/v1.npz --viewer
 
 In the viewer: space pauses/resumes, right arrow steps one tick while paused.
 
@@ -22,7 +23,7 @@ from pathlib import Path
 import numpy as np
 
 from so101ik.arm import CONTROL_HZ
-from so101ik.controllers import DLSController
+from so101ik.controllers import CONTROLLER_NAMES, make_controller
 from so101ik.kinematics import HOME_Q
 from so101ik.loop import run_loop
 from so101ik.trajectories import SCENARIOS, circle, square
@@ -38,7 +39,9 @@ def parse_args() -> argparse.Namespace:
     """Command-line options."""
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--arm", choices=["sim"], default="sim")
-    p.add_argument("--controller", choices=["naive", "tuned"], default="tuned")
+    p.add_argument("--controller", choices=CONTROLLER_NAMES, default="tuned")
+    p.add_argument("--policy", type=Path, default=Path("policies/v1.npz"),
+                   help="exported policy for --controller policy")
     p.add_argument("--shape", choices=["circle", "square"], default="square")
     p.add_argument("--level", action="store_true", help="also keep the gripper level (pitch 0)")
     p.add_argument("--speed", type=float, default=1.0, help="fraction of max joint speed, (0, 1]")
@@ -58,6 +61,11 @@ def parse_args() -> argparse.Namespace:
     args.center = args.center if args.center is not None else list(scenario["center"])
     args.size = args.size if args.size is not None else scenario["size"]
     return args
+
+
+def controller_label(args: argparse.Namespace) -> str:
+    """Short name for plots and files: "naive", "tuned", or "policy-<run>"."""
+    return f"policy-{args.policy.stem}" if args.controller == "policy" else args.controller
 
 
 def make_shape(args: argparse.Namespace):
@@ -145,7 +153,7 @@ def save_plot(rows: list[dict], args: argparse.Namespace, stats: dict, path: Pat
         ax_err.plot(t, np.rad2deg(np.abs(err[:, 3])), color="tab:orange", label="|pitch| (deg)")
     ax_err.set(xlabel="time (s)", ylabel="error", title="tracking error")
     ax_err.legend()
-    fig.suptitle(f"{args.controller} DLS, {args.shape}{' (level)' if args.level else ''}, "
+    fig.suptitle(f"{controller_label(args)}, {args.shape}{' (level)' if args.level else ''}, "
                  f"speed {args.speed}, {args.period:g} s/lap: RMS {stats['rms_pos_mm']:.1f} mm")
     fig.tight_layout()
     fig.savefig(path, dpi=120)
@@ -155,9 +163,9 @@ def save_plot(rows: list[dict], args: argparse.Namespace, stats: dict, path: Pat
 def main() -> None:
     args = parse_args()
     shape = make_shape(args)
-    controller = DLSController(None, preset=args.controller)
     arm = make_arm(args)
-    controller.kin = arm.kin
+    policy_path = args.policy if args.controller == "policy" else None
+    controller = make_controller(args.controller, arm.kin, policy_path)
     on_tick = viewer_callback(arm, shape, args.period) if args.viewer else None
     try:
         run_loop(arm, controller, lambda t: shape(0.0), int(APPROACH_S * CONTROL_HZ), on_tick)
@@ -168,7 +176,7 @@ def main() -> None:
     stats = summarize(rows, args.level)
     print(", ".join(f"{k} {v:.2f}" for k, v in stats.items()))
     scenario = "" if args.scenario == "default" else f"_{args.scenario}"
-    name = f"trace_{args.arm}_{args.controller}_{args.shape}{scenario}{'_level' if args.level else ''}"
+    name = f"trace_{args.arm}_{controller_label(args)}_{args.shape}{scenario}{'_level' if args.level else ''}"
     csv_path = args.out or Path("results") / f"{name}.csv"
     write_csv(rows, csv_path)
     save_plot(rows, args, stats, csv_path.with_suffix(".png"))

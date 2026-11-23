@@ -4,6 +4,7 @@ Examples (from the repo root)::
 
     uv run python apps/eval_reach.py --controller tuned              # all 500, speeds 0.3 and 1.0
     uv run python apps/eval_reach.py --controller naive --viewer --ids 3 17 42 --speeds 1.0
+    uv run python apps/eval_reach.py --controller policy --policy policies/v1.npz
 
 Headless runs use several CPU cores and write ``results/reach_<controller>_<start>_s<speed>.csv``
 (start = "random": the problem's own, sometimes awkward, start pose; "home": HOME_Q). With
@@ -28,7 +29,7 @@ from pathlib import Path
 import numpy as np  # noqa: E402
 
 from so101ik.benchmark import load_benchmark, run_episode  # noqa: E402
-from so101ik.controllers import DLSController  # noqa: E402
+from so101ik.controllers import CONTROLLER_NAMES, make_controller  # noqa: E402
 from so101ik.sim import SimArm  # noqa: E402
 
 #: Gripper trail length shown in the viewer, ticks.
@@ -42,7 +43,9 @@ WORKERS = min(8, os.cpu_count() or 1)
 def parse_args() -> argparse.Namespace:
     """Command-line options."""
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    p.add_argument("--controller", choices=["naive", "tuned"], default="tuned")
+    p.add_argument("--controller", choices=CONTROLLER_NAMES, default="tuned")
+    p.add_argument("--policy", type=Path, default=Path("policies/v1.npz"),
+                   help="exported policy for --controller policy")
     p.add_argument("--speeds", type=float, nargs="+", default=[0.3, 1.0])
     p.add_argument("--starts", choices=["random", "home"], nargs="+", default=["random", "home"])
     p.add_argument("--ids", type=int, nargs="+", default=None, help="only these problem ids")
@@ -57,10 +60,10 @@ def parse_args() -> argparse.Namespace:
 _worker = {}
 
 
-def _init_worker(controller_name: str) -> None:
+def _init_worker(controller_name: str, policy_path: Path | None) -> None:
     sim = SimArm()
     _worker["sim"] = sim
-    _worker["controller"] = DLSController(sim.kin, preset=controller_name)
+    _worker["controller"] = make_controller(controller_name, sim.kin, policy_path)
     _worker["problems"] = load_benchmark()
 
 
@@ -71,19 +74,22 @@ def _run_one(job: tuple[int, float, str]) -> dict:
 
 
 def run_parallel(
-    controller_name: str, ids: list[int], speed: float, start: str, workers: int
+    controller_name: str, policy_path: Path | None, ids: list[int], speed: float, start: str,
+    workers: int,
 ) -> list[dict]:
     """Run the given problems at one speed and start kind across worker processes."""
-    with Pool(workers, initializer=_init_worker, initargs=(controller_name,)) as pool:
+    with Pool(workers, initializer=_init_worker, initargs=(controller_name, policy_path)) as pool:
         return pool.map(_run_one, [(i, speed, start) for i in ids], chunksize=4)
 
 
 # --- with the viewer -----------------------------------------------------------------------------
-def run_in_viewer(controller_name: str, ids: list[int], speed: float, start: str) -> list[dict]:
+def run_in_viewer(
+    controller_name: str, policy_path: Path | None, ids: list[int], speed: float, start: str
+) -> list[dict]:
     """Run problems one at a time in the viewer, drawing the target and the gripper trail."""
     problems = load_benchmark()
     sim = SimArm(viewer=True)
-    controller = DLSController(sim.kin, preset=controller_name)
+    controller = make_controller(controller_name, sim.kin, policy_path)
     results = []
     try:
         for problem_id in ids:
@@ -136,14 +142,16 @@ def print_summary(rows: list[dict]) -> None:
 def main() -> None:
     args = parse_args()
     ids = args.ids if args.ids is not None else list(range(len(load_benchmark())))
+    policy_path = args.policy if args.controller == "policy" else None
+    label = f"policy-{args.policy.stem}" if policy_path else args.controller
     for start in args.starts:
         for speed in args.speeds:
-            print(f"\n== {args.controller} DLS, {start} start, speed {speed}, {len(ids)} problems")
+            print(f"\n== {label}, {start} start, speed {speed}, {len(ids)} problems")
             if args.viewer:
-                rows = run_in_viewer(args.controller, ids, speed, start)
+                rows = run_in_viewer(args.controller, policy_path, ids, speed, start)
             else:
-                rows = run_parallel(args.controller, ids, speed, start, args.workers)
-                write_csv(rows, args.out_dir / f"reach_{args.controller}_{start}_s{speed}.csv")
+                rows = run_parallel(args.controller, policy_path, ids, speed, start, args.workers)
+                write_csv(rows, args.out_dir / f"reach_{label}_{start}_s{speed}.csv")
             print_summary(rows)
 
 

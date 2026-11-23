@@ -5,7 +5,7 @@ them freely:
 
 * ``DLSController(preset="naive")``: plain Jacobian pseudo-inverse IK, as taught in class.
 * ``DLSController(preset="tuned")``: damped least squares with error clamping (robust version).
-* ``PolicyController``: the PPO-trained neural network, run in numpy (added in a later task).
+* ``PolicyController``: the PPO-trained neural network, run in numpy (no torch needed).
 
 How a controller is used, every tick of the control loop::
 
@@ -21,12 +21,14 @@ term of a PID controller.
 Read next: ``loop.py`` (the control loop) and ``obs.py`` / ``env.py`` (the RL side).
 """
 
+from pathlib import Path
 from typing import Protocol
 
 import numpy as np
 
 from so101ik.arm import CONTROL_HZ
 from so101ik.kinematics import Kinematics, Target
+from so101ik.obs import policy_obs
 
 #: Fastest any joint may move, rad/s, at Target.speed = 1. The STS3215 servo is specced at about
 #: 4.7 rad/s with no load. 3.0 leaves headroom for gravity load. Larger = faster moves but a
@@ -229,3 +231,87 @@ class DLSController:
     def reset(self) -> None:
         """DLS has no internal state."""
 
+
+
+class PolicyController:
+    """The trained PPO policy, run with numpy only (no torch), behind the Controller interface.
+
+    Loads the .npz written by ``training.export_policy``: the input normalization statistics and
+    the actor's weights. Each tick it builds the same observation the policy saw in training
+    (``obs.policy_obs``), normalizes it the same way VecNormalize did, runs the small MLP, and
+    scales the resulting action by the speed limit, exactly like the training env.
+    """
+
+    def __init__(self, kin: Kinematics, npz_path: Path):
+        """Load an exported policy.
+
+        Args:
+            kin: Robot kinematics.
+            npz_path: Path to the exported .npz.
+        """
+        self.kin = kin
+        data = np.load(npz_path)
+        self.obs_mean = data["obs_mean"]
+        self.obs_std = np.sqrt(data["obs_var"] + float(data["epsilon"]))
+        self.clip_obs = float(data["clip_obs"])
+        self.weights = [(data[f"W{i}"], data[f"b{i}"]) for i in range(int(data["n_layers"]))]
+        self.prev_action = np.zeros(5, dtype=np.float32)
+
+    def act(self, obs: np.ndarray) -> np.ndarray:
+        """Run the network on a raw (unnormalized) observation.
+
+        Args:
+            obs: Observation from ``policy_obs``, shape (OBS_DIM,).
+
+        Returns:
+            Action, shape (5,), in [-1, 1].
+        """
+        x = np.clip((obs - self.obs_mean) / self.obs_std, -self.clip_obs, self.clip_obs)
+        for W, b in self.weights[:-1]:
+            x = np.tanh(W @ x + b)  # hidden layers
+        W, b = self.weights[-1]
+        return np.clip(W @ x + b, -1.0, 1.0).astype(np.float32)  # output layer: action mean
+
+    def step(self, q: np.ndarray, q_cmd: np.ndarray, target: Target) -> np.ndarray:
+        """Compute this tick's joint step.
+
+        Args:
+            q: Measured joint angles, shape (5,), radians.
+            q_cmd: Commanded joint angles, shape (5,), radians.
+            target: The goal.
+
+        Returns:
+            Joint step dq = action * step_limit(target), shape (5,), radians.
+        """
+        action = self.act(policy_obs(self.kin, q, q_cmd, target, self.prev_action))
+        self.prev_action = action
+        return action * step_limit(target)
+
+    def reset(self) -> None:
+        """Forget the previous action (call when starting a run or switching controllers)."""
+        self.prev_action = np.zeros(5, dtype=np.float32)
+
+
+#: Controller names accepted by make_controller (and by the apps' --controller flag).
+CONTROLLER_NAMES = ("naive", "tuned", "policy")
+
+
+def make_controller(name: str, kin: Kinematics, policy_path: Path | None = None) -> Controller:
+    """Build a controller by name.
+
+    Args:
+        name: "naive" or "tuned" (DLS presets), or "policy" (an exported PPO policy).
+        kin: Robot kinematics.
+        policy_path: The exported .npz, required when name is "policy".
+
+    Returns:
+        The controller.
+
+    Raises:
+        ValueError: If name is "policy" and no policy_path is given.
+    """
+    if name == "policy":
+        if policy_path is None:
+            raise ValueError('controller "policy" needs a policy file (--policy policies/<run>.npz)')
+        return PolicyController(kin, policy_path)
+    return DLSController(kin, preset=name)
