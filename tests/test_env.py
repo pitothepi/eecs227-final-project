@@ -240,8 +240,8 @@ def test_v3_reward_has_slope_in_the_oscillation_band():
 
 
 def test_v3_smooth_penalizes_flipping_only_near_the_target():
-    """"v3_smooth" charges 5x more for flipping near the target, but almost nothing far away
-    (its action-rate penalty is gated by 1 - tanh(distance / 8 cm)): reach fast, settle calmly."""
+    """"v3" has no action-rate penalty; "v3_smooth" charges for flipping near the target but
+    almost nothing far away (gated by 1 - tanh(distance / 8 cm)): reach fast, settle calmly."""
     target = Target(pos=np.zeros(3))
     a = np.full(5, 0.5)
 
@@ -250,5 +250,6 @@ def test_v3_smooth_penalizes_flipping_only_near_the_target():
         return reward(err, target, a, a, weights) - reward(err, target, a, -a, weights)
 
     v3, smooth = REWARDS["v3"], REWARDS["v3_smooth"]
-    assert flip_cost(0.0, smooth) > 4.9 * flip_cost(0.0, v3)    # near: ~5x louder than v3
+    assert flip_cost(0.0, v3) == 0.0                                # v3: flipping is free
+    assert np.isclose(flip_cost(0.0, smooth), 0.1 * np.sum((2 * a) ** 2))  # full 0.1 at target
     assert flip_cost(0.30, smooth) < 0.01 * flip_cost(0.0, smooth)  # 30 cm away: nearly free

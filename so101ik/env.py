@@ -78,12 +78,12 @@ class RewardWeights:
 #: Named reward versions. "v1" is exactly what policy v1 trained on (linear costs + 5 mm bonus);
 #: v1 learned to reach within a few cm but then thrashed. "v2" swaps the bonus for the smooth
 #: fine-grained terms and adds the action-rate penalty. "v3" adds a wider (8 cm) tanh term so the
-#: few-cm band has a slope; "v3_smooth" also makes the action-rate penalty 5x louder, but only near
+#: few-cm band has a slope, and drops the action-rate penalty entirely; "v3_smooth" also makes the action-rate penalty 5x louder, but only near
 #: the target (gated by distance), so fast reaching from far away stays free.
 REWARDS = {
     "v1": RewardWeights(success_bonus=1.0, fine_weight=0.0, action_rate_cost=0.0),
     "v2": RewardWeights(),
-    "v3": RewardWeights(mid_weight=1.0),
+    "v3": RewardWeights(mid_weight=1.0, action_rate_cost=0.0),
     "v3_smooth": RewardWeights(mid_weight=1.0, action_rate_cost=0.1, gate_action_rate=True),
 }
 

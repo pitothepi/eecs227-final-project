@@ -90,7 +90,7 @@ How to read the numbers (full graph-by-graph guide: [tensorboard-guide.md](tenso
 
 ## v3a: fine-scale error input
 
-- **Date:** 2026-11-22. **Status:** running.
+- **Date:** 2026-11-22. **Status:** stopped at 37.4M (question answered).
 - **Goal:** does giving the network a magnified view of the near-target error (as in
   PolicyIK) stop the thrashing?
 - **Changes vs v2b:** observation layout `fine` (+5 inputs: tanh(position error / 1 cm),
@@ -98,16 +98,23 @@ How to read the numbers (full graph-by-graph guide: [tensorboard-guide.md](tenso
   Fresh network.
 - **Config:** 8 workers × 16 envs, GPU, 40M steps, side by side with v3b. First run with
   `EvalLogger` (eval/* graphs and trace pictures every 2M steps).
-- **Results:** (pending)
+- **Results (37.4M):** eval reached 40%, **held 0%**, median final 31 mm, flips 18.7/s; square
+  39 mm, overhead 48 mm RMS. Training success 0.7% (~20× v2b's at matched steps); KL 0.030,
+  clip 0.24: **target_kl prevented the small-σ stall.**
+- **Observations:** aims much better (7–10× more visits to the 5 mm window than v1) but each
+  visit lasts 1–2 ticks; flips/s *rose* during training (10 → ~19). Measured on v3b near the
+  end of episodes: median 32 mm from target, moving ~13 mm/tick, where the 1 cm tanh reward is
+  ≈0.004 and the 1 cm input ≈0.996, so both are blind to the oscillation band.
 
 ## v3b: fine-scale error + joint velocity
 
-- **Date:** 2026-11-22. **Status:** running.
+- **Date:** 2026-11-22. **Status:** stopped at 37.5M (question answered).
 - **Goal:** as v3a, plus: does seeing joint velocity (so it can brake) help further?
 - **Changes vs v3a:** observation layout `fine_vel` (+5 more: joint velocity from the last two
   measured readings).
 - **Config:** as v3a.
-- **Results:** (pending)
+- **Results (37.5M):** eval reached 56%, **held 0%**, median final 29 mm, flips 18.1/s; square
+  27 mm, overhead 34 mm RMS. A bit better than v3a on reaching/tracing; same thrash.
 - **Sim-to-real risk (noted for later, no action yet):** velocity = (q − q_prev) × 30 assumes
   readings exactly 1/30 s apart. True in sim, but the real arm has ~200 ms serial hiccups: a
   late reading looks like a sudden speed-up, and a repeated or failed reading looks like a
@@ -118,12 +125,12 @@ How to read the numbers (full graph-by-graph guide: [tensorboard-guide.md](tenso
 
 ## v4a: second (8 cm) scale in reward and observation
 
-- **Date:** 2026-11-22. **Status:** queued (launches when v3a/v3b finish).
+- **Date:** 2026-11-22. **Status:** running.
 - **Goal:** v3's policies oscillate 2–6 cm from the target (moving ~13 mm/tick), exactly where
   the 1 cm tanh terms are flat (reward 1 − tanh(3.2) ≈ 0.004) and the 1 cm input is saturated
   (≈ 0.996). Give both reward and input a useful slope in that band.
 - **Changes vs v3a:** reward `v3` (adds 1 − tanh(d / 8 cm) and angle terms at 0.25 rad,
-  weight 1); observation layout `multi` (adds tanh(error / 8 cm), tanh(angle / 0.25 rad)). No
+  weight 1; **no action-rate penalty at all**, per user); observation layout `multi` (adds tanh(error / 8 cm), tanh(angle / 0.25 rad)). No
   velocity input (v3a ≈ v3b, and it avoids the real-arm timing risk).
 - **Config:** 8 workers × 16 envs, GPU, 40M steps, target_kl 0.02, side by side with v4b.
 - **Note:** the tanh terms reward getting *closer on average*; they do not penalize oscillation
@@ -133,10 +140,10 @@ How to read the numbers (full graph-by-graph guide: [tensorboard-guide.md](tenso
 
 ## v4b: as v4a + louder, distance-gated action-rate penalty
 
-- **Date:** 2026-11-22. **Status:** queued.
+- **Date:** 2026-11-22. **Status:** running.
 - **Goal:** does an anti-oscillation penalty that only applies near the target stop the
   thrashing, without slowing far-away reaching?
-- **Changes vs v4a:** reward `v3_smooth`: action-rate cost 0.02 → 0.1 (a typical thrash then
+- **Changes vs v4a:** reward `v3_smooth`: action-rate cost 0 → 0.1 (a typical thrash then
   costs ~0.3/tick, comparable to the distance terms instead of ~10× quieter), multiplied by
   1 − tanh(distance / 8 cm) (full at the target, ~0.02 at 20 cm).
 - **Config:** as v4a.
