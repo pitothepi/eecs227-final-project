@@ -107,7 +107,8 @@ per-tick noise; "gSDE" = state-dependent noise redrawn once per rollout (log_std
 | v10 | MLP | v3_smooth | multi | expo | gSDE | env tanh | yes | 10 | 0.02 | 80M |
 | v7a_rerun | MLP | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M |
 | v11 | zero-bias | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M |
-| v12 | zero-bias | v3_smooth | multi_w | absolute | gSDE | env tanh | yes | 3 | 0.02 | (queued after v11) |
+| v12 | zero-bias | v3_smooth | multi_w | absolute | gSDE | env tanh | yes | 3 | 0.02 | (running) |
+| v13 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | (running) |
 
 ---
 
@@ -586,7 +587,8 @@ out-of-distribution):
 
 ## v12: v11 + weighted angle errors in the observation (`multi_w`) — branch `experiments`
 
-- **Date:** 2026-11-23 (queued to start when v11 ends; not enough memory to run both).
+- **Date:** 2026-11-23, launched ~14:20 after v11 ended (WSL memory raised 9.1 → 13.9 GB),
+  side by side with v13.
 - **Goal:** make v11's guarantee cover the targets it currently misses. v11 is exactly still
   only when *all five* error entries are zero, but the tilt errors are fed unweighted. On a
   target with tilt weight 0 or 0.1 the arm can be on the position at another tilt; those
@@ -603,6 +605,25 @@ out-of-distribution):
   does). Mixed targets still can't reach zero error (also true of DLS).
 - **Config:** as v11 (`--reward v3_smooth --sde --squash --near --action-mode absolute
   --zero-bias`, raw bound 3, 8 × 16 envs, GPU, 80M, seed 0) with `--obs multi_w`.
+- **Results:** (pending)
+
+## v13: v12 + expo action curve — branch `experiments`
+
+- **Date:** 2026-11-23, launched ~14:20 side by side with v12.
+- **Goal:** test the output dynamic range (user's idea). With linear `absolute` units,
+  holding within 1 mm needs outputs of ≲0.004 out of ±1, while big moves need ~1: a ~250:1
+  range from one linear output. The observation already has magnified error views (1 cm,
+  8 cm); the action side had nothing. v9/v10 tried curves on the plain MLP and only slowed
+  the drift, because the curve squashed the bias and the gain alike. With zero-bias there is
+  no bias to squash, so a curve now purely gives finer control near zero. It may also damp
+  v11's unstable near-target gain: expo's slope at 0 is 10× shallower, so the same network
+  has 10× less gain close in, with full speed unchanged far away.
+- **Changes vs v12:** `--action-mode expo`: dq = (0.1·a + 0.9·a³) × 0.1 rad, capped by the
+  speed limit (as v10).
+- **Config:** as v12 (`--obs multi_w --reward v3_smooth --sde --squash --near --zero-bias`,
+  raw bound 3, 8 × 16 envs, GPU, 80M, seed 0) with `--action-mode expo`.
+- **Watch for:** a slow last few millimetres (the network must learn to output larger
+  values close in); compare v12 vs v13 held %, flips/s and time to reach.
 - **Results:** (pending)
 
 ## Candidate ideas (not scheduled)
