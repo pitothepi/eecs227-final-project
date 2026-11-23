@@ -17,6 +17,8 @@ controller. The reward says how well it did on that tick (see ``reward``).
 Read next: ``apps/train.py``.
 """
 
+from dataclasses import dataclass
+
 import gymnasium as gym
 import numpy as np
 
@@ -33,39 +35,88 @@ EPISODE_TICKS = 450
 #: policy robust to encoder noise on the real arm. More = more robust but less precise.
 OBS_NOISE = 0.005
 
-#: Position error that costs 1 reward unit per tick, metres. Smaller = the policy cares more
-#: about the last few millimetres (but the reward gets noisier early in training).
-POS_SCALE = 0.05
+@dataclass(frozen=True)
+class RewardWeights:
+    """The knobs of the per-tick reward (see ``reward`` for how they combine).
 
-#: Cost of a full-size action (||a||^2 = 5) is 5 * ACTION_COST per tick. Discourages jitter and
-#: wandering in directions that don't matter. Too big = sluggish; too small = twitchy.
-ACTION_COST = 0.05
+    Attributes:
+        pos_scale: Position error that costs 1 reward unit per tick, metres (linear "coarse" term:
+            steers from far away, but pulls equally hard at 1 mm and at 10 cm).
+        action_cost: Cost per unit of ||a||^2. Discourages wasted effort. Too big = sluggish.
+        success_bonus: Flat bonus per tick inside the 5 mm / 5 deg tolerance. All-or-nothing: a
+            policy that never gets inside never feels it.
+        fine_weight: Weight of the "fine-grained" terms 1 - tanh(error / fine_scale). They are
+            ~0 far away and grow steeply in the last centimetre, so every millimetre close in
+            pays (a smooth version of the success bonus; standard in Isaac Lab's reach task).
+        fine_pos_scale: Distance where the fine position term is about half its maximum, metres.
+        fine_angle_scale: The same for weighted orientation errors, radians.
+        action_rate_cost: Cost per unit of ||a - previous a||^2. Steady motion is free; flipping
+            direction every tick (thrashing) is expensive.
+    """
 
-#: Bonus per tick for being within tolerance. Rewards actually *finishing* the job, not just
-#: getting close.
-SUCCESS_BONUS = 1.0
+    pos_scale: float = 0.05
+    action_cost: float = 0.05
+    success_bonus: float = 0.0
+    fine_weight: float = 1.0
+    fine_pos_scale: float = 0.01
+    fine_angle_scale: float = 0.05
+    action_rate_cost: float = 0.02
 
 
-def reward(err: np.ndarray, target: Target, action: np.ndarray) -> float:
-    """Per-tick reward: how close we are, minus how hard we're working, plus a bonus at the goal.
+#: Named reward versions. "v1" is exactly what policy v1 trained on (linear costs + 5 mm bonus);
+#: v1 learned to reach within a few cm but then thrashed. "v2" swaps the bonus for the smooth
+#: fine-grained terms and adds the action-rate penalty.
+REWARDS = {
+    "v1": RewardWeights(success_bonus=1.0, fine_weight=0.0, action_rate_cost=0.0),
+    "v2": RewardWeights(),
+}
 
-    Orientation errors count via the same ANGLE_SCALE exchange rate as the DLS weights, so both
-    controllers are asked to optimize the same trade-off.
+#: Reward version used unless another is asked for.
+DEFAULT_REWARD = "v2"
+
+
+def reward(
+    err: np.ndarray,
+    target: Target,
+    action: np.ndarray,
+    prev_action: np.ndarray,
+    weights: RewardWeights,
+) -> float:
+    """Per-tick reward: closeness (coarse + fine), minus effort and thrashing, plus any bonus.
+
+    Orientation errors count only as much as the target's weights say, and via the same
+    ANGLE_SCALE exchange rate as the DLS controller, so both are asked to optimize the same
+    trade-off.
 
     Args:
         err: Pose error ``[dx, dy, dz, dpitch, droll]``, shape (5,); metres, radians.
         target: The goal (its weights decide how much orientation counts).
-        action: The policy action, shape (5,), in [-1, 1].
+        action: The policy action this tick, shape (5,), in [-1, 1].
+        prev_action: The previous tick's action, shape (5,), in [-1, 1].
+        weights: Which reward version to use (see REWARDS).
 
     Returns:
         The reward for this tick.
     """
-    position_cost = np.linalg.norm(err[:3]) / POS_SCALE
-    angle_cost = ANGLE_SCALE / POS_SCALE * (target.w_pitch * abs(err[3]) + target.w_roll * abs(err[4]))
-    action_cost = ACTION_COST * float(np.sum(np.square(action)))
-    bonus = SUCCESS_BONUS if within_tolerance(err, target) else 0.0
+    distance = float(np.linalg.norm(err[:3]))
+    angle_errors = np.abs(err[3:])                          # (2,): |pitch error|, |roll error|
+    angle_weights = np.array([target.w_pitch, target.w_roll])
 
-    return float(-position_cost - angle_cost - action_cost + bonus)
+    # Coarse terms: linear in the error, steer from anywhere.
+    coarse = distance / weights.pos_scale
+    coarse += ANGLE_SCALE / weights.pos_scale * float(angle_weights @ angle_errors)
+
+    # Fine terms: ~0 far away, steep in the last centimetre (position) / few degrees (angles).
+    fine = 1.0 - np.tanh(distance / weights.fine_pos_scale)
+    fine += float(angle_weights @ (1.0 - np.tanh(angle_errors / weights.fine_angle_scale)))
+
+    # Effort and thrashing.
+    effort = weights.action_cost * float(np.sum(np.square(action)))
+    thrash = weights.action_rate_cost * float(np.sum(np.square(action - prev_action)))
+
+    bonus = weights.success_bonus if within_tolerance(err, target) else 0.0
+
+    return float(-coarse + weights.fine_weight * fine - effort - thrash + bonus)
 
 
 class ReachEnv(gym.Env):
@@ -79,12 +130,14 @@ class ReachEnv(gym.Env):
         target: The target the policy is currently chasing.
     """
 
-    def __init__(self, obs_noise: float = OBS_NOISE):
+    def __init__(self, obs_noise: float = OBS_NOISE, reward: str = DEFAULT_REWARD):
         """Create the environment.
 
         Args:
             obs_noise: Half-width of the uniform noise on observed joint angles, radians.
+            reward: Name of the reward version (a key of REWARDS).
         """
+        self.reward_weights = REWARDS[reward]
         self.sim = SimArm()
         self._scratch = SimArm()  # sampling teleports its arm; keep that away from self.sim
         self.obs_noise = obs_noise
@@ -134,8 +187,9 @@ class ReachEnv(gym.Env):
 
         # Score this tick.
         err = self.sim.kin.pose_error(self.sim.read_q(), target)
-        r = reward(err, target, a)
+        r = reward(err, target, a, self.prev_action, self.reward_weights)
         info = {
+            "action_change": float(np.mean(np.abs(a - self.prev_action))),  # jitter metric
             "success": within_tolerance(err, target),
             "pos_err": float(np.linalg.norm(err[:3])),
             "moving": self.segment.moving,

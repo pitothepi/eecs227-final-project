@@ -6,11 +6,13 @@ from gymnasium.utils.env_checker import check_env
 
 from so101ik.arm import CONTROL_HZ
 from so101ik.controllers import DLSController, step_limit
-from so101ik.env import EPISODE_TICKS, ReachEnv, reward
+from so101ik.env import EPISODE_TICKS, REWARDS, ReachEnv, reward
 from so101ik.kinematics import Target
 from so101ik.obs import OBS_DIM, policy_obs
 from so101ik.sampling import GLIDE_SPEED_RANGE, Segment, sample_segment, segment_target
 from so101ik.sim import SimArm
+
+ZERO = np.zeros(5)
 
 
 @pytest.mark.filterwarnings("ignore:.*infinity:UserWarning")  # unbounded obs are normal here
@@ -104,19 +106,76 @@ def test_glide_speed_bounded():
 
 
 def test_reward_prefers_closer():
-    """Same action and weights: a 1 cm error earns more reward than a 10 cm error."""
+    """Same action and weights: a 1 cm error earns more reward than a 10 cm error (both versions)."""
     target = Target(pos=np.zeros(3), w_pitch=1.0)
-    near = reward(np.array([0.01, 0, 0, 0, 0]), target, np.zeros(5))
-    far = reward(np.array([0.10, 0, 0, 0, 0]), target, np.zeros(5))
-    assert near > far
+    for weights in REWARDS.values():
+        near = reward(np.array([0.01, 0, 0, 0, 0]), target, ZERO, ZERO, weights)
+        far = reward(np.array([0.10, 0, 0, 0, 0]), target, ZERO, ZERO, weights)
+        assert near > far
 
 
 def test_reward_ignores_unweighted_orientation():
     """With zero orientation weights, the orientation error does not change the reward."""
     target = Target(pos=np.zeros(3))
-    a = reward(np.array([0.01, 0, 0, 0.0, 0.0]), target, np.zeros(5))
-    b = reward(np.array([0.01, 0, 0, 1.0, 1.0]), target, np.zeros(5))
-    assert a == b
+    for weights in REWARDS.values():
+        a = reward(np.array([0.01, 0, 0, 0.0, 0.0]), target, ZERO, ZERO, weights)
+        b = reward(np.array([0.01, 0, 0, 1.0, 1.0]), target, ZERO, ZERO, weights)
+        assert a == b
+
+
+def test_v1_reward_is_unchanged():
+    """The "v1" reward is exactly what policy v1 trained on: linear costs plus a 5 mm bonus."""
+    target = Target(pos=np.zeros(3), w_pitch=1.0)
+    action = np.array([0.5, -0.5, 0.0, 0.2, 0.0])
+    err = np.array([0.02, 0.0, 0.0, 0.1, 0.0])
+    expected = -(0.02 / 0.05) - (0.1 / 0.05) * 0.1 - 0.05 * np.sum(action**2)
+    assert np.isclose(reward(err, target, action, -action, REWARDS["v1"]), expected)
+
+    inside = np.array([0.003, 0.0, 0.0, 0.0, 0.0])  # within 5 mm: bonus of 1
+    assert np.isclose(reward(inside, target, ZERO, ZERO, REWARDS["v1"]), -(0.003 / 0.05) + 1.0)
+
+
+def test_v2_values_the_last_millimetres():
+    """"v2" makes going from 5 mm to 1 mm worth several times more than "v1" does."""
+    target = Target(pos=np.zeros(3))
+
+    def gain(weights):
+        at_5mm = reward(np.array([0.005, 0, 0, 0, 0]), target, ZERO, ZERO, weights)
+        at_1mm = reward(np.array([0.001, 0, 0, 0, 0]), target, ZERO, ZERO, weights)
+        return at_1mm - at_5mm
+
+    assert gain(REWARDS["v2"]) > 3 * gain(REWARDS["v1"])
+
+
+def test_v2_penalizes_direction_flips():
+    """"v2" charges for changing the action (thrashing); a steady action of the same size is cheaper."""
+    target = Target(pos=np.zeros(3))
+    err = np.array([0.02, 0, 0, 0, 0])
+    a = np.full(5, 0.5)
+
+    steady = reward(err, target, a, a, REWARDS["v2"])
+    flipped = reward(err, target, a, -a, REWARDS["v2"])
+    assert flipped < steady
+
+    # v1 has no such term: flipping costs the same as holding steady.
+    assert reward(err, target, a, a, REWARDS["v1"]) == reward(err, target, a, -a, REWARDS["v1"])
+
+
+def test_info_reports_action_change():
+    """info["action_change"] is the mean |a - previous a|: the jitter metric logged in training."""
+    env = ReachEnv()
+    env.reset(seed=3)
+    a1 = np.array([0.2, 0.0, -0.4, 0.1, 0.0], dtype=np.float32)
+    a2 = np.array([-0.2, 0.1, 0.4, 0.1, 0.0], dtype=np.float32)
+    env.step(a1)
+    _, _, _, _, info = env.step(a2)
+    assert np.isclose(info["action_change"], np.mean(np.abs(a2 - a1)))
+
+
+def test_env_uses_selected_reward():
+    """ReachEnv(reward=...) picks the named reward version (default "v2")."""
+    assert ReachEnv(reward="v1").reward_weights is REWARDS["v1"]
+    assert ReachEnv().reward_weights is REWARDS["v2"]
 
 
 def test_dls_succeeds_in_env():

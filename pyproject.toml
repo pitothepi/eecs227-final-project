@@ -29,13 +29,14 @@ dev = ["pytest>=8"]
 [tool.uv]
 package = true
 
-# Pull torch from the CPU-only index: we train on CPU, and this avoids a multi-GB CUDA download.
+# Pull torch from PyTorch's CUDA 13.0 index (Linux ARM64 + NVIDIA): the gradient updates run on
+# the GPU. For a machine without an NVIDIA GPU, switch this to https://download.pytorch.org/whl/cpu.
 [tool.uv.sources]
-torch = { index = "pytorch-cpu" }
+torch = { index = "pytorch-cu130" }
 
 [[tool.uv.index]]
-name = "pytorch-cpu"
-url = "https://download.pytorch.org/whl/cpu"
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
 explicit = true
 
 [build-system]

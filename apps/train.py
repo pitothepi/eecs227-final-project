@@ -5,9 +5,14 @@ Example (from the repo root)::
     uv run python apps/train.py --steps 10_000_000 --name v1
     uv run tensorboard --logdir runs           # watch progress at http://localhost:6006
 
+Continue an earlier run (here: v1's network, with its original reward, 40M more steps)::
+
+    uv run python apps/train.py --resume runs/v1 --reward v1 --steps 40_000_000 --name v2a
+
 Writes ``runs/<name>/model.zip`` (full SB3 model), ``runs/<name>/vecnorm.pkl`` (observation
-normalization), TensorBoard logs in ``runs/<name>/``, and the deployable numpy policy
-``policies/<name>.npz``. Ctrl-C stops early and still saves everything.
+normalization), ``runs/<name>/config.json`` (reward version), TensorBoard logs in
+``runs/<name>/``, and the deployable numpy policy ``policies/<name>.npz``. Ctrl-C stops early
+and still saves everything.
 
 Read next: ``so101ik/training.py`` (what the model and environments are).
 """
@@ -24,6 +29,7 @@ from pathlib import Path  # noqa: E402
 
 import torch  # noqa: E402
 
+from so101ik.env import DEFAULT_REWARD, REWARDS  # noqa: E402
 from so101ik.training import (  # noqa: E402
     DEVICE,
     ENVS_PER_WORKER,
@@ -32,6 +38,8 @@ from so101ik.training import (  # noqa: E402
     export_policy,
     make_model,
     make_vec_env,
+    resume_run,
+    save_run,
 )
 
 #: Threads torch may use for the gradient updates. Measured: 4 -> 5,500 steps/s end to end,
@@ -48,6 +56,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--name", required=True, help="run name (folder under runs/)")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default=DEVICE, help='"auto" (GPU if available), "cuda" or "cpu"')
+    p.add_argument("--reward", choices=list(REWARDS), default=None,
+                   help=f"reward version (default {DEFAULT_REWARD}, or the resumed run's)")
+    p.add_argument("--resume", type=Path, default=None,
+                   help="continue training a saved run (e.g. runs/v1); --steps are then *extra* steps")
 
     return p.parse_args()
 
@@ -56,22 +68,29 @@ def main() -> None:
     args = parse_args()
     torch.set_num_threads(TORCH_THREADS)
     run_dir = Path("runs") / args.name
-    venv = make_vec_env(args.workers, args.envs_per_worker, seed=args.seed)
-    model = make_model(venv, tensorboard_log=str(run_dir), device=args.device, seed=args.seed)
-    print(f"training on {model.device}")
+
+    if args.resume is not None:
+        model, venv = resume_run(args.resume, args.workers, args.envs_per_worker, args.device,
+                                 reward=args.reward, seed=args.seed, tensorboard_log=str(run_dir))
+    else:
+        venv = make_vec_env(args.workers, args.envs_per_worker, seed=args.seed,
+                            reward=args.reward or DEFAULT_REWARD)
+        model = make_model(venv, tensorboard_log=str(run_dir), device=args.device, seed=args.seed)
+
+    reward = venv.get_attr("reward_weights")[0]
+    print(f"training on {model.device}, {venv.num_envs} envs, reward {reward}")
 
     try:
-        model.learn(total_timesteps=args.steps, callback=SuccessLogger(), tb_log_name="ppo")
+        model.learn(total_timesteps=args.steps, callback=SuccessLogger(), tb_log_name="ppo",
+                    reset_num_timesteps=args.resume is None)
     except KeyboardInterrupt:
         print("\nstopped early; saving what we have")
     finally:
-        run_dir.mkdir(parents=True, exist_ok=True)
-        model.save(run_dir / "model.zip")
-        venv.save(str(run_dir / "vecnorm.pkl"))
+        save_run(model, venv, run_dir)
         export_policy(model, venv, Path("policies") / f"{args.name}.npz")
         venv.close()
 
-    print(f"saved {run_dir}/model.zip, {run_dir}/vecnorm.pkl and policies/{args.name}.npz")
+    print(f"saved {run_dir}/ and policies/{args.name}.npz")
 
 
 if __name__ == "__main__":

@@ -18,6 +18,9 @@ Sim/training side only (needs torch, SB3, MuJoCo).
 Read next: ``apps/train.py``.
 """
 
+import json
+import warnings
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -26,22 +29,23 @@ from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.vec_env import DummyVecEnv, VecMonitor, VecNormalize
 
 from so101ik.batched_vec_env import BatchedSubprocVecEnv
-from so101ik.env import ReachEnv
+from so101ik.env import DEFAULT_REWARD, REWARDS, ReachEnv
 
 #: Parallel environments: N_WORKERS processes, each stepping ENVS_PER_WORKER environments per
-#: message (see batched_vec_env.py for why). Measured 2026-11-22 on this machine:
-#:   SB3's SubprocVecEnv, 8 x 1:   ~4,000 steps/s, ~4.4 GB
-#:   batched 8 x 8:                14,400 steps/s, ~1.1 GB
-#:   batched 16 x 8 (chosen):      17,200 steps/s, ~1.7 GB
-#:   batched 16 x 16:              20,700 steps/s, ~2.7 GB
+#: message (see batched_vec_env.py for why). Measured 2026-11-22 on this machine, end to end
+#: (physics + network updates):
+#:   SB3's SubprocVecEnv 8 x 1, CPU updates:   ~2,000 steps/s, ~4.4 GB
+#:   batched 16 x 8,  CPU updates:              5,300 steps/s, ~1.7 GB
+#:   batched 16 x 8,  GPU updates:              8,600 steps/s
+#:   batched 16 x 16, GPU updates (chosen):    12,400 steps/s, ~2.7 GB
 #: More envs = faster, but each rollout gets bigger (see n_steps below) and uses more memory.
 N_WORKERS = 16
-ENVS_PER_WORKER = 8
+ENVS_PER_WORKER = 16
 
 #: Hidden layer sizes of both the actor and the critic.
 NET_ARCH = [256, 256]
 
-#: PPO hyperparameters. Each "rollout" collects n_steps per env (128 envs x 128 = 16,384
+#: PPO hyperparameters. Each "rollout" collects n_steps per env (256 envs x 128 = 32,768
 #: transitions), then the network trains on them for n_epochs passes in minibatches of batch_size.
 #:   learning_rate: optimizer step size. Too high = unstable; too low = slow.
 #:   gamma: discount. 0.99 at 30 Hz means rewards ~3 s ahead still matter.
@@ -68,7 +72,11 @@ CLIP_OBS = 10.0
 
 
 def make_vec_env(
-    n_workers: int = N_WORKERS, envs_per_worker: int = ENVS_PER_WORKER, seed: int = 0
+    n_workers: int = N_WORKERS,
+    envs_per_worker: int = ENVS_PER_WORKER,
+    seed: int = 0,
+    reward: str = DEFAULT_REWARD,
+    vecnorm_path: Path | None = None,
 ) -> VecNormalize:
     """Create n_workers x envs_per_worker ReachEnvs, wrapped in VecMonitor and VecNormalize.
 
@@ -77,18 +85,26 @@ def make_vec_env(
             (simplest, for tests).
         envs_per_worker: Environments per worker process.
         seed: Base random seed (env i gets seed + i).
+        reward: Reward version for the environments (a key of env.REWARDS).
+        vecnorm_path: Saved normalization statistics to continue from (when resuming), or None.
 
     Returns:
         The normalized vectorized environment.
     """
+    env_fn = partial(ReachEnv, reward=reward)
     if n_workers == 1 and envs_per_worker == 1:
-        venv = DummyVecEnv([ReachEnv])
+        venv = DummyVecEnv([env_fn])
     else:
-        venv = BatchedSubprocVecEnv(ReachEnv, n_workers, envs_per_worker)
+        venv = BatchedSubprocVecEnv(env_fn, n_workers, envs_per_worker)
     venv.seed(seed)
 
     # VecMonitor records each episode's total reward and length (TensorBoard: rollout/ep_rew_mean).
     venv = VecMonitor(venv)
+
+    if vecnorm_path is not None:
+        normalized = VecNormalize.load(str(vecnorm_path), venv)
+        normalized.training = True  # keep updating the statistics as training continues
+        return normalized
 
     return VecNormalize(venv, norm_obs=True, norm_reward=True, clip_obs=CLIP_OBS)
 
@@ -108,6 +124,11 @@ def make_model(
         An untrained PPO model.
     """
     kwargs = {**PPO_KWARGS, **overrides}
+
+    # SB3 warns that PPO with a small MLP is usually faster on the CPU. Not here: with 256
+    # batched envs we measured 12,400 steps/s on the GPU vs 5,300 on the CPU.
+    warnings.filterwarnings("ignore", message="You are trying to run PPO on the GPU")
+
     return PPO(
         "MlpPolicy",
         venv,
@@ -120,16 +141,18 @@ def make_model(
 
 
 class SuccessLogger(BaseCallback):
-    """Log the env's ``success`` rate and mean ``pos_err`` (mm) to TensorBoard each rollout."""
+    """Log the env's ``success`` rate, mean ``pos_err`` (mm) and mean ``action_change`` (the
+    jitter metric: how much the action changes per tick) to TensorBoard each rollout."""
 
     def _on_rollout_start(self) -> None:
-        self._success, self._pos_err = [], []
+        self._success, self._pos_err, self._action_change = [], [], []
 
 
     def _on_step(self) -> bool:
         for info in self.locals["infos"]:
             self._success.append(info["success"])
             self._pos_err.append(info["pos_err"])
+            self._action_change.append(info["action_change"])
 
         return True
 
@@ -137,6 +160,64 @@ class SuccessLogger(BaseCallback):
     def _on_rollout_end(self) -> None:
         self.logger.record("env/success_rate", float(np.mean(self._success)))
         self.logger.record("env/pos_err_mm", 1000 * float(np.mean(self._pos_err)))
+        self.logger.record("env/action_change", float(np.mean(self._action_change)))
+
+
+def save_run(model: PPO, venv: VecNormalize, run_dir: Path) -> None:
+    """Save everything needed to resume or deploy a run: model, normalization, reward version.
+
+    Args:
+        model: The PPO model.
+        venv: Its VecNormalize environment.
+        run_dir: Output folder (created if needed).
+    """
+    run_dir = Path(run_dir)
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    model.save(run_dir / "model.zip")
+    venv.save(str(run_dir / "vecnorm.pkl"))
+
+    weights = venv.get_attr("reward_weights")[0]
+    reward = next(name for name, w in REWARDS.items() if w == weights)
+    (run_dir / "config.json").write_text(json.dumps({"reward": reward}))
+
+
+def resume_run(
+    run_dir: Path,
+    n_workers: int = N_WORKERS,
+    envs_per_worker: int = ENVS_PER_WORKER,
+    device: str = DEVICE,
+    reward: str | None = None,
+    seed: int = 0,
+    tensorboard_log: str | None = None,
+) -> tuple[PPO, VecNormalize]:
+    """Load a saved run so training can continue from where it stopped.
+
+    The number of environments may differ from the original run; the network, optimizer
+    state, step counter and normalization statistics carry over.
+
+    Args:
+        run_dir: Folder written by save_run.
+        n_workers: Worker processes for the continued run.
+        envs_per_worker: Environments per worker.
+        device: "cuda", "cpu" or "auto".
+        reward: Reward version; None = the one the run was trained with.
+        seed: Random seed for the new environments.
+        tensorboard_log: Folder for TensorBoard logs, or None.
+
+    Returns:
+        ``(model, venv)`` ready for ``model.learn(..., reset_num_timesteps=False)``.
+    """
+    run_dir = Path(run_dir)
+    if reward is None:
+        reward = json.loads((run_dir / "config.json").read_text())["reward"]
+
+    venv = make_vec_env(n_workers, envs_per_worker, seed=seed, reward=reward,
+                        vecnorm_path=run_dir / "vecnorm.pkl")
+    model = PPO.load(run_dir / "model.zip", env=venv, device=device,
+                     tensorboard_log=tensorboard_log)
+
+    return model, venv
 
 
 def export_policy(model: PPO, venv: VecNormalize, path: Path) -> None:

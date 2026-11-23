@@ -4,7 +4,8 @@ import numpy as np
 
 from so101ik.env import EPISODE_TICKS
 from so101ik.batched_vec_env import BatchedSubprocVecEnv
-from so101ik.training import make_model, make_vec_env
+from so101ik.env import REWARDS
+from so101ik.training import make_model, make_vec_env, resume_run, save_run
 
 
 def test_vec_env_reports_episode_returns():
@@ -35,3 +36,27 @@ def test_make_model_uses_requested_device():
     model = make_model(venv, device="cpu")
     assert model.device.type == "cpu"
     venv.close()
+
+
+def test_vec_env_uses_requested_reward():
+    """make_vec_env(reward=...) builds environments with that reward version."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1, reward="v1")
+    assert venv.get_attr("reward_weights")[0] is REWARDS["v1"]
+    venv.close()
+
+
+def test_resume_continues_where_it_left_off(tmp_path):
+    """A saved run resumes with the same step count, weights and observation statistics."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1)
+    model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=1)
+    model.learn(total_timesteps=512)
+    save_run(model, venv, tmp_path)
+
+    resumed, resumed_venv = resume_run(tmp_path, n_workers=1, envs_per_worker=1, device="cpu")
+
+    assert resumed.num_timesteps == model.num_timesteps
+    np.testing.assert_array_equal(resumed_venv.obs_rms.mean, venv.obs_rms.mean)
+    for p_old, p_new in zip(model.policy.parameters(), resumed.policy.parameters()):
+        np.testing.assert_array_equal(p_old.detach().numpy(), p_new.detach().numpy())
+    venv.close()
+    resumed_venv.close()
