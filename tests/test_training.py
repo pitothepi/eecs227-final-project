@@ -4,7 +4,7 @@ import numpy as np
 
 from so101ik.env import EPISODE_TICKS
 from so101ik.batched_vec_env import BatchedSubprocVecEnv
-from so101ik.training import make_vec_env
+from so101ik.training import make_model, make_vec_env
 
 
 def test_vec_env_reports_episode_returns():
@@ -26,4 +26,12 @@ def test_vec_env_uses_batched_workers():
     venv = make_vec_env(n_workers=2, envs_per_worker=3)
     assert venv.num_envs == 6
     assert isinstance(venv.venv.venv, BatchedSubprocVecEnv)  # VecNormalize(VecMonitor(batched))
+    venv.close()
+
+
+def test_make_model_uses_requested_device():
+    """make_model puts the networks on the requested device ("cpu" here, so it runs anywhere)."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1)
+    model = make_model(venv, device="cpu")
+    assert model.device.type == "cpu"
     venv.close()

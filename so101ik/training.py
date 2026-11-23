@@ -59,6 +59,10 @@ PPO_KWARGS = {
     "ent_coef": 0.0,
 }
 
+#: Where the networks train. "auto" = the GPU if torch can see one, else the CPU. Only the
+#: gradient updates benefit: the physics always runs on the CPU workers.
+DEVICE = "auto"
+
 #: Observations are clipped to +/- this many standard deviations after normalizing.
 CLIP_OBS = 10.0
 
@@ -89,12 +93,15 @@ def make_vec_env(
     return VecNormalize(venv, norm_obs=True, norm_reward=True, clip_obs=CLIP_OBS)
 
 
-def make_model(venv: VecNormalize, tensorboard_log: str | None = None, **overrides) -> PPO:
+def make_model(
+    venv: VecNormalize, tensorboard_log: str | None = None, device: str = DEVICE, **overrides
+) -> PPO:
     """Create the PPO learner.
 
     Args:
         venv: The (normalized) training environment.
         tensorboard_log: Folder for TensorBoard logs, or None.
+        device: Where the networks live and train: "cuda", "cpu", or "auto" (GPU if available).
         **overrides: Replace any of PPO_KWARGS (e.g. n_steps=512 for a quick test).
 
     Returns:
@@ -106,7 +113,7 @@ def make_model(venv: VecNormalize, tensorboard_log: str | None = None, **overrid
         venv,
         policy_kwargs={"net_arch": {"pi": NET_ARCH, "vf": NET_ARCH}},
         tensorboard_log=tensorboard_log,
-        device="cpu",
+        device=device,
         verbose=0,
         **kwargs,
     )

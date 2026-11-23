@@ -25,6 +25,7 @@ from pathlib import Path  # noqa: E402
 import torch  # noqa: E402
 
 from so101ik.training import (  # noqa: E402
+    DEVICE,
     ENVS_PER_WORKER,
     N_WORKERS,
     SuccessLogger,
@@ -46,6 +47,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--envs-per-worker", type=int, default=ENVS_PER_WORKER)
     p.add_argument("--name", required=True, help="run name (folder under runs/)")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--device", default=DEVICE, help='"auto" (GPU if available), "cuda" or "cpu"')
 
     return p.parse_args()
 
@@ -55,7 +57,8 @@ def main() -> None:
     torch.set_num_threads(TORCH_THREADS)
     run_dir = Path("runs") / args.name
     venv = make_vec_env(args.workers, args.envs_per_worker, seed=args.seed)
-    model = make_model(venv, tensorboard_log=str(run_dir), seed=args.seed)
+    model = make_model(venv, tensorboard_log=str(run_dir), device=args.device, seed=args.seed)
+    print(f"training on {model.device}")
 
     try:
         model.learn(total_timesteps=args.steps, callback=SuccessLogger(), tb_log_name="ppo")
