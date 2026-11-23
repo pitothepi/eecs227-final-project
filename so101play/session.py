@@ -1,19 +1,26 @@
-"""The running simulation behind the playground: one arm, one controller, one target stream.
+"""The running simulation behind the playground: one or more arms chasing one target stream.
 
-A ``Session`` owns a headless ``SimArm``, the commanded joints ``q_cmd``, the chosen controller
-and a target function ``target_fn(t) -> Target``. Each ``tick()`` is one control tick, exactly as
-in ``so101ik/loop.py``::
+Each arm is a ``Rig``: its own headless ``SimArm``, commanded joints ``q_cmd`` and controller.
+A ``Session`` owns the rigs plus everything they share: the target function
+``target_fn(t) -> Target``, the session clock, pause, and a lock. Each ``tick()`` computes the
+target once and then runs one control tick on every rig, exactly as in ``so101ik/loop.py``::
 
     dq    = controller.step(q, q_cmd, target)
     q_cmd = apply_dq(q_cmd, dq, kin)        # dq goes onto the *command*, never onto measured q
     arm.write_q_cmd(q_cmd)                  # physics advances 1 / CONTROL_HZ seconds
 
-What makes it a playground is that you can change things while it runs: swap the controller,
-give a new target stream, pause, or teleport back to rest. Only "reset to rest" restarts
-anything; the other changes keep ``q_cmd`` and the arm exactly where they are.
+Several arms make side-by-side comparisons possible: e.g. tuned DLS and a policy on the very
+same circle. The arms don't touch each other (each has its own physics); the GUI just draws them
+on top of one another.
+
+What makes it a playground is that you can change things while it runs: add or remove an arm,
+swap an arm's controller, give a new target stream, pause, or teleport back to rest. Only
+"reset to rest" restarts anything; the other changes keep each arm and its ``q_cmd`` exactly
+where they are.
 
 The browser GUI calls these methods from its own threads while ``run_realtime`` ticks in
-another, so every public method takes ``self.lock`` first.
+another, so every public ``Session`` method takes ``self.lock`` first. ``Rig`` methods don't
+lock: only the session calls them, already holding the lock.
 
 Read next: ``gui.py`` (the browser side).
 """
@@ -28,7 +35,7 @@ import numpy as np
 
 from so101ik.arm import CONTROL_HZ
 from so101ik.controllers import DLS_PRESETS, Controller, DLSController, PolicyController, apply_dq
-from so101ik.kinematics import HOME_Q, Kinematics, Target
+from so101ik.kinematics import HOME_Q, JOINT_NAMES, Kinematics, Target
 from so101ik.sim import SimArm
 from so101ik.trajectories import TargetFn
 from so101play.meshes import geom_poses
@@ -45,6 +52,14 @@ TRAIL_POINTS = 45
 #: A joint step smaller than this (radians per tick) has no meaningful direction, so it can't
 #: "flip". Lower = the flip counter also catches tiny jitter; higher = only big reversals count.
 FLIP_MIN_STEP = np.deg2rad(0.05)
+
+#: Most arms a session runs at once. Each arm is a full physics simulation, so more arms = a
+#: slower tick (and a more cluttered picture); 4 keeps 30 Hz easily.
+MAX_ARMS = 4
+
+#: Number of controlled joints. Flips per second are averaged over them (per joint), like the
+#: training log's eval ``flips_per_s``.
+N_JOINTS = len(JOINT_NAMES)
 
 
 def find_policies(policies_dir: Path) -> list[str]:
@@ -135,28 +150,59 @@ def count_sign_flips(prev_dq: np.ndarray, dq: np.ndarray, min_step: float = FLIP
 
 
 @dataclass
-class Status:
-    """What the live readout shows.
+class RigStatus:
+    """One arm's row of the live readout.
 
     Attributes:
+        slot: Which arm (0 = the first arm; also picks its colour in the GUI).
         controller: The controller's dropdown name.
-        paused: Whether the simulation is paused.
         pos_err_mm: Distance from gripper to target, millimetres.
         pitch_err_deg: Pitch error (target - actual), degrees.
         roll_err_deg: Roll error (target - actual), degrees.
         joint_speed_deg_s: Fastest commanded joint speed last tick, degrees per second.
-        flips_per_s: Joint direction reversals per second over the last second (chatter).
-        tick_hz: Measured control ticks per second (should be close to CONTROL_HZ).
+        flips_per_s: Direction reversals per joint per second over the last second (chatter):
+            total reversals / N_JOINTS / seconds.
     """
 
+    slot: int
     controller: str
-    paused: bool
     pos_err_mm: float
     pitch_err_deg: float
     roll_err_deg: float
     joint_speed_deg_s: float
     flips_per_s: float
+
+
+@dataclass
+class Status:
+    """What the live readout shows.
+
+    Attributes:
+        paused: Whether the simulation is paused.
+        tick_hz: Measured control ticks per second (should be close to CONTROL_HZ).
+        rigs: One row per arm, in slot order.
+    """
+
+    paused: bool
     tick_hz: float
+    rigs: list[RigStatus]
+
+
+@dataclass
+class ArmFrame:
+    """What the 3D view draws for one arm.
+
+    Attributes:
+        slot: Which arm.
+        geom_positions: Positions of the requested geoms, shape (N, 3), metres.
+        geom_wxyzs: Their rotations as quaternions, shape (N, 4), (w, x, y, z).
+        trail: Recent gripper positions, oldest first, shape (M, 3), metres, M <= TRAIL_POINTS.
+    """
+
+    slot: int
+    geom_positions: np.ndarray
+    geom_wxyzs: np.ndarray
+    trail: np.ndarray
 
 
 @dataclass
@@ -164,76 +210,300 @@ class Frame:
     """Everything the 3D view draws, copied out under the lock.
 
     Attributes:
-        geom_positions: Positions of the requested geoms, shape (N, 3), metres.
-        geom_wxyzs: Their rotations as quaternions, shape (N, 4), (w, x, y, z).
-        trail: Recent gripper positions, oldest first, shape (M, 3), metres, M <= TRAIL_POINTS.
-        target: The target of the last tick.
+        target: The target of the last tick (shared by all arms).
+        arms: One entry per arm, in slot order.
     """
 
-    geom_positions: np.ndarray
-    geom_wxyzs: np.ndarray
-    trail: np.ndarray
     target: Target
+    arms: list[ArmFrame]
 
 
-class Session:
-    """The live simulation: arm, commanded joints, controller and target stream.
+class Rig:
+    """One arm: its simulation, commanded joints, controller, trail and readout history.
+
+    Not thread-safe on its own: the owning ``Session`` calls it while holding its lock.
 
     Attributes:
-        lock: Held by every public method; the GUI and the sim loop run in different threads.
+        slot: Which arm, 0..MAX_ARMS-1 (0 = the first arm, which can't be removed).
         arm: The simulated arm (headless).
         kin: Its kinematics.
         q_cmd: Commanded joint angles, shape (5,), radians.
-        t: Session clock, seconds of simulated time since launch or the last reset.
         controller_name: Dropdown name of the current controller.
         controller: The current controller.
-        target: The target used on the last tick (or the starting hold target).
         trail: Recent gripper positions, each shape (3,), metres.
+    """
+
+    def __init__(self, slot: int, choice: str, policies_dir: Path):
+        """Build an arm at rest with the chosen controller.
+
+        Args:
+            slot: Which arm this is (see ``slot`` above).
+            choice: Controller choice (see ``controller_choices``).
+            policies_dir: Folder holding exported policies.
+
+        Raises:
+            FileNotFoundError: If choice is a policy file that doesn't exist.
+            ValueError: If the policy can't run with this code.
+        """
+        self.slot = slot
+        self.arm = SimArm(q0=REST_Q)
+        self.kin = self.arm.kin
+        self.controller_name = choice
+        self.controller = build_controller(choice, self.kin, Path(policies_dir))
+        self.trail = deque(maxlen=TRAIL_POINTS)
+
+        self.reset_to_rest()
+
+
+    def use_controller(self, choice: str, controller: Controller) -> None:
+        """Swap in an already-built controller. The arm and q_cmd carry on from where they are.
+
+        Args:
+            choice: Its dropdown name.
+            controller: The controller (from ``build_controller``).
+        """
+        controller.reset()  # a fresh start: no stale previous action from another run
+        self.controller = controller
+        self.controller_name = choice
+        self._prev_dq = np.zeros(N_JOINTS)
+
+
+    def reset_to_rest(self) -> None:
+        """Teleport to REST_Q, command REST_Q, clear the controller's memory and the trail."""
+        self.arm.reset(REST_Q)
+        self.q_cmd = REST_Q.copy()
+        self.controller.reset()
+
+        # Readout history.
+        self.trail.clear()
+        self._flips = deque(maxlen=CONTROL_HZ)  # flips on each of the last CONTROL_HZ ticks
+        self._prev_dq = np.zeros(N_JOINTS)
+        self._last_dq = np.zeros(N_JOINTS)
+
+
+    def step(self, target: Target) -> None:
+        """One control tick: read joints, step the controller, command, simulate 1 / CONTROL_HZ s.
+
+        Args:
+            target: The goal for this tick (the same one every arm gets).
+        """
+        # The control tick itself, as in so101ik/loop.py.
+        q = self.arm.read_q()
+        dq = self.controller.step(q, self.q_cmd, target)
+        self.q_cmd = apply_dq(self.q_cmd, dq, self.kin)
+        self.arm.write_q_cmd(self.q_cmd)
+
+        # Bookkeeping for the readout and the trail.
+        self.record_step(dq)
+        self.trail.append(self.arm.site_pos())
+
+
+    def record_step(self, dq: np.ndarray) -> None:
+        """Remember a joint step for the speed and chatter readout.
+
+        Args:
+            dq: The step the controller just took, shape (5,), radians.
+        """
+        self._flips.append(count_sign_flips(self._prev_dq, dq))
+        self._prev_dq = dq
+        self._last_dq = dq
+
+
+    def status(self, target: Target) -> RigStatus:
+        """This arm's readout row.
+
+        Args:
+            target: The target to measure errors against (the session's last target).
+
+        Returns:
+            The RigStatus (errors are measured at the current joints).
+        """
+        err = self.kin.pose_error(self.arm.read_q(), target)
+
+        # Flips per tick, averaged over the window, times ticks per second, per joint.
+        ticks_seen = max(len(self._flips), 1)
+        flips_per_s = sum(self._flips) * CONTROL_HZ / ticks_seen / N_JOINTS
+
+        fastest_step = np.max(np.abs(self._last_dq))
+
+        return RigStatus(
+            slot=self.slot,
+            controller=self.controller_name,
+            pos_err_mm=float(1000 * np.linalg.norm(err[:3])),
+            pitch_err_deg=float(np.rad2deg(err[3])),
+            roll_err_deg=float(np.rad2deg(err[4])),
+            joint_speed_deg_s=float(np.rad2deg(fastest_step) * CONTROL_HZ),
+            flips_per_s=float(flips_per_s),
+        )
+
+
+    def frame(self, geom_ids: list[int]) -> ArmFrame:
+        """Copy out this arm's geom poses and trail.
+
+        Args:
+            geom_ids: The geoms whose poses to report (from ``meshes.visual_geom_meshes``).
+
+        Returns:
+            The ArmFrame.
+        """
+        positions, wxyzs = geom_poses(self.arm.data, geom_ids)
+        trail = np.array(self.trail).reshape(-1, 3)
+
+        return ArmFrame(self.slot, positions, wxyzs, trail)
+
+
+class Session:
+    """The live simulation: the arms, plus the target stream, clock and pause they share.
+
+    Attributes:
+        lock: Held by every public method; the GUI and the sim loop run in different threads.
+        policies_dir: Folder holding exported policies.
+        rigs: The arms, in slot order. rigs[0] is always the first arm (slot 0).
+        kin: Robot kinematics (the same for every arm).
+        t: Session clock, seconds of simulated time since launch or the last reset.
+        target_fn: The target stream, a function of t.
+        target: The target used on the last tick (or the starting hold target).
         paused: When True, tick() does nothing.
     """
 
     def __init__(self, policies_dir: Path, controller: str = "tuned"):
-        """Start at rest, holding still, with the given controller.
+        """Start with one arm at rest, holding still, with the given controller.
 
         Args:
             policies_dir: Folder holding exported policies (for policy controller choices).
-            controller: Initial controller choice (see ``controller_choices``).
+            controller: The first arm's controller choice (see ``controller_choices``).
         """
         self.lock = threading.Lock()
         self.policies_dir = Path(policies_dir)
-        self.arm = SimArm(q0=REST_Q)
-        self.kin = self.arm.kin
-        self.controller_name = controller
-        self.controller = build_controller(controller, self.kin, self.policies_dir)
+        self.rigs = [Rig(0, controller, self.policies_dir)]
+        self.kin = self.rigs[0].kin
         self.paused = False
         self.t = 0.0
+
+        # Only one add_rig at a time, so the slot it picks stays free while the policy loads.
+        self._add_lock = threading.Lock()
 
         # Start by holding the gripper where it is (position only), so nothing moves at launch.
         rest_pos, _ = self.kin.fk(REST_Q)
         self.set_target(Target(pos=rest_pos))
 
-        self.trail = deque(maxlen=TRAIL_POINTS)
         self._tick_times = deque(maxlen=CONTROL_HZ)
         self.reset_to_rest()
 
 
-    def set_controller(self, choice: str) -> None:
-        """Switch controller on the fly. The arm and q_cmd carry on from where they are.
+    # --- the arms ---------------------------------------------------------------------------
+
+    def add_rig(self, choice: str) -> int:
+        """Add an arm at rest, with its own controller, in the lowest free slot.
+
+        It joins in on the next tick (so while paused it waits at rest).
 
         Args:
+            choice: Its controller choice (see ``controller_choices``).
+
+        Returns:
+            The new arm's slot.
+
+        Raises:
+            ValueError: If there are already MAX_ARMS arms, or the policy can't run with this code.
+            FileNotFoundError: If choice is a policy file that doesn't exist.
+        """
+        with self._add_lock:
+            with self.lock:
+                slot = self._free_slot()
+
+            # Building loads a policy file and a simulation: slow, so done without the lock (the
+            # sim keeps ticking meanwhile). If it raises, nothing has been added.
+            rig = Rig(slot, choice, self.policies_dir)
+
+            with self.lock:
+                self.rigs.append(rig)
+                self.rigs.sort(key=lambda each: each.slot)
+
+        return slot
+
+
+    def remove_rig(self, slot: int) -> None:
+        """Remove an arm. The others carry on untouched.
+
+        Args:
+            slot: Which arm (1..MAX_ARMS-1).
+
+        Raises:
+            ValueError: For slot 0 (the first arm stays) or a slot with no arm.
+        """
+        if slot == 0:
+            raise ValueError("the first arm can't be removed")
+
+        with self.lock:
+            rig = self._find_rig(slot)
+            self.rigs.remove(rig)
+
+
+    def rig(self, slot: int) -> Rig:
+        """The arm in a slot.
+
+        Args:
+            slot: Which arm.
+
+        Returns:
+            Its Rig. (Read it from the GUI thread only for display; the sim thread changes it.)
+
+        Raises:
+            ValueError: If no arm is in that slot.
+        """
+        with self.lock:
+            return self._find_rig(slot)
+
+
+    def set_controller(self, slot: int, choice: str) -> None:
+        """Switch one arm's controller on the fly. The arm and its q_cmd carry on where they are.
+
+        Args:
+            slot: Which arm.
             choice: A name from ``controller_choices``.
 
         Raises:
             FileNotFoundError: If choice is a policy file that no longer exists.
+            ValueError: If the policy can't run with this code, or no arm is in that slot (e.g.
+                it was just removed). The arm keeps its old controller.
         """
+        # Loading can be slow, so it happens before taking the lock.
         controller = build_controller(choice, self.kin, self.policies_dir)
 
         with self.lock:
-            controller.reset()  # a fresh start: no stale previous action from another run
-            self.controller = controller
-            self.controller_name = choice
-            self._prev_dq = np.zeros(5)
+            self._find_rig(slot).use_controller(choice, controller)
 
+
+    def _free_slot(self) -> int:
+        """The lowest slot with no arm in it. Call with the lock held.
+
+        Raises:
+            ValueError: If all MAX_ARMS slots are taken.
+        """
+        taken = {rig.slot for rig in self.rigs}
+
+        for slot in range(MAX_ARMS):
+            if slot not in taken:
+                return slot
+
+        raise ValueError(f"at most {MAX_ARMS} arms")
+
+
+    def _find_rig(self, slot: int) -> Rig:
+        """The arm in a slot. Call with the lock held.
+
+        Raises:
+            ValueError: If no arm is in that slot.
+        """
+        for rig in self.rigs:
+            if rig.slot == slot:
+                return rig
+
+        raise ValueError(f"no arm in slot {slot}")
+
+
+    # --- the shared goal, clock and pause -----------------------------------------------------
 
     def set_target_fn(self, target_fn: TargetFn) -> None:
         """Follow a new target stream from the next tick. Nothing is reset; the clock runs on.
@@ -256,7 +526,7 @@ class Session:
 
 
     def set_paused(self, paused: bool) -> None:
-        """Pause or resume the simulation.
+        """Pause or resume the simulation (every arm).
 
         Args:
             paused: True to freeze, False to run.
@@ -267,22 +537,16 @@ class Session:
 
 
     def reset_to_rest(self) -> None:
-        """Teleport to REST_Q, command REST_Q, clear the controller's memory and the trail."""
+        """Every arm back to rest (see ``Rig.reset_to_rest``), and the clock back to 0."""
         with self.lock:
-            self.arm.reset(REST_Q)
-            self.q_cmd = REST_Q.copy()
             self.t = 0.0
-            self.controller.reset()
 
-            # Readout history.
-            self.trail.clear()
-            self._flips = deque(maxlen=CONTROL_HZ)
-            self._prev_dq = np.zeros(5)
-            self._last_dq = np.zeros(5)
+            for rig in self.rigs:
+                rig.reset_to_rest()
 
 
     def tick(self) -> bool:
-        """Run one control tick unless paused: read joints, step the controller, command, simulate.
+        """Run one control tick on every arm unless paused, all against the same target.
 
         Returns:
             True if the simulation advanced, False if paused.
@@ -291,23 +555,19 @@ class Session:
             if self.paused:
                 return False
 
-            # The control tick itself, as in so101ik/loop.py.
+            # One target per tick, shared: every arm chases exactly the same goal.
             self.target = self.target_fn(self.t)
-            q = self.arm.read_q()
-            dq = self.controller.step(q, self.q_cmd, self.target)
-            self.q_cmd = apply_dq(self.q_cmd, dq, self.kin)
-            self.arm.write_q_cmd(self.q_cmd)
-            self.t += 1.0 / CONTROL_HZ
 
-            # Bookkeeping for the readout and the trail.
-            self._flips.append(count_sign_flips(self._prev_dq, dq))
-            self._prev_dq = dq
-            self._last_dq = dq
-            self.trail.append(self.arm.site_pos())
+            for rig in self.rigs:
+                rig.step(self.target)
+
+            self.t += 1.0 / CONTROL_HZ
             self._tick_times.append(time.perf_counter())
 
             return True
 
+
+    # --- reading out --------------------------------------------------------------------------
 
     def status(self) -> Status:
         """A snapshot of the live readout numbers.
@@ -316,19 +576,9 @@ class Session:
             The Status (errors are measured at the current joints, against the last target).
         """
         with self.lock:
-            err = self.kin.pose_error(self.arm.read_q(), self.target)
-            flips_per_s = sum(self._flips) * CONTROL_HZ / max(len(self._flips), 1)
+            rows = [rig.status(self.target) for rig in self.rigs]
 
-            return Status(
-                controller=self.controller_name,
-                paused=self.paused,
-                pos_err_mm=float(1000 * np.linalg.norm(err[:3])),
-                pitch_err_deg=float(np.rad2deg(err[3])),
-                roll_err_deg=float(np.rad2deg(err[4])),
-                joint_speed_deg_s=float(np.rad2deg(np.max(np.abs(self._last_dq))) * CONTROL_HZ),
-                flips_per_s=float(flips_per_s),
-                tick_hz=self._tick_hz(),
-            )
+            return Status(paused=self.paused, tick_hz=self._tick_hz(), rigs=rows)
 
 
     def _tick_hz(self) -> float:
@@ -348,13 +598,12 @@ class Session:
             geom_ids: The geoms whose poses to report (from ``meshes.visual_geom_meshes``).
 
         Returns:
-            The Frame.
+            The Frame: the shared target, then each arm's poses and trail.
         """
         with self.lock:
-            positions, wxyzs = geom_poses(self.arm.data, geom_ids)
-            trail = np.array(self.trail).reshape(-1, 3)
+            arms = [rig.frame(geom_ids) for rig in self.rigs]
 
-            return Frame(positions, wxyzs, trail, self.target)
+            return Frame(target=self.target, arms=arms)
 
 
 def run_realtime(session: Session, stop: threading.Event, on_tick=None) -> None:

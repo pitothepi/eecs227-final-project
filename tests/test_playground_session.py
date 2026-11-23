@@ -1,4 +1,4 @@
-"""The playground's running simulation: controllers, targets, reset, pause (so101play/session.py)."""
+"""The playground's simulation: arms, controllers, targets, reset, pause (so101play/session.py)."""
 
 import threading
 import time
@@ -10,8 +10,11 @@ from so101ik.arm import CONTROL_HZ
 from so101ik.controllers import DLSController, PolicyController, step_limit
 from so101ik.kinematics import Target
 from so101play.session import (
+    MAX_ARMS,
+    N_JOINTS,
     REST_Q,
     TRAIL_POINTS,
+    Rig,
     Session,
     build_controller,
     controller_choices,
@@ -80,21 +83,21 @@ def test_failed_switch_keeps_the_old_controller(tiny_policy_dir):
     session = Session(tiny_policy_dir)
 
     with pytest.raises(ValueError):
-        session.set_controller("broken.npz")
+        session.set_controller(0, "broken.npz")
 
-    assert session.controller_name == "tuned"
+    assert session.rigs[0].controller_name == "tuned"
     assert session.tick()
 
 
 def test_session_starts_at_rest_holding_still(tiny_policy_dir):
     """At launch the arm is at REST_Q, commanded to stay there, with a target where the gripper is."""
     session = Session(tiny_policy_dir)
-    np.testing.assert_allclose(session.arm.read_q(), REST_Q)
-    np.testing.assert_array_equal(session.q_cmd, REST_Q)
+    np.testing.assert_allclose(session.rigs[0].arm.read_q(), REST_Q)
+    np.testing.assert_array_equal(session.rigs[0].q_cmd, REST_Q)
 
     gripper, _ = session.kin.fk(REST_Q)
     np.testing.assert_allclose(session.target.pos, gripper)
-    assert session.controller_name == "tuned"
+    assert session.rigs[0].controller_name == "tuned"
 
 
 def test_switching_controller_keeps_the_arm_where_it_is(tiny_policy_dir):
@@ -103,15 +106,15 @@ def test_switching_controller_keeps_the_arm_where_it_is(tiny_policy_dir):
     session.set_target(Target(pos=REACHABLE))
     run_ticks(session, 20)
 
-    q_before = session.arm.read_q()
-    q_cmd_before = session.q_cmd.copy()
+    q_before = session.rigs[0].arm.read_q()
+    q_cmd_before = session.rigs[0].q_cmd.copy()
     t_before = session.t
-    session.set_controller("a.npz")
+    session.set_controller(0, "a.npz")
 
-    assert session.controller_name == "a.npz"
-    assert isinstance(session.controller, PolicyController)
-    np.testing.assert_array_equal(session.arm.read_q(), q_before)
-    np.testing.assert_array_equal(session.q_cmd, q_cmd_before)
+    assert session.rigs[0].controller_name == "a.npz"
+    assert isinstance(session.rigs[0].controller, PolicyController)
+    np.testing.assert_array_equal(session.rigs[0].arm.read_q(), q_before)
+    np.testing.assert_array_equal(session.rigs[0].q_cmd, q_cmd_before)
     assert session.t == t_before
 
 
@@ -120,11 +123,11 @@ def test_switching_resets_the_new_controller(tiny_policy_dir):
     session = Session(tiny_policy_dir, controller="a.npz")
     session.set_target(Target(pos=REACHABLE))
     run_ticks(session, 5)
-    assert np.any(session.controller.prev_action != 0)
+    assert np.any(session.rigs[0].controller.prev_action != 0)
 
-    session.set_controller("tuned")
-    session.set_controller("a.npz")
-    np.testing.assert_array_equal(session.controller.prev_action, np.zeros(5))
+    session.set_controller(0, "tuned")
+    session.set_controller(0, "a.npz")
+    np.testing.assert_array_equal(session.rigs[0].controller.prev_action, np.zeros(5))
 
 
 def test_first_tick_after_switch_is_one_small_step(tiny_policy_dir):
@@ -134,10 +137,10 @@ def test_first_tick_after_switch_is_one_small_step(tiny_policy_dir):
     session.set_target(target)
     run_ticks(session, 10)
 
-    session.set_controller("naive")
-    q_cmd_before = session.q_cmd.copy()
+    session.set_controller(0, "naive")
+    q_cmd_before = session.rigs[0].q_cmd.copy()
     session.tick()
-    assert np.max(np.abs(session.q_cmd - q_cmd_before)) <= step_limit(target) + 1e-12
+    assert np.max(np.abs(session.rigs[0].q_cmd - q_cmd_before)) <= step_limit(target) + 1e-12
 
 
 def test_new_target_does_not_reset_anything(tiny_policy_dir):
@@ -146,15 +149,15 @@ def test_new_target_does_not_reset_anything(tiny_policy_dir):
     session.set_target(Target(pos=REACHABLE))
     run_ticks(session, 15)
 
-    q_before = session.arm.read_q()
-    q_cmd_before = session.q_cmd.copy()
-    controller_before = session.controller
+    q_before = session.rigs[0].arm.read_q()
+    q_cmd_before = session.rigs[0].q_cmd.copy()
+    controller_before = session.rigs[0].controller
     t_before = session.t
     session.set_target_fn(lambda t: Target(pos=REACHABLE + [0.0, 0.0, 0.05 * np.sin(t)]))
 
-    np.testing.assert_array_equal(session.arm.read_q(), q_before)
-    np.testing.assert_array_equal(session.q_cmd, q_cmd_before)
-    assert session.controller is controller_before
+    np.testing.assert_array_equal(session.rigs[0].arm.read_q(), q_before)
+    np.testing.assert_array_equal(session.rigs[0].q_cmd, q_cmd_before)
+    assert session.rigs[0].controller is controller_before
     assert session.t == t_before
 
 
@@ -179,11 +182,11 @@ def test_dls_controllers_reach_a_reachable_target(tiny_policy_dir, name):
     """Ticking a DLS controller for 3 s brings the gripper within 5 mm of a reachable target."""
     session = Session(tiny_policy_dir, controller=name)
     session.set_target(Target(pos=REACHABLE))
-    start_mm = session.status().pos_err_mm
+    start_mm = session.status().rigs[0].pos_err_mm
     run_ticks(session, 3 * CONTROL_HZ)
 
     assert start_mm > 50
-    assert session.status().pos_err_mm < 5
+    assert session.status().rigs[0].pos_err_mm < 5
 
 
 def test_policy_controller_ticks_within_the_speed_limit(tiny_policy_dir):
@@ -193,9 +196,9 @@ def test_policy_controller_ticks_within_the_speed_limit(tiny_policy_dir):
     session.set_target(target)
 
     for _ in range(30):
-        q_cmd_before = session.q_cmd.copy()
+        q_cmd_before = session.rigs[0].q_cmd.copy()
         session.tick()
-        assert np.max(np.abs(session.q_cmd - q_cmd_before)) <= step_limit(target) + 1e-6
+        assert np.max(np.abs(session.rigs[0].q_cmd - q_cmd_before)) <= step_limit(target) + 1e-6
 
 
 def test_reset_to_rest_teleports_and_clears(tiny_policy_dir):
@@ -205,12 +208,12 @@ def test_reset_to_rest_teleports_and_clears(tiny_policy_dir):
     run_ticks(session, 30)
 
     session.reset_to_rest()
-    np.testing.assert_allclose(session.arm.read_q(), REST_Q)
-    np.testing.assert_array_equal(session.q_cmd, REST_Q)
-    np.testing.assert_array_equal(session.arm.data.qvel, 0.0)
-    np.testing.assert_array_equal(session.controller.prev_action, np.zeros(5))
-    assert len(session.trail) == 0
-    assert session.controller_name == "a.npz"  # the controller choice survives
+    np.testing.assert_allclose(session.rigs[0].arm.read_q(), REST_Q)
+    np.testing.assert_array_equal(session.rigs[0].q_cmd, REST_Q)
+    np.testing.assert_array_equal(session.rigs[0].arm.data.qvel, 0.0)
+    np.testing.assert_array_equal(session.rigs[0].controller.prev_action, np.zeros(5))
+    assert len(session.rigs[0].trail) == 0
+    assert session.rigs[0].controller_name == "a.npz"  # the controller choice survives
 
 
 def test_pause_freezes_the_simulation(tiny_policy_dir):
@@ -218,15 +221,15 @@ def test_pause_freezes_the_simulation(tiny_policy_dir):
     session = Session(tiny_policy_dir)
     session.set_target(Target(pos=REACHABLE))
     session.set_paused(True)
-    q_cmd_before = session.q_cmd.copy()
+    q_cmd_before = session.rigs[0].q_cmd.copy()
 
     assert session.tick() is False
-    np.testing.assert_array_equal(session.q_cmd, q_cmd_before)
+    np.testing.assert_array_equal(session.rigs[0].q_cmd, q_cmd_before)
     assert session.status().paused
 
     session.set_paused(False)
     assert session.tick() is True
-    assert np.any(session.q_cmd != q_cmd_before)
+    assert np.any(session.rigs[0].q_cmd != q_cmd_before)
 
 
 def test_trail_keeps_the_most_recent_gripper_positions(tiny_policy_dir):
@@ -236,8 +239,8 @@ def test_trail_keeps_the_most_recent_gripper_positions(tiny_policy_dir):
     run_ticks(session, TRAIL_POINTS + 10)
 
     frame = session.frame([])
-    assert frame.trail.shape == (TRAIL_POINTS, 3)
-    np.testing.assert_allclose(frame.trail[-1], session.arm.site_pos(), atol=1e-6)
+    assert frame.arms[0].trail.shape == (TRAIL_POINTS, 3)
+    np.testing.assert_allclose(frame.arms[0].trail[-1], session.rigs[0].arm.site_pos(), atol=1e-6)
 
 
 def test_status_reports_errors_against_the_current_target(tiny_policy_dir):
@@ -247,8 +250,8 @@ def test_status_reports_errors_against_the_current_target(tiny_policy_dir):
     session.set_target(target)
     session.tick()
 
-    err = session.kin.pose_error(session.arm.read_q(), target)
-    status = session.status()
+    err = session.kin.pose_error(session.rigs[0].arm.read_q(), target)
+    status = session.status().rigs[0]
     assert status.pos_err_mm == pytest.approx(1000 * np.linalg.norm(err[:3]))
     assert status.pitch_err_deg == pytest.approx(np.rad2deg(err[3]))
     assert status.roll_err_deg == pytest.approx(np.rad2deg(err[4]))
@@ -262,7 +265,7 @@ def test_count_sign_flips():
 
 
 def test_chattering_controller_shows_flips(tiny_policy_dir):
-    """A controller whose steps alternate direction every tick reports flips per second."""
+    """A controller whose joint 0 reverses every tick reads CONTROL_HZ / 5 flips per joint per s."""
 
     class Chatter:
         """Fake controller: joint 0 goes +0.01 rad, then -0.01 rad, and so on."""
@@ -281,9 +284,9 @@ def test_chattering_controller_shows_flips(tiny_policy_dir):
             self.sign = 1.0
 
     session = Session(tiny_policy_dir)
-    session.controller = Chatter(session.kin)
+    session.rigs[0].controller = Chatter(session.kin)
     run_ticks(session, CONTROL_HZ + 1)
-    assert session.status().flips_per_s == pytest.approx(CONTROL_HZ)
+    assert session.status().rigs[0].flips_per_s == pytest.approx(CONTROL_HZ / N_JOINTS)
 
 
 def test_run_realtime_holds_control_hz(tiny_policy_dir):
@@ -299,3 +302,187 @@ def test_run_realtime_holds_control_hz(tiny_policy_dir):
     assert not thread.is_alive()
     ticks = round(session.t * CONTROL_HZ)
     assert 0.8 * CONTROL_HZ <= ticks <= 1.2 * CONTROL_HZ
+
+
+# --- several arms -----------------------------------------------------------------------------
+
+def test_every_rig_gets_the_same_target(tiny_policy_dir):
+    """All arms are stepped against one target per tick, so two DLS arms both reach it."""
+    session = Session(tiny_policy_dir, controller="tuned")
+    session.add_rig("naive")
+    target = Target(pos=REACHABLE)
+    session.set_target(target)
+    run_ticks(session, 3 * CONTROL_HZ)
+
+    rows = session.status().rigs
+    assert [row.controller for row in rows] == ["tuned", "naive"]
+    assert all(row.pos_err_mm < 5 for row in rows)
+    assert session.frame([]).target is target
+
+
+def test_adding_and_removing_leaves_other_arms_alone(tiny_policy_dir):
+    """add_rig / remove_rig don't touch the other rigs' q_cmd or joints."""
+    session = Session(tiny_policy_dir)
+    session.set_target(Target(pos=REACHABLE))
+    run_ticks(session, 20)
+
+    first = session.rigs[0]
+    q_cmd_before = first.q_cmd.copy()
+    q_before = first.arm.read_q()
+
+    session.add_rig("tuned")
+    session.remove_rig(1)
+
+    assert session.rigs == [first]
+    assert np.array_equal(first.q_cmd, q_cmd_before)
+    assert np.array_equal(first.arm.read_q(), q_before)
+
+
+def test_new_arm_starts_at_rest(tiny_policy_dir):
+    """A newly added arm starts at REST_Q (commanded there too), even if the others have moved."""
+    session = Session(tiny_policy_dir)
+    session.set_target(Target(pos=REACHABLE))
+    run_ticks(session, 20)
+
+    slot = session.add_rig("naive")
+    new = session.rig(slot)
+
+    np.testing.assert_allclose(new.arm.read_q(), REST_Q)
+    np.testing.assert_array_equal(new.q_cmd, REST_Q)
+    assert len(new.trail) == 0
+    assert not np.allclose(session.rigs[0].arm.read_q(), REST_Q)
+
+
+def test_arm_added_while_paused_waits_for_resume(tiny_policy_dir):
+    """An arm added while paused stays at rest until the simulation resumes."""
+    session = Session(tiny_policy_dir)
+    session.set_target(Target(pos=REACHABLE))
+    session.set_paused(True)
+
+    slot = session.add_rig("tuned")
+    run_ticks(session, 5)
+    np.testing.assert_array_equal(session.rig(slot).q_cmd, REST_Q)
+
+    session.set_paused(False)
+    run_ticks(session, 5)
+    assert not np.array_equal(session.rig(slot).q_cmd, REST_Q)
+
+
+def test_reset_and_pause_cover_all_arms(tiny_policy_dir):
+    """reset_to_rest returns every rig to REST_Q; while paused no rig moves."""
+    session = Session(tiny_policy_dir)
+    session.add_rig("naive")
+    session.set_target(Target(pos=REACHABLE))
+    run_ticks(session, 20)
+
+    session.set_paused(True)
+    q_cmds_before = [rig.q_cmd.copy() for rig in session.rigs]
+    run_ticks(session, 5)
+
+    for rig, q_cmd_before in zip(session.rigs, q_cmds_before):
+        np.testing.assert_array_equal(rig.q_cmd, q_cmd_before)
+
+    session.reset_to_rest()
+
+    for rig in session.rigs:
+        np.testing.assert_allclose(rig.arm.read_q(), REST_Q)
+        np.testing.assert_array_equal(rig.q_cmd, REST_Q)
+        assert len(rig.trail) == 0
+
+
+def test_arm_limit_and_first_arm_is_permanent(tiny_policy_dir):
+    """A 5th arm raises ValueError; remove_rig(0) and removing an unknown slot raise ValueError."""
+    session = Session(tiny_policy_dir)
+
+    for _ in range(MAX_ARMS - 1):
+        session.add_rig("tuned")
+
+    with pytest.raises(ValueError):
+        session.add_rig("tuned")
+
+    with pytest.raises(ValueError):
+        session.remove_rig(0)
+
+    session.remove_rig(2)
+
+    with pytest.raises(ValueError):
+        session.remove_rig(2)
+
+    assert len(session.rigs) == MAX_ARMS - 1
+
+
+def test_slots_are_reused_lowest_first(tiny_policy_dir):
+    """After removing slot 1 of {0, 1, 2}, the next add gets slot 1; rigs stay in slot order."""
+    session = Session(tiny_policy_dir)
+    assert session.add_rig("tuned") == 1
+    assert session.add_rig("tuned") == 2
+
+    session.remove_rig(1)
+
+    assert session.add_rig("naive") == 1
+    assert [rig.slot for rig in session.rigs] == [0, 1, 2]
+    assert session.rig(1).controller_name == "naive"
+
+
+def test_bad_policy_adds_no_arm(tiny_policy_dir):
+    """add_rig with a missing or unusable policy raises and leaves the arms as they were."""
+    write_broken_policy(tiny_policy_dir)
+    session = Session(tiny_policy_dir)
+
+    with pytest.raises(FileNotFoundError):
+        session.add_rig("missing.npz")
+
+    with pytest.raises(ValueError, match="broken.npz"):
+        session.add_rig("broken.npz")
+
+    assert [rig.slot for rig in session.rigs] == [0]
+    assert session.add_rig("tuned") == 1  # the failed adds didn't use up a slot
+
+
+def test_switching_one_arm_leaves_the_other(tiny_policy_dir):
+    """set_controller(1, ...) changes only rig 1's controller."""
+    session = Session(tiny_policy_dir)
+    session.add_rig("tuned")
+    first_controller = session.rigs[0].controller
+
+    session.set_controller(1, "a.npz")
+
+    assert session.rig(1).controller_name == "a.npz"
+    assert isinstance(session.rig(1).controller, PolicyController)
+    assert session.rigs[0].controller_name == "tuned"
+    assert session.rigs[0].controller is first_controller
+
+
+def test_switching_an_unknown_arm_raises(tiny_policy_dir):
+    """set_controller on a slot with no arm (e.g. just removed) raises ValueError."""
+    session = Session(tiny_policy_dir)
+
+    with pytest.raises(ValueError):
+        session.set_controller(3, "tuned")
+
+
+def test_flips_are_per_joint(tiny_policy_dir):
+    """Flips are per joint: one joint (of 5) reversing every tick reads 30 / 5 = 6 flips/s."""
+    rig = Rig(0, "tuned", tiny_policy_dir)
+    sign = 1.0
+
+    for _ in range(CONTROL_HZ + 1):
+        sign = -sign
+        rig.record_step(np.array([1e-2 * sign, 1e-2, 1e-2, 1e-2, 1e-2]))
+
+    flips_per_s = rig.status(Target(pos=REACHABLE)).flips_per_s
+    assert abs(flips_per_s - CONTROL_HZ / N_JOINTS) < 1
+
+
+def test_frame_has_one_entry_per_arm(tiny_policy_dir):
+    """frame() reports every rig's slot, geom poses and trail, in slot order."""
+    session = Session(tiny_policy_dir)
+    session.add_rig("naive")
+    run_ticks(session, 3)
+
+    frame = session.frame([0, 1])
+
+    assert [arm.slot for arm in frame.arms] == [0, 1]
+    assert frame.arms[1].geom_positions.shape == (2, 3)
+    assert frame.arms[1].geom_wxyzs.shape == (2, 4)
+    assert frame.arms[1].trail.shape == (3, 3)
