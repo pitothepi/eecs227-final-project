@@ -386,6 +386,8 @@ out-of-distribution):
   slope is ~3σ², which vanishes as gSDE shrinks σ: once the policy outputs ~0 near targets,
   neither noise nor gradient can teach it to output more. A flat zone in the middle instead
   of at the edges. Left running as the comparison for v10.
+- **Status:** stopped at ~44M (06:25). No change from 22M: reached 0–6%, held 0%, median final
+  34–60 mm, flips 0.0/s throughout.
 
 ## v10: v9 with the "expo" blend (10% linear + 90% cubic) — branch `experiments`
 
@@ -395,6 +397,30 @@ out-of-distribution):
   limit (RC-transmitter expo). Slope at a = 0 is 0.1 (10× finer than linear, but never zero);
   a = 0.2 → 2.7 mrad (~0.8 mm at the hand; linear 20, cubic 0.8); a = 1 → full speed.
 - **Config:** as v9, up to 80M, side by side with v9.
+- **Results so far (20M):** parks like v9: eval reached 0–16%, held 0%, median final 32–50 mm,
+  flips 0–2.6/s; approach 66 mm at 0.5 s, 46 at 1 s, then flat at ~47 mm.
+- **Diagnosis (revises v9's): it is the bias/gain ratio, not the curve's slope.** At the
+  target, v10's raw outputs are *not* ~0 (median 0.3–0.5), and mostly not aimed at the target:
+  the sideways part of the motion is 0.15–0.18 × the error, the part toward it 0.04–0.09. A
+  monotonic action curve squeezes the useful (error-driven) output and the useless
+  (pose-driven) bias by the same factor, so their ratio, which sets where the arm parks, barely
+  changes (v8 linear: ~5 cm, v10 expo: ~4.5 cm). The curve slowed the drift (hence no jitter),
+  it didn't make the policy more accurate.
+- **Next (not started; architecture decision for the user):** make zero error give exactly
+  zero output by construction, e.g. (a) the network outputs a gain matrix that multiplies the
+  weighted error vector (a learned, pose-dependent "J⁺"), or (b) a = f(obs) − f(obs with the
+  error channels zeroed). Both need a custom SB3 policy. Kept running meanwhile.
+
+## v7a_rerun: v7a's exact config, seed 0, 80M
+
+- **Date:** 2026-11-23 (launched 06:25, autonomously).
+- **Goal:** a complete best-so-far run. v7a was the best reacher (52M: reached up to 58%,
+  median 24 mm) but was OOM-killed at 53M with no checkpoint. Same seed and config replay it
+  exactly (deterministic), then continue to 80M, giving a resumable model.zip and a final
+  policy for the report and the real-arm tests.
+- **Config:** identical to v7a (`--sde --squash --near --action-mode absolute`, default raw
+  bound 3, reward `v3_smooth`, obs `multi`, 8 × 16 envs). Run from branch `experiments`,
+  whose defaults reproduce `impl`'s behaviour exactly.
 - **Results:** (pending)
 
 ## Candidate ideas (not scheduled)
