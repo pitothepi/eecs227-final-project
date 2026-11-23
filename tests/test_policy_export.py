@@ -9,6 +9,7 @@ from so101ik.env import ReachEnv
 from so101ik.kinematics import HOME_Q, Target
 from so101ik.obs import policy_obs
 from so101ik.training import export_policy, make_model, make_vec_env
+from so101ik.zero_bias import ZeroErrorSync, sync_zero_error
 
 
 @pytest.fixture(scope="module")
@@ -256,3 +257,56 @@ def test_expo_action_has_a_slope_at_zero():
     slope = action_to_dq(np.full(5, tiny), fast, "expo")[0] / (tiny * MAX_STEP)
     assert np.isclose(slope, EXPO_LINEAR, rtol=1e-3)
     assert action_to_dq(np.full(5, tiny), fast, "cubic")[0] / (tiny * MAX_STEP) < 1e-6
+
+
+@pytest.fixture(scope="module")
+def tiny_zero_bias_export(tmp_path_factory):
+    """A barely-trained zero-bias gSDE model (multi, absolute, squashed), exported to .npz."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1, obs_layout="multi", action_mode="absolute",
+                        squash=True)
+    model = make_model(venv, device="cpu", sde=True, zero_bias=True,
+                       n_steps=256, batch_size=64, n_epochs=2)
+    model.learn(total_timesteps=512, callback=ZeroErrorSync())
+    sync_zero_error(model, venv)
+    path = tmp_path_factory.mktemp("policy") / "tiny_zero_bias.npz"
+    export_policy(model, venv, path)
+
+    return model, venv, path
+
+
+def test_numpy_zero_bias_matches_sb3(tiny_zero_bias_export):
+    """The numpy zero-bias forward pass equals tanh(SB3's deterministic raw action)."""
+    model, venv, path = tiny_zero_bias_export
+    policy = PolicyController(ReachEnv().sim.kin, path)
+    assert policy.zero_bias
+
+    env = ReachEnv(obs_layout="multi", action_mode="absolute", squash=True)
+    obs, _ = env.reset(seed=0)
+    rng = np.random.default_rng(0)
+    for _ in range(50):
+        raw, _ = model.predict(venv.normalize_obs(obs), deterministic=True)
+        np.testing.assert_allclose(policy.act(obs), np.tanh(raw), atol=1e-5)
+        obs, *_ = env.step(rng.uniform(-3, 3, 5).astype(np.float32))
+
+
+def test_zero_bias_policy_holds_still_at_the_target(tiny_zero_bias_export):
+    """At zero pose error the joint step is exactly 0, whatever the previous action and lag."""
+    _, _, path = tiny_zero_bias_export
+    policy = PolicyController(ReachEnv().sim.kin, path)
+    q = HOME_Q + np.array([0.1, -0.2, 0.1, 0.05, 0.3])
+    pos, _ = policy.kin.fk(q)
+    pitch, roll = policy.kin.task(q)[3:]
+    target = Target(pos=pos, pitch=float(pitch), roll=float(roll), w_pitch=1.0, w_roll=0.1)
+
+    policy.reset()
+    policy.prev_action = np.full(5, 0.7, dtype=np.float32)
+    dq = policy.step(q, q + 0.02, target)
+
+    np.testing.assert_array_equal(dq, np.zeros(5))
+    assert np.max(np.abs(policy.step(q + 0.05, q, target))) > 0  # off target: it moves
+
+
+def test_older_exports_are_not_zero_bias(tiny_sde):
+    """Exports without the zero_bias key load as plain policies."""
+    _, _, path = tiny_sde
+    assert PolicyController(ReachEnv().sim.kin, path).zero_bias is False

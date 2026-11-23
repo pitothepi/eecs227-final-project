@@ -352,9 +352,37 @@ class PolicyController:
         self.squash = bool(data["squash"]) if "squash" in data else False
         self.raw_bound = float(data["raw_bound"]) if "raw_bound" in data else RAW_ACTION_BOUND
 
+        # Zero-bias policies (zero_bias.py) output net(obs) - net(obs with zero error), so their
+        # action is exactly 0 on the target. Older exports: plain.
+        self.zero_bias = bool(data["zero_bias"]) if "zero_bias" in data else False
+        self.error_idx = data["error_idx"] if "error_idx" in data else np.array([], dtype=int)
+
         self.prev_action = np.zeros(5, dtype=np.float32)
         self.prev_q = None    # last measured joints (for the velocity input)
         self.last_obs = None  # the most recent observation (handy for debugging)
+
+
+    def network_mean(self, obs: np.ndarray) -> np.ndarray:
+        """The actor network's raw output for one observation: normalize, MLP, linear output.
+
+        Args:
+            obs: Observation from ``policy_obs``, shape (obs_dim(self.obs_layout),).
+
+        Returns:
+            The action-distribution mean PPO trained, shape (5,) (raw: before squash or clip).
+        """
+        # Normalize the input, exactly as VecNormalize did.
+        x = (obs - self.obs_mean) / self.obs_std
+        x = np.clip(x, -self.clip_obs, self.clip_obs)
+
+        # Hidden layers: linear, then tanh.
+        for W, b in self.weights[:-1]:
+            x = np.tanh(W @ x + b)
+
+        # Output layer: linear.
+        W, b = self.weights[-1]
+
+        return W @ x + b
 
 
     def act(self, obs: np.ndarray) -> np.ndarray:
@@ -366,17 +394,15 @@ class PolicyController:
         Returns:
             Action, shape (5,), in [-1, 1].
         """
-        # Normalize the input.
-        x = (obs - self.obs_mean) / self.obs_std
-        x = np.clip(x, -self.clip_obs, self.clip_obs)
+        mean = self.network_mean(obs)
 
-        # Hidden layers: linear, then tanh.
-        for W, b in self.weights[:-1]:
-            x = np.tanh(W @ x + b)
-
-        # Output layer: linear. This is the mean of the action distribution PPO trained.
-        W, b = self.weights[-1]
-        mean = W @ x + b
+        # Zero-bias policy: subtract what the network says when the error is exactly zero.
+        # Zeroing the *raw* error entries and normalizing gives the same "zero error" input the
+        # policy was trained with (zero_bias.normalized_zero).
+        if self.zero_bias:
+            at_zero_error = obs.copy()
+            at_zero_error[self.error_idx] = 0.0
+            mean = mean - self.network_mean(at_zero_error)
 
         # Do what the training env did with it: squash (tanh of the bounded raw output), or clip.
         if self.squash:

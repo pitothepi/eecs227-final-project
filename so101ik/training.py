@@ -426,7 +426,9 @@ def export_policy(model: PPO, venv: VecNormalize, path: Path) -> None:
 
     The actor is ``tanh(W0 x + b0) -> tanh(W1 . + b1) -> W2 . + b2`` (the action mean; at
     deployment we use the mean, not a random sample). Also saved: the observation layout, the
-    action mode, and whether the env squashed actions (tanh of the raw action) or clipped them.
+    action mode, whether the env squashed actions (tanh of the raw action) or clipped them, and
+    whether it's a zero-bias policy (then the runtime subtracts the actor's output at zero
+    error; ``error_idx`` says which inputs are the error).
 
     Args:
         model: The trained PPO model.
@@ -454,5 +456,7 @@ def export_policy(model: PPO, venv: VecNormalize, path: Path) -> None:
         action_mode=np.array(venv.get_attr("action_mode")[0]),
         squash=np.array(bool(venv.get_attr("squash")[0])),
         raw_bound=np.array(float(venv.get_attr("raw_bound")[0])),
+        zero_bias=np.array(isinstance(model.policy, ZeroBiasPolicy)),
+        error_idx=error_indices(venv.get_attr("obs_layout")[0]),
         **arrays,
     )
