@@ -18,8 +18,9 @@ The author is new to RL and will read and modify this code by hand.
 - Tunable constants are UPPER_CASE at the top of their module, each with a comment saying what
   it does and what happens if it goes up or down.
 - Keep it simple: plain functions and small classes, type hints throughout, no metaprogramming,
-  no clever one-liners, no inheritance beyond `typing.Protocol`. Prefer clear and explicit to
-  short. Functions stay under about 40 lines.
+  no clever one-liners. Inheritance where it makes sense (e.g. subclassing a framework class
+  such as SB3's policy); for our own interfaces prefer `typing.Protocol` over base classes.
+  Prefer clear and explicit to short. Functions stay under about 40 lines.
 - Tests are documentation too: each test has a one-line docstring stating the behaviour it pins.
 - **Whitespace** (the author finds dense code hard to read): one blank line separates logical
   steps *within* a function (gather inputs / compute / return); **two** blank lines separate
