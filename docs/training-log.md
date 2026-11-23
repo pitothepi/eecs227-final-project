@@ -93,6 +93,10 @@ Things that cost time and are worth remembering.
 - **Memory budget.** WSL gets 9.3 GB; VS Code and the rest use ~3 GB. One 16×16 run ≈ 2.7 GB;
   two 8×16 runs side by side leave ~3 GB free. Don't run the 8-worker benchmark alongside
   training.
-- **Jitter metric caveat.** `env/action_change` includes exploration noise (see top). A clean
-  jitter measure needs the deterministic policy: TODO, add direction flips per second (of
-  `q_cmd`, last second of each episode) to the reach benchmark.
+- **Jitter metric caveat.** `env/action_change` includes exploration noise (see top). The clean
+  measure is `flips_per_s` (direction reversals of `q_cmd` per joint per second, last second of
+  each episode, deterministic policy), in the reach benchmark and in the periodic eval.
+- **Periodic eval (from v3 on).** `EvalLogger` evaluates the deterministic policy every 2M
+  steps: 50 benchmark problems from home at full speed (`eval/reached_pct`, `held_pct`,
+  `median_final_mm`, `flips_per_s`), plus one lap each of the level square and the overhead
+  circle (`eval/*_rms_mm`, and pictures in TensorBoard's Images tab).

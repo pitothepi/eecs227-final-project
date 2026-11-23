@@ -114,3 +114,33 @@ def run_to_target(arm: Arm, controller: Controller, target: Target, ticks: int) 
     """
     rows = run_loop(arm, controller, lambda t: target, ticks)
     return {key: np.array([row[key] for row in rows]) for key in ("q", "q_cmd", "err")}
+
+
+def run_trace(
+    arm: Arm,
+    controller: Controller,
+    shape: Callable[[float], Target],
+    period_s: float,
+    laps: int,
+    approach_s: float = 3.0,
+    on_tick: Callable[[dict], None] | None = None,
+) -> list[dict]:
+    """Trace a shape: an unscored approach to its start point, then ``laps`` scored laps.
+
+    Args:
+        arm: The arm to drive.
+        controller: The controller to use.
+        shape: Target as a function of time (see trajectories.py).
+        period_s: Seconds per lap.
+        laps: Number of laps to log.
+        approach_s: Seconds allowed to reach the start point first (not logged).
+        on_tick: Optional per-tick callback (e.g. to draw in the viewer).
+
+    Returns:
+        Log rows of the laps only (see run_loop), with t starting at 0.
+    """
+    start = shape(0.0)
+    run_loop(arm, controller, lambda t: start, int(approach_s * CONTROL_HZ), on_tick)
+
+    return run_loop(arm, controller, shape, int(laps * period_s * CONTROL_HZ), on_tick)
+

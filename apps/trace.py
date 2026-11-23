@@ -22,10 +22,10 @@ from pathlib import Path
 
 import numpy as np
 
-from so101ik.arm import CONTROL_HZ
 from so101ik.controllers import CONTROLLER_NAMES, make_controller
 from so101ik.kinematics import HOME_Q
-from so101ik.loop import run_loop
+from so101ik.loop import run_trace
+from so101ik.plots import trace_figure
 from so101ik.trajectories import SCENARIOS, circle, square
 
 #: Time allowed to move from wherever the arm is to the shape's start point, seconds.
@@ -139,49 +139,12 @@ def write_csv(rows: list[dict], path: Path) -> None:
                              *row["q_cmd"], row["step_us"]])
 
 
-def save_plot(rows: list[dict], args: argparse.Namespace, stats: dict, path: Path) -> None:
-    """Two panels: the path in the shape's plane (desired vs. actual), and error vs. time."""
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    center = np.array(args.center)
-    heading = np.arctan2(center[1], center[0])
-    left = np.array([-np.sin(heading), np.cos(heading), 0.0])
-
-    def plane(points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        offsets = points - center  # (N, 3), metres
-        return 100 * offsets @ left, 100 * offsets[:, 2]  # cm sideways, cm up
-
-    desired = np.array([row["target"].pos for row in rows])
-    actual = np.array([row["x"][:3] for row in rows])
-    t = np.array([row["t"] for row in rows])
-    err = np.array([row["err"] for row in rows])
-
-    fig, (ax_path, ax_err) = plt.subplots(1, 2, figsize=(11, 4.5))
-
-    # Left: the path, as seen from the arm.
-    ax_path.plot(*plane(desired), "--", color="0.5", label="desired")
-    ax_path.plot(*plane(actual), color="tab:blue", label="actual")
-    ax_path.set(xlabel="sideways (cm, + = arm's left)", ylabel="up (cm)", aspect="equal",
-                title="path, seen from the arm")
-    ax_path.legend()
-
-    # Right: tracking error over time.
-    ax_err.plot(t, 1000 * np.linalg.norm(err[:, :3], axis=1), color="tab:blue", label="position (mm)")
-
-    if args.level:
-        ax_err.plot(t, np.rad2deg(np.abs(err[:, 3])), color="tab:orange", label="|pitch| (deg)")
-
-    ax_err.set(xlabel="time (s)", ylabel="error", title="tracking error")
-    ax_err.legend()
-
-    fig.suptitle(f"{controller_label(args)}, {args.shape}{' (level)' if args.level else ''}, "
-                 f"speed {args.speed}, {args.period:g} s/lap: RMS {stats['rms_pos_mm']:.1f} mm")
-    fig.tight_layout()
+def save_plot(rows: list[dict], args: argparse.Namespace, path: Path) -> None:
+    """Save the two-panel trace figure (see so101ik/plots.py) as a PNG."""
+    title = (f"{controller_label(args)}, {args.shape}{' (level)' if args.level else ''}, "
+             f"speed {args.speed}, {args.period:g} s/lap")
+    fig = trace_figure(rows, np.array(args.center), title, show_pitch=args.level)
     fig.savefig(path, dpi=120)
-    plt.close(fig)
 
 
 def main() -> None:
@@ -194,8 +157,7 @@ def main() -> None:
     on_tick = viewer_callback(arm, shape, args.period) if args.viewer else None
 
     try:
-        run_loop(arm, controller, lambda t: shape(0.0), int(APPROACH_S * CONTROL_HZ), on_tick)
-        rows = run_loop(arm, controller, shape, int(args.laps * args.period * CONTROL_HZ), on_tick)
+        rows = run_trace(arm, controller, shape, args.period, args.laps, APPROACH_S, on_tick)
     finally:
         arm.close()
 
@@ -209,7 +171,7 @@ def main() -> None:
     csv_path = args.out or Path("results") / f"{name}.csv"
 
     write_csv(rows, csv_path)
-    save_plot(rows, args, stats, csv_path.with_suffix(".png"))
+    save_plot(rows, args, csv_path.with_suffix(".png"))
     print(f"wrote {csv_path} and {csv_path.with_suffix('.png')}")
 
 

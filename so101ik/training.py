@@ -26,13 +26,18 @@ from pathlib import Path
 import numpy as np
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
+from stable_baselines3.common.logger import Figure as LoggedFigure
 from stable_baselines3.common.vec_env import DummyVecEnv, VecMonitor, VecNormalize
 
 from so101ik.batched_vec_env import BatchedSubprocVecEnv
 from so101ik.benchmark import load_benchmark, run_episode
 from so101ik.controllers import PolicyController
 from so101ik.env import DEFAULT_REWARD, REWARDS, ReachEnv
+from so101ik.kinematics import HOME_Q
+from so101ik.loop import run_trace
+from so101ik.plots import trace_figure
 from so101ik.sim import SimArm
+from so101ik.trajectories import DEFAULT_CENTER, DEFAULT_SIZE, SCENARIOS, circle, square
 
 #: Parallel environments: N_WORKERS processes, each stepping ENVS_PER_WORKER environments per
 #: message (see batched_vec_env.py for why). Measured 2026-11-22 on this machine, end to end
@@ -182,6 +187,9 @@ class EvalLogger(BaseCallback):
     (through the same numpy PolicyController the real arm uses) on the first few problems of
     the fixed reach benchmark, from the home pose. TensorBoard gets ``eval/reached_pct``,
     ``eval/held_pct``, ``eval/median_final_mm`` and ``eval/flips_per_s`` (thrashing).
+
+    It also traces two shapes (the level square and the overhead circle, one lap each) and logs
+    their pictures to TensorBoard's Images tab, plus their RMS errors as ``eval/..._rms_mm``.
     """
 
     def __init__(
@@ -210,8 +218,37 @@ class EvalLogger(BaseCallback):
 
         self.n_evals = 0
         self.last_results: dict = {}
+        self.last_figures: dict = {}
         self._next_eval = every_steps
         self._sim = None
+
+
+    def _trace_pictures(self, policy: PolicyController) -> dict:
+        """Trace the level square and the overhead circle; log their figures; return RMS errors."""
+        overhead = SCENARIOS["overhead"]
+        shapes = {
+            "square_level": (square(np.array(DEFAULT_CENTER), DEFAULT_SIZE, 8.0, level=True),
+                             np.array(DEFAULT_CENTER)),
+            "overhead_circle": (circle(np.array(overhead["center"]), overhead["size"] / 2, 8.0),
+                                np.array(overhead["center"])),
+        }
+        rms = {}
+
+        for name, (shape, center) in shapes.items():
+            self._sim.reset(HOME_Q)
+            rows = run_trace(self._sim, policy, shape, period_s=8.0, laps=1)
+
+            title = f"{name} @ {self.num_timesteps:,} steps"
+            fig = trace_figure(rows, center, title, show_pitch=(name == "square_level"))
+            # Images go to TensorBoard only (not to the text/CSV logs).
+            self.logger.record(f"eval/{name}", LoggedFigure(fig, close=True),
+                               exclude=("stdout", "log", "json", "csv"))
+            self.last_figures[name] = fig
+
+            errors = np.array([np.linalg.norm(row["err"][:3]) for row in rows])
+            rms[f"{name}_rms_mm"] = 1000 * float(np.sqrt(np.mean(errors**2)))
+
+        return rms
 
 
     def _on_step(self) -> bool:
@@ -249,6 +286,8 @@ class EvalLogger(BaseCallback):
             "median_final_mm": float(np.median([row["final_pos_mm"] for row in rows])),
             "flips_per_s": float(np.median([row["flips_per_s"] for row in rows])),
         }
+        results.update(self._trace_pictures(policy))
+
         for key, value in results.items():
             self.logger.record(f"eval/{key}", value)
 

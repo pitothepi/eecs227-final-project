@@ -74,3 +74,15 @@ def test_eval_logger_evaluates_periodically(tmp_path):
     for key in ("reached_pct", "held_pct", "median_final_mm", "flips_per_s"):
         assert key in evaluator.last_results
     venv.close()
+
+
+def test_eval_logger_draws_trace_pictures(tmp_path):
+    """Each evaluation also traces the level square and the overhead circle, as figures."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1)
+    model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=1)
+    evaluator = EvalLogger(every_steps=10_000, n_problems=1, workdir=tmp_path)
+
+    model.learn(total_timesteps=256, callback=evaluator)  # evaluates once, at the end
+
+    assert set(evaluator.last_figures) == {"square_level", "overhead_circle"}
+    venv.close()
