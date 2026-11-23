@@ -101,6 +101,11 @@ class BatchedSubprocVecEnv(VecEnv):
         probe.close()
         self._closed = False
 
+        # Which workers still owe us the reply to a "step". Normally none between calls, but a
+        # Ctrl-C while waiting for replies leaves some unread; they must be discarded before any
+        # other command, or that command would read a stale step result as its answer.
+        self._step_reply_pending = [False] * n_workers
+
 
     def _chunks(self, items: list) -> list[list]:
         """Split a per-env list into one list per worker."""
@@ -110,13 +115,29 @@ class BatchedSubprocVecEnv(VecEnv):
 
     def _gather(self) -> list:
         """Receive one reply from every worker and flatten them into a per-env list."""
-        return [item for remote in self.remotes for item in remote.recv()]
+        items = []
+        for i, remote in enumerate(self.remotes):
+            items.extend(remote.recv())
+            self._step_reply_pending[i] = False
+
+        return items
+
+
+    def _discard_stale_step_replies(self) -> None:
+        """Read and throw away step replies left unread by an interrupted step_wait."""
+        for i, remote in enumerate(self.remotes):
+            if self._step_reply_pending[i]:
+                remote.recv()
+                self._step_reply_pending[i] = False
 
 
     def step_async(self, actions: np.ndarray) -> None:
         """Send each worker the actions for its environments."""
-        for remote, chunk in zip(self.remotes, self._chunks(list(actions))):
+        self._discard_stale_step_replies()
+
+        for i, (remote, chunk) in enumerate(zip(self.remotes, self._chunks(list(actions)))):
             remote.send(("step", chunk))
+            self._step_reply_pending[i] = True
 
 
     def step_wait(self):
@@ -133,6 +154,7 @@ class BatchedSubprocVecEnv(VecEnv):
 
     def reset(self) -> np.ndarray:
         """Reset every environment (using any seeds set with ``seed()``)."""
+        self._discard_stale_step_replies()
         seeds_and_options = list(zip(self._seeds, self._options))
 
         for remote, chunk in zip(self.remotes, self._chunks(seeds_and_options)):
@@ -150,6 +172,7 @@ class BatchedSubprocVecEnv(VecEnv):
         if self._closed:
             return
 
+        self._discard_stale_step_replies()
         for remote in self.remotes:
             remote.send(("close", None))
         for process in self.processes:
@@ -160,6 +183,7 @@ class BatchedSubprocVecEnv(VecEnv):
 
     def get_attr(self, attr_name: str, indices=None) -> list[Any]:
         """Read an attribute from each (selected) environment."""
+        self._discard_stale_step_replies()
         for remote in self.remotes:
             remote.send(("get_attr", attr_name))
 
@@ -168,6 +192,7 @@ class BatchedSubprocVecEnv(VecEnv):
 
     def set_attr(self, attr_name: str, value: Any, indices=None) -> None:
         """Set an attribute on every environment (per-env selection isn't needed here)."""
+        self._discard_stale_step_replies()
         for remote in self.remotes:
             remote.send(("set_attr", (attr_name, value)))
         for remote in self.remotes:
@@ -176,6 +201,7 @@ class BatchedSubprocVecEnv(VecEnv):
 
     def env_method(self, method_name: str, *args, indices=None, **kwargs) -> list[Any]:
         """Call a method on each (selected) environment."""
+        self._discard_stale_step_replies()
         for remote in self.remotes:
             remote.send(("call", (method_name, args, kwargs)))
 

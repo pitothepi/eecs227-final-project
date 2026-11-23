@@ -108,6 +108,13 @@ How to read the numbers (full graph-by-graph guide: [tensorboard-guide.md](tenso
   measured readings).
 - **Config:** as v3a.
 - **Results:** (pending)
+- **Sim-to-real risk (noted for later, no action yet):** velocity = (q − q_prev) × 30 assumes
+  readings exactly 1/30 s apart. True in sim, but the real arm has ~200 ms serial hiccups: a
+  late reading looks like a sudden speed-up, and a repeated or failed reading looks like a
+  freeze. The policy never saw such glitches in training and could react badly (e.g. jerk).
+  Before trusting v3b on the real arm, measure the real read timing during calibration
+  (Task 7). If v3a performs about as well in sim, prefer it for the real arm. (Possible
+  mitigations if needed: divide by the actual elapsed time, or train with timing noise.)
 
 ---
 
@@ -129,6 +136,11 @@ Things that cost time and are worth remembering.
 - **Memory budget.** WSL gets 9.3 GB; VS Code and the rest use ~3 GB. One 16×16 run ≈ 2.7 GB;
   two 8×16 runs side by side leave ~3 GB free. Don't run the 8-worker benchmark alongside
   training.
+- **Ctrl-C mid-step broke saving (v2b).** Stopping a run while it waited for workers' step
+  replies left those replies unread; the save's `get_attr` then read a stale step result
+  (`StopIteration`). model.zip and vecnorm.pkl were already written, so v2b's config.json and
+  export were recreated by hand. Fixed: `BatchedSubprocVecEnv` discards pending step replies
+  before any other command (regression test added).
 - **Jitter metric caveat.** `env/action_change` includes exploration noise (see top). The clean
   measure is `flips_per_s` (direction reversals of `q_cmd` per joint per second, last second of
   each episode, deterministic policy), in the reach benchmark and in the periodic eval.
