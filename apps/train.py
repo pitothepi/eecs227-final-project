@@ -14,7 +14,7 @@ Read next: ``so101ik/training.py`` (what the model and environments are).
 
 import os
 
-# One math-library thread per process: the 8 env processes plus the learner would otherwise
+# One math-library thread per process: the 16 env worker processes plus the learner would otherwise
 # each spawn a thread per core and fight over the CPU.
 for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_var, "1")
@@ -24,7 +24,14 @@ from pathlib import Path  # noqa: E402
 
 import torch  # noqa: E402
 
-from so101ik.training import N_ENVS, SuccessLogger, export_policy, make_model, make_vec_env  # noqa: E402
+from so101ik.training import (  # noqa: E402
+    ENVS_PER_WORKER,
+    N_WORKERS,
+    SuccessLogger,
+    export_policy,
+    make_model,
+    make_vec_env,
+)
 
 #: Threads torch may use for the gradient updates (the env processes use the other cores).
 TORCH_THREADS = 4
@@ -34,7 +41,8 @@ def parse_args() -> argparse.Namespace:
     """Command-line options."""
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--steps", type=int, default=10_000_000, help="total environment steps")
-    p.add_argument("--envs", type=int, default=N_ENVS, help="parallel environments")
+    p.add_argument("--workers", type=int, default=N_WORKERS, help="worker processes")
+    p.add_argument("--envs-per-worker", type=int, default=ENVS_PER_WORKER)
     p.add_argument("--name", required=True, help="run name (folder under runs/)")
     p.add_argument("--seed", type=int, default=0)
 
@@ -45,7 +53,7 @@ def main() -> None:
     args = parse_args()
     torch.set_num_threads(TORCH_THREADS)
     run_dir = Path("runs") / args.name
-    venv = make_vec_env(args.envs, seed=args.seed)
+    venv = make_vec_env(args.workers, args.envs_per_worker, seed=args.seed)
     model = make_model(venv, tensorboard_log=str(run_dir), seed=args.seed)
 
     try:

@@ -11,6 +11,7 @@ Read next: ``controllers.py``.
 """
 
 import time
+from functools import cache
 
 import mujoco
 import numpy as np
@@ -35,6 +36,24 @@ KEY_SPACE = 32
 KEY_RIGHT = 262
 
 
+@cache
+def shared_model() -> mujoco.MjModel:
+    """The SO-101 scene model, loaded once per process and shared by every SimArm.
+
+    The model holds the robot's geometry, including detailed meshes (~100 MB). It never changes
+    while simulating; only ``MjData`` (the state: joint angles, velocities, contacts) does. So
+    every arm can share one model and keep its own small MjData. Loading a copy per arm is what
+    used to run WSL out of memory with many parallel environments.
+
+    Returns:
+        The model, with its timestep set so SUBSTEPS physics steps make one control tick.
+    """
+    model = mujoco.MjModel.from_xml_path(str(SCENE_XML))
+    model.opt.timestep = 1.0 / (CONTROL_HZ * SUBSTEPS)
+
+    return model
+
+
 class SimArm(Arm):
     """The SO-101 in MuJoCo.
 
@@ -53,9 +72,8 @@ class SimArm(Arm):
             q0: Starting joint angles, shape (5,), radians. Set before the viewer opens, so the
                 window never shows a teleport.
         """
-        # The physics model and its state.
-        self.model = mujoco.MjModel.from_xml_path(str(SCENE_XML))
-        self.model.opt.timestep = 1.0 / (CONTROL_HZ * SUBSTEPS)
+        # The physics model (shared, read-only) and this arm's own simulation state.
+        self.model = shared_model()
         self.data = mujoco.MjData(self.model)
         self.kin = Kinematics()
         self._site_id = self.model.site(SITE_NAME).id

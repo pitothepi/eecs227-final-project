@@ -23,27 +23,33 @@ from pathlib import Path
 import numpy as np
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
-from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecMonitor, VecNormalize
+from stable_baselines3.common.vec_env import DummyVecEnv, VecMonitor, VecNormalize
 
+from so101ik.batched_vec_env import BatchedSubprocVecEnv
 from so101ik.env import ReachEnv
 
-#: Parallel environments (one process each, ~550 MB each). More is NOT faster here: SB3 steps
-#: all workers in lockstep and inter-process messaging (~2 ms per step under WSL) dominates, so
-#: 8 envs give ~4,000 steps/s and 16 give fewer. (Measured 2026-11-22.)
-N_ENVS = 8
+#: Parallel environments: N_WORKERS processes, each stepping ENVS_PER_WORKER environments per
+#: message (see batched_vec_env.py for why). Measured 2026-11-22 on this machine:
+#:   SB3's SubprocVecEnv, 8 x 1:   ~4,000 steps/s, ~4.4 GB
+#:   batched 8 x 8:                14,400 steps/s, ~1.1 GB
+#:   batched 16 x 8 (chosen):      17,200 steps/s, ~1.7 GB
+#:   batched 16 x 16:              20,700 steps/s, ~2.7 GB
+#: More envs = faster, but each rollout gets bigger (see n_steps below) and uses more memory.
+N_WORKERS = 16
+ENVS_PER_WORKER = 8
 
 #: Hidden layer sizes of both the actor and the critic.
 NET_ARCH = [256, 256]
 
-#: PPO hyperparameters. Each "rollout" collects n_steps per env (8 x 1024 = 8192 transitions),
-#: then the network trains on them for n_epochs passes in minibatches of batch_size.
+#: PPO hyperparameters. Each "rollout" collects n_steps per env (128 envs x 128 = 16,384
+#: transitions), then the network trains on them for n_epochs passes in minibatches of batch_size.
 #:   learning_rate: optimizer step size. Too high = unstable; too low = slow.
 #:   gamma: discount. 0.99 at 30 Hz means rewards ~3 s ahead still matter.
 #:   gae_lambda: bias/variance trade-off of the advantage estimate (0.95 is the usual choice).
 #:   clip_range: how far one update may move the policy (PPO's "proximal" part).
 #:   ent_coef: bonus for keeping the action distribution wide (exploration). 0 = none.
 PPO_KWARGS = {
-    "n_steps": 1024,
+    "n_steps": 128,
     "batch_size": 4096,
     "n_epochs": 10,
     "learning_rate": 3e-4,
@@ -57,24 +63,24 @@ PPO_KWARGS = {
 CLIP_OBS = 10.0
 
 
-def make_vec_env(n_envs: int = N_ENVS, seed: int = 0) -> VecNormalize:
-    """Create n_envs ReachEnvs (separate processes if n_envs > 1) wrapped in VecNormalize.
+def make_vec_env(
+    n_workers: int = N_WORKERS, envs_per_worker: int = ENVS_PER_WORKER, seed: int = 0
+) -> VecNormalize:
+    """Create n_workers x envs_per_worker ReachEnvs, wrapped in VecMonitor and VecNormalize.
 
     Args:
-        n_envs: Number of parallel environments.
+        n_workers: Worker processes. With 1 worker and 1 env, everything runs in this process
+            (simplest, for tests).
+        envs_per_worker: Environments per worker process.
         seed: Base random seed (env i gets seed + i).
 
     Returns:
         The normalized vectorized environment.
     """
-    env_fns = [lambda: ReachEnv() for _ in range(n_envs)]
-
-    # "fork" workers start as copies of this process instead of re-importing everything
-    # (torch included): ~900 MB less memory for 8 envs, and a bit faster.
-    if n_envs > 1:
-        venv = SubprocVecEnv(env_fns, start_method="fork")
+    if n_workers == 1 and envs_per_worker == 1:
+        venv = DummyVecEnv([ReachEnv])
     else:
-        venv = DummyVecEnv(env_fns)
+        venv = BatchedSubprocVecEnv(ReachEnv, n_workers, envs_per_worker)
     venv.seed(seed)
 
     # VecMonitor records each episode's total reward and length (TensorBoard: rollout/ep_rew_mean).

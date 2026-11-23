@@ -13,7 +13,7 @@ from so101ik.training import export_policy, make_model, make_vec_env
 @pytest.fixture(scope="module")
 def tiny_trained(tmp_path_factory):
     """A barely-trained model (a few thousand steps) plus its normalizer, exported to .npz."""
-    venv = make_vec_env(n_envs=1)
+    venv = make_vec_env(n_workers=1, envs_per_worker=1)
     model = make_model(venv, n_steps=512, batch_size=128, n_epochs=2)
     model.learn(total_timesteps=2048)
     path = tmp_path_factory.mktemp("policy") / "tiny.npz"

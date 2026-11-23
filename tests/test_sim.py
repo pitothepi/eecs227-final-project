@@ -91,3 +91,15 @@ def test_starts_at_given_pose():
     q0 = np.array([0.1, -1.0, 0.8, 0.9, 0.2])
     arm = SimArm(q0=q0)
     np.testing.assert_array_equal(arm.read_q(), q0)
+
+
+def test_arms_share_one_model_but_not_state():
+    """All SimArms in a process share one (read-only) model, ~100 MB, but each has its own state."""
+    a, b = SimArm(), SimArm()
+    assert a.model is b.model
+
+    a.reset(np.zeros(5))
+    b.reset(np.full(5, 0.3))
+    a.write_q_cmd(np.full(5, -0.2))
+
+    np.testing.assert_allclose(b.read_q(), np.full(5, 0.3))  # b is unaffected by a
