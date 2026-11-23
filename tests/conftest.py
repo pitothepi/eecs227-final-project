@@ -1,11 +1,61 @@
 """Shared test helpers."""
 
-import numpy as np
+from pathlib import Path
 
+import numpy as np
+import pytest
+
+from so101ik.obs import OBS_DIM
 from so101ik.sampling import sample_valid_q
 from so101ik.sim import SimArm
+
+#: Hidden layer width of the tiny stand-in policy. Real exports use 64 or more.
+TINY_HIDDEN = 8
 
 
 def valid_q(arm: SimArm, rng: np.random.Generator) -> np.ndarray:
     """A random collision-free joint pose with the gripper above the floor (see sampling.py)."""
     return sample_valid_q(arm, rng)
+
+
+def write_tiny_policy(path: Path, seed: int = 0) -> Path:
+    """Write an untrained policy .npz in the exact format of ``training.export_policy``.
+
+    Random small weights, identity normalization. It acts nonsensically but exercises the whole
+    PolicyController path without torch or a real training run.
+
+    Args:
+        path: Where to write the .npz.
+        seed: Random seed for the weights.
+
+    Returns:
+        The path written.
+    """
+    rng = np.random.default_rng(seed)
+    sizes = [OBS_DIM, TINY_HIDDEN, TINY_HIDDEN, 5]
+    arrays = {}
+
+    for i in range(len(sizes) - 1):
+        arrays[f"W{i}"] = 0.1 * rng.normal(size=(sizes[i + 1], sizes[i])).astype(np.float32)
+        arrays[f"b{i}"] = np.zeros(sizes[i + 1], dtype=np.float32)
+
+    np.savez(
+        path,
+        obs_mean=np.zeros(OBS_DIM),
+        obs_var=np.ones(OBS_DIM),
+        epsilon=np.array(1e-8),
+        clip_obs=np.array(10.0),
+        n_layers=np.array(len(sizes) - 1),
+        **arrays,
+    )
+
+    return path
+
+
+@pytest.fixture
+def tiny_policy_dir(tmp_path: Path) -> Path:
+    """A policies folder holding two tiny stand-in policies, ``a.npz`` and ``b.npz``."""
+    write_tiny_policy(tmp_path / "a.npz", seed=0)
+    write_tiny_policy(tmp_path / "b.npz", seed=1)
+
+    return tmp_path
