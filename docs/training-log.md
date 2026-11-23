@@ -355,7 +355,14 @@ out-of-distribution):
 - **Config:** as v7a (`--sde --squash --near --action-mode absolute`, reward `v3_smooth`,
   obs `multi`), 8 × 16 envs, up to 80M, side by side with v7a (clean A/B: only the bound
   differs).
-- **Results:** (pending)
+- **Status:** stopped at ~49M (question answered; slot needed for v10).
+- **Results (48M):** eval reached 4–32% (no trend after ~16M), **held 0%**, median final
+  22–38 mm, flips 18–26/s; square 22–49 mm, overhead 35–62 mm RMS. Training: ep_rew −180,
+  pos_err 65 mm (best training numbers so far), KL creeping up to 0.043.
+- **Observations:** **the wider bound fixes the raw saturation** (1 cm hold at 24M: raw outputs
+  0.1–0.4 instead of v7a's 3–11) **but not the stall or the jitter.** The hand still walks from
+  5 to 30 mm in 6 ticks: with linear units a "small" output of 0.2 is 20 mrad (~6 mm/tick),
+  and the network can't hold outputs within ~0.02 of zero. Not better than v7a at eval.
 
 ## v9: v8 + cubic action curve — branch `experiments`
 
@@ -371,6 +378,23 @@ out-of-distribution):
   near zero.
 - **Config:** as v8 (`--sde --squash --near --raw-bound 10`, reward `v3_smooth`, obs `multi`),
   8 × 16 envs, up to 80M, side by side with v8.
+- **Results so far (22M):** **flips 0.0/s from 10M on: the first policy with no jitter at
+  all.** But eval reached 0–2%, median final 43–59 mm: it parks ~4–5 cm short and sits still
+  (0.03 mm/tick, steps ~0.1 mrad). Gain toward the target is 0–5% of the error per tick at
+  every distance up to 6 cm. Bias at the target ~2.6 mm/tick (v7a/v8: 14–25).
+- **Diagnosis:** the cubic's slope is zero at a = 0. With exploration noise the effective
+  slope is ~3σ², which vanishes as gSDE shrinks σ: once the policy outputs ~0 near targets,
+  neither noise nor gradient can teach it to output more. A flat zone in the middle instead
+  of at the edges. Left running as the comparison for v10.
+
+## v10: v9 with the "expo" blend (10% linear + 90% cubic) — branch `experiments`
+
+- **Date:** 2026-11-23 (overnight, run autonomously).
+- **Goal:** keep v9's smoothness (no jitter, tiny bias) without its dead zone.
+- **Changes vs v9:** `--action-mode expo`: dq = (0.1 a + 0.9 a³) × 0.1 rad, capped by the speed
+  limit (RC-transmitter expo). Slope at a = 0 is 0.1 (10× finer than linear, but never zero);
+  a = 0.2 → 2.7 mrad (~0.8 mm at the hand; linear 20, cubic 0.8); a = 1 → full speed.
+- **Config:** as v9, up to 80M, side by side with v9.
 - **Results:** (pending)
 
 ## Candidate ideas (not scheduled)

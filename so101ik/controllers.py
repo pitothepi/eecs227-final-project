@@ -132,7 +132,16 @@ def limit_step(dq: np.ndarray, max_step: float) -> np.ndarray:
 #:       transmitters: full range unchanged, but fine near zero (a = 0.2 -> 0.8 mrad instead of
 #:       20). Holding still with linear units needs outputs within ~0.02 of zero; the network's
 #:       error there was ~0.2 (v8), i.e. a ~6 mm/tick drift.
-ACTION_MODES = ("relative", "absolute", "cubic")
+#:   "expo" (v10): dq = (EXPO_LINEAR * a + (1 - EXPO_LINEAR) * a^3) * MAX_STEP, capped like
+#:       "absolute": the RC-transmitter "expo" blend. Pure cubic has zero slope at a = 0, so
+#:       once the policy outputs ~0 near a target, exploration barely moves the arm and PPO
+#:       loses the gradient to output more (v9 parked ~5 cm short). The linear part keeps a
+#:       small slope there.
+ACTION_MODES = ("relative", "absolute", "cubic", "expo")
+
+#: Linear share of the "expo" action curve: its slope at a = 0. 1 = plain "absolute"; 0 = pure
+#: "cubic". Smaller = finer control near zero, but weaker learning signal there.
+EXPO_LINEAR = 0.1
 
 #: Largest joint step at full speed, radians per tick: the scale of an "absolute" action.
 MAX_STEP = MAX_JOINT_SPEED / CONTROL_HZ
@@ -169,6 +178,10 @@ def action_to_dq(action: np.ndarray, target: Target, mode: str) -> np.ndarray:
 
     if mode == "cubic":
         return limit_step(action**3 * MAX_STEP, step_limit(target))
+
+    if mode == "expo":
+        curve = EXPO_LINEAR * action + (1.0 - EXPO_LINEAR) * action**3
+        return limit_step(curve * MAX_STEP, step_limit(target))
 
     raise ValueError(f"unknown action mode {mode!r}; expected one of {ACTION_MODES}")
 

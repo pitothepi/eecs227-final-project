@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from so101ik.controllers import (MAX_STEP, RAW_ACTION_BOUND, PolicyController, action_to_dq,
+from so101ik.controllers import (EXPO_LINEAR, MAX_STEP, RAW_ACTION_BOUND, PolicyController, action_to_dq,
                                   make_controller, step_limit)
 from so101ik.env import ReachEnv
 from so101ik.kinematics import HOME_Q, Target
@@ -244,3 +244,15 @@ def test_cubic_action_is_fine_near_zero_and_full_at_one():
 
     slow = Target(pos=np.zeros(3), speed=0.3)
     assert np.max(np.abs(action_to_dq(np.ones(5), slow, "cubic"))) <= step_limit(slow) + 1e-12
+
+
+def test_expo_action_has_a_slope_at_zero():
+    """"expo" = linear share EXPO_LINEAR + cubic rest: a = 1 is the full step, and unlike pure
+    cubic it keeps a non-zero slope at a = 0 (so PPO never loses the gradient there)."""
+    fast = Target(pos=np.zeros(3), speed=1.0)
+    np.testing.assert_allclose(action_to_dq(np.ones(5), fast, "expo"), np.full(5, MAX_STEP))
+
+    tiny = 1e-4
+    slope = action_to_dq(np.full(5, tiny), fast, "expo")[0] / (tiny * MAX_STEP)
+    assert np.isclose(slope, EXPO_LINEAR, rtol=1e-3)
+    assert action_to_dq(np.full(5, tiny), fast, "cubic")[0] / (tiny * MAX_STEP) < 1e-6
