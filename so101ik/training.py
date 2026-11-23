@@ -117,6 +117,7 @@ def make_vec_env(
     obs_layout: str = "base",
     action_mode: str = "relative",
     squash: bool = False,
+    near: bool = False,
 ) -> VecNormalize:
     """Create n_workers x envs_per_worker ReachEnvs, wrapped in VecMonitor and VecNormalize.
 
@@ -130,12 +131,13 @@ def make_vec_env(
         obs_layout: Observation layout for the environments (see obs.OBS_LAYOUTS).
         action_mode: How actions become joint steps (see controllers.ACTION_MODES).
         squash: The env executes tanh(raw action) (see controllers.RAW_ACTION_BOUND).
+        near: Some hold targets are placed a few cm from the arm (see sampling.P_NEAR).
 
     Returns:
         The normalized vectorized environment.
     """
     env_fn = partial(ReachEnv, reward=reward, obs_layout=obs_layout, action_mode=action_mode,
-                     squash=squash)
+                     squash=squash, near=near)
     if n_workers == 1 and envs_per_worker == 1:
         venv = DummyVecEnv([env_fn])
     else:
@@ -355,6 +357,7 @@ def save_run(model: PPO, venv: VecNormalize, run_dir: Path) -> None:
         "obs_layout": venv.get_attr("obs_layout")[0],
         "action_mode": venv.get_attr("action_mode")[0],
         "squash": bool(venv.get_attr("squash")[0]),
+        "near": bool(venv.get_attr("near")[0]),
     }
     (run_dir / "config.json").write_text(json.dumps(config))
 
@@ -394,7 +397,8 @@ def resume_run(
                         vecnorm_path=run_dir / "vecnorm.pkl",
                         obs_layout=config.get("obs_layout", "base"),
                         action_mode=config.get("action_mode", "relative"),
-                        squash=config.get("squash", False))
+                        squash=config.get("squash", False),
+                        near=config.get("near", False))
     model = PPO.load(run_dir / "model.zip", env=venv, device=device,
                      tensorboard_log=tensorboard_log)
 

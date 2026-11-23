@@ -175,6 +175,7 @@ class ReachEnv(gym.Env):
         obs_layout: str = "base",
         action_mode: str = "relative",
         squash: bool = False,
+        near: bool = False,
     ):
         """Create the environment.
 
@@ -185,11 +186,14 @@ class ReachEnv(gym.Env):
             action_mode: "relative" or "absolute" (see controllers.ACTION_MODES).
             squash: Execute tanh(raw action), raw in [-RAW_ACTION_BOUND, RAW_ACTION_BOUND],
                 instead of the action clipped to [-1, 1].
+            near: Make some hold segments "near" targets, a few cm from the arm (see
+                sampling.P_NEAR), for close-in practice.
         """
         self.reward_weights = REWARDS[reward]
         self.obs_layout = obs_layout
         self.action_mode = action_mode
         self.squash = squash
+        self.near = near
         self._q_seen_before = None  # the joint reading the policy saw last tick (for velocity)
         self.sim = SimArm()
         self._scratch = SimArm()  # sampling teleports its arm; keep that away from self.sim
@@ -288,7 +292,8 @@ class ReachEnv(gym.Env):
 
     def _start_segment(self, previous: Target) -> None:
         """Draw the next path segment, starting from the previous target."""
-        self.segment: Segment = sample_segment(self._scratch, self.np_random, previous)
+        q_now = self.sim.read_q() if self.near else None
+        self.segment: Segment = sample_segment(self._scratch, self.np_random, previous, q_now)
         self.segment_tick = 0
         self.target = segment_target(self.segment, 0)
 

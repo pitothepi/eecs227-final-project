@@ -72,6 +72,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--squash", action="store_true",
                    help="env executes tanh(raw action), effort cost on raw (see controllers.RAW_ACTION_BOUND); "
                         "ignored when resuming")
+    p.add_argument("--near", action="store_true",
+                   help="close-in practice: some hold targets a few cm from the arm (see "
+                        "sampling.P_NEAR); ignored when resuming")
     p.add_argument("--resume", type=Path, default=None,
                    help="continue training a saved run (e.g. runs/v1); --steps are then *extra* steps")
 
@@ -89,13 +92,14 @@ def main() -> None:
     else:
         venv = make_vec_env(args.workers, args.envs_per_worker, seed=args.seed,
                             reward=args.reward or DEFAULT_REWARD, obs_layout=args.obs,
-                            action_mode=args.action_mode, squash=args.squash)
+                            action_mode=args.action_mode, squash=args.squash, near=args.near)
         model = make_model(venv, tensorboard_log=str(run_dir), device=args.device, sde=args.sde,
                            seed=args.seed)
 
     reward = venv.get_attr("reward_weights")[0]
     print(f"training on {model.device}, {venv.num_envs} envs, obs {venv.get_attr('obs_layout')[0]}, "
           f"actions {venv.get_attr('action_mode')[0]}, squash {venv.get_attr('squash')[0]}, "
+          f"near {venv.get_attr('near')[0]}, "
           f"gSDE {model.use_sde}, reward {reward}", flush=True)
 
     # Callbacks: training-time averages every rollout, and a deterministic benchmark eval

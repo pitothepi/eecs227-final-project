@@ -292,6 +292,30 @@ out-of-distribution):
   does not fix it; the squash + raw-effort restoring force is what removes saturation**
   (answers the v6a/v6b ablation).
 
+## v7a: v6a + close-in practice, 80M
+
+- **Date:** 2026-11-23 (overnight).
+- **Goal:** break the chicken-and-egg behind v6a's ~4 cm stall: give the policy lots of
+  ticks near the target, where its ~1 cm/tick output bias costs reward, so it can learn to
+  output ~0 there.
+- **Changes vs v6a:** `--near`: 30% of segments (`sampling.P_NEAR`) are holds at a target a
+  few cm from the arm's current pose (current joints + random nudge up to 0.1 rad per joint,
+  re-drawn until valid; never mixed). With DLS driving, this raises ticks within 2 cm from 45%
+  to 67% and within tolerance from 20% to 48%; no change in env speed. 80M steps (user: run
+  longer, from scratch, to be clean).
+- **Config:** 8 workers × 16 envs, GPU, 80M steps, target_kl 0.02, `--sde --squash
+  --action-mode absolute`, reward `v3_smooth`, obs `multi`. Side by side with v7b.
+- **Results:** (pending)
+
+## v7b: v6a's exact setup, 80M (control)
+
+- **Date:** 2026-11-23 (overnight).
+- **Goal:** control for v7a, and for the user's question "is 40M just too short?": same as
+  v6a, trained from scratch for 80M.
+- **Changes vs v6a:** 80M steps instead of 40M.
+- **Config:** as v7a without `--near`.
+- **Results:** (pending)
+
 ## Candidate ideas (not scheduled)
 
 - **Log-magnitude error input** (user idea, 2026-11-22): instead of (or alongside) the fine

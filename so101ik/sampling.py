@@ -13,6 +13,8 @@ Needs MuJoCo (collision checks), so it's sim-side only.
 
 The RL environment strings targets into random *paths* (``sample_segment``): some segments
 jump to a new target and hold it (reaching), others glide there in a straight line (tracking).
+Optionally some holds are "near" targets, a few centimetres from where the arm already is, so
+the policy gets plenty of practice at the last centimetre (``sample_near_target``).
 
 Read next: ``benchmark.py`` or ``env.py``.
 """
@@ -53,6 +55,16 @@ GLIDE_SPEED_RANGE = (0.03, 0.25)
 
 #: Longest allowed glide, seconds (very long glides are sped up to fit).
 MAX_GLIDE_S = 8.0
+
+#: Probability that a segment is a "near" hold (when near practice is on): a target a few
+#: centimetres from the arm's current pose. Without these, policies cover the first 90% of a
+#: reach fast but rarely get within a centimetre, so they never learn to output ~0 there
+#: (v6a stalled ~4 cm out). Higher = more close-in practice, less travel/tracking practice.
+P_NEAR = 0.3
+
+#: Largest random nudge per joint for a near target, radians. Each nudge is a random direction
+#: scaled by a random fraction of this, so distances spread from ~0 to ~5 cm.
+NEAR_JOINT_NUDGE = 0.1
 
 
 def sample_valid_q(sim: SimArm, rng: np.random.Generator) -> np.ndarray:
@@ -127,22 +139,72 @@ class Segment:
     mixed: bool
 
 
-def sample_segment(sim: SimArm, rng: np.random.Generator, previous: Target) -> Segment:
+def sample_near_target(
+    sim: SimArm, rng: np.random.Generator, q_now: np.ndarray, speed: float = 1.0
+) -> Target:
+    """A reachable target a few centimetres from the arm's current pose.
+
+    Nudges the current joints by a small random amount (re-drawing until the pose is valid)
+    and takes that pose's gripper pose, so the target is always exactly reachable. Never
+    "mixed". Orientation weights are drawn as usual.
+
+    Args:
+        sim: A scratch SimArm used for collision checking (it gets teleported).
+        rng: Random number generator.
+        q_now: The arm's current joint angles, shape (5,), radians.
+        speed: Target.speed for the returned target.
+
+    Returns:
+        The target.
+    """
+    lo, hi = LIMIT_MARGIN * sim.kin.q_lo, LIMIT_MARGIN * sim.kin.q_hi
+
+    while True:
+        nudge = rng.uniform(-1.0, 1.0, size=5) * rng.uniform(0.0, NEAR_JOINT_NUDGE)
+        q = np.clip(q_now + nudge, lo, hi)
+        sim.reset(q)
+
+        if not sim.in_collision() and sim.site_pos()[2] > MIN_HEIGHT:
+            break
+
+    x = sim.kin.task(q)
+    w_pitch, w_roll = rng.choice(WEIGHT_CHOICES, size=2, p=WEIGHT_PROBS)
+
+    return Target(pos=x[:3], pitch=float(x[3]), roll=float(x[4]),
+                  w_pitch=float(w_pitch), w_roll=float(w_roll), speed=speed)
+
+
+def sample_segment(
+    sim: SimArm,
+    rng: np.random.Generator,
+    previous: Target,
+    q_now: np.ndarray | None = None,
+) -> Segment:
     """Draw the next segment of a random target path.
 
     Jump-and-hold segments teach reaching; glides teach tracking. Mixing both in one
     environment lets a single policy learn both. Glides start where the previous segment ended,
-    so the path is continuous.
+    so the path is continuous. With ``q_now`` given (near practice on), a fraction P_NEAR of
+    segments are instead holds at a target a few centimetres from the arm.
 
     Args:
         sim: A scratch SimArm for collision checks (it gets teleported).
         rng: Random number generator.
         previous: The target at the end of the previous segment (where a glide starts).
+        q_now: The arm's current joint angles, shape (5,), radians, to enable near targets;
+            None = no near targets.
 
     Returns:
         The new segment.
     """
-    end, mixed, _ = sample_target(sim, rng, speed=float(rng.uniform(*SPEED_RANGE)))
+    speed = float(rng.uniform(*SPEED_RANGE))
+
+    if q_now is not None and rng.random() < P_NEAR:
+        near = sample_near_target(sim, rng, q_now, speed)
+        ticks = int(rng.uniform(*HOLD_S) * CONTROL_HZ)
+        return Segment(start=near, end=near, ticks=ticks, moving=False, mixed=False)
+
+    end, mixed, _ = sample_target(sim, rng, speed=speed)
 
     if rng.random() >= P_MOVING:
         ticks = int(rng.uniform(*HOLD_S) * CONTROL_HZ)

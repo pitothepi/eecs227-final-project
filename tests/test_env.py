@@ -9,7 +9,8 @@ from so101ik.controllers import DLSController, step_limit
 from so101ik.env import EPISODE_TICKS, REWARDS, ReachEnv, reward
 from so101ik.kinematics import Target
 from so101ik.obs import obs_dim, policy_obs
-from so101ik.sampling import GLIDE_SPEED_RANGE, Segment, sample_segment, segment_target
+from so101ik.sampling import (GLIDE_SPEED_RANGE, Segment, sample_near_target, sample_segment,
+                               segment_target)
 from so101ik.sim import SimArm
 
 ZERO = np.zeros(5)
@@ -271,3 +272,33 @@ def test_effort_cost_uses_raw_action_when_squashing():
     assert np.isclose(r_small - r_big, w.action_cost * 5 * (9 - 1))
     assert r_unsquashed > r_big
     assert reward(err, target, zero, zero, w, zero) == reward(err, target, zero, zero, w)
+
+
+def test_near_target_is_close_and_reachable():
+    """A near target is a few cm from the current pose (never more than ~10 cm) and valid."""
+    sim = SimArm()
+    rng = np.random.default_rng(0)
+    q_now = np.array([0.3, -0.8, 0.6, 0.5, 0.2])
+    here = sim.kin.task(q_now)[:3]
+
+    distances = [np.linalg.norm(sample_near_target(sim, rng, q_now).pos - here) for _ in range(50)]
+
+    assert max(distances) < 0.10
+    assert np.median(distances) < 0.05
+
+
+def test_near_practice_adds_close_holds():
+    """With q_now given, about P_NEAR of segments are holds within a few cm of the arm; without
+    it there are none."""
+    sim = SimArm()
+    rng = np.random.default_rng(1)
+    q_now = np.array([0.0, -1.0, 0.9, 0.8, 0.0])
+    here = sim.kin.task(q_now)[:3]
+    previous = Target(pos=here)
+
+    def close_holds(q):
+        segs = [sample_segment(sim, rng, previous, q) for _ in range(200)]
+        return sum(not s.moving and np.linalg.norm(s.end.pos - here) < 0.06 for s in segs)
+
+    assert close_holds(q_now) > 40          # ~30% of 200, plus the odd random one
+    assert close_holds(None) < 15
