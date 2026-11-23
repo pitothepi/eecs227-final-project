@@ -37,6 +37,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--envs", type=int, default=N_ENVS, help="parallel environments")
     p.add_argument("--name", required=True, help="run name (folder under runs/)")
     p.add_argument("--seed", type=int, default=0)
+
     return p.parse_args()
 
 
@@ -46,6 +47,7 @@ def main() -> None:
     run_dir = Path("runs") / args.name
     venv = make_vec_env(args.envs, seed=args.seed)
     model = make_model(venv, tensorboard_log=str(run_dir), seed=args.seed)
+
     try:
         model.learn(total_timesteps=args.steps, callback=SuccessLogger(), tb_log_name="ppo")
     except KeyboardInterrupt:
@@ -56,6 +58,7 @@ def main() -> None:
         venv.save(str(run_dir / "vecnorm.pkl"))
         export_policy(model, venv, Path("policies") / f"{args.name}.npz")
         venv.close()
+
     print(f"saved {run_dir}/model.zip, {run_dir}/vecnorm.pkl and policies/{args.name}.npz")
 
 

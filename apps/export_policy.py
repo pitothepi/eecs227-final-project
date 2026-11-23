@@ -24,9 +24,11 @@ def main() -> None:
     p.add_argument("run_dir", type=Path, help="folder with model.zip and vecnorm.pkl")
     p.add_argument("out", type=Path, help="output .npz path")
     args = p.parse_args()
+
     venv = VecNormalize.load(str(args.run_dir / "vecnorm.pkl"), DummyVecEnv([ReachEnv]))
     model = PPO.load(args.run_dir / "model.zip", device="cpu")
     export_policy(model, venv, args.out)
+
     print(f"wrote {args.out}")
 
 

@@ -21,6 +21,11 @@ The author is new to RL and will read and modify this code by hand.
   no clever one-liners, no inheritance beyond `typing.Protocol`. Prefer clear and explicit to
   short. Functions stay under about 40 lines.
 - Tests are documentation too: each test has a one-line docstring stating the behaviour it pins.
+- **Whitespace** (the author finds dense code hard to read): one blank line separates logical
+  steps *within* a function (gather inputs / compute / return); **two** blank lines separate
+  functions, methods and classes (including methods inside a class, unlike PEP 8). Put a short
+  comment heading each step that isn't obvious, split dense one-liners into named intermediate
+  steps, and write dicts with one key per line. This is a feel, not a rule: do what reads best.
 
 ## Hard rules
 

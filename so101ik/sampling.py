@@ -72,6 +72,7 @@ def sample_valid_q(sim: SimArm, rng: np.random.Generator) -> np.ndarray:
     while True:
         q = rng.uniform(LIMIT_MARGIN * sim.kin.q_lo, LIMIT_MARGIN * sim.kin.q_hi)
         sim.reset(q)
+
         if not sim.in_collision() and sim.site_pos()[2] > MIN_HEIGHT:
             return q
 
@@ -93,14 +94,17 @@ def sample_target(
     q_goal = sample_valid_q(sim, rng)
     x = sim.kin.task(q_goal)
     mixed = rng.random() < MIXED_PROB
+
     if mixed:
         x_other = sim.kin.task(sample_valid_q(sim, rng))
         pitch, roll = x_other[3], x_other[4]
     else:
         pitch, roll = x[3], x[4]
+
     w_pitch, w_roll = rng.choice(WEIGHT_CHOICES, size=2, p=WEIGHT_PROBS)
     target = Target(pos=x[:3], pitch=float(pitch), roll=float(roll),
                     w_pitch=float(w_pitch), w_roll=float(w_roll), speed=speed)
+
     return target, bool(mixed), q_goal
 
 
@@ -139,14 +143,17 @@ def sample_segment(sim: SimArm, rng: np.random.Generator, previous: Target) -> S
         The new segment.
     """
     end, mixed, _ = sample_target(sim, rng, speed=float(rng.uniform(*SPEED_RANGE)))
+
     if rng.random() >= P_MOVING:
         ticks = int(rng.uniform(*HOLD_S) * CONTROL_HZ)
         return Segment(start=end, end=end, ticks=ticks, moving=False, mixed=mixed)
+
     start = replace(previous, w_pitch=end.w_pitch, w_roll=end.w_roll, speed=end.speed)
     distance = float(np.linalg.norm(end.pos - start.pos))
     glide_s = distance / rng.uniform(*GLIDE_SPEED_RANGE)
     glide_s = float(np.clip(glide_s, distance / GLIDE_SPEED_RANGE[1], MAX_GLIDE_S))
     ticks = max(1, int(np.ceil(glide_s * CONTROL_HZ)))
+
     return Segment(start=start, end=end, ticks=ticks, moving=True, mixed=mixed)
 
 
@@ -162,8 +169,10 @@ def segment_target(segment: Segment, tick: float) -> Target:
     """
     if not segment.moving:
         return segment.end
+
     frac = min(tick / segment.ticks, 1.0)
     a, b = segment.start, segment.end
+
     return replace(
         b,
         pos=a.pos + frac * (b.pos - a.pos),

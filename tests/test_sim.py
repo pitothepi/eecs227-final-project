@@ -13,8 +13,10 @@ def test_hold_position():
     arm = SimArm()
     q0 = np.zeros(5)
     arm.reset(q0)
+
     for _ in range(2 * CONTROL_HZ):
         arm.write_q_cmd(q0)
+
     assert np.max(np.abs(arm.read_q() - q0)) < 0.05
 
 
@@ -25,8 +27,10 @@ def test_tracks_step_command():
     arm.reset(q0)
     q_cmd = q0.copy()
     q_cmd[0] += 0.2
+
     for _ in range(CONTROL_HZ):
         arm.write_q_cmd(q_cmd)
+
     assert abs(arm.read_q()[0] - 0.2) < 0.02
 
 
@@ -51,6 +55,7 @@ def _write_in_thread(arm: SimArm) -> threading.Thread:
     """Start a background thread that sends one command (blocks while the sim is paused)."""
     thread = threading.Thread(target=arm.write_q_cmd, args=(np.zeros(5),), daemon=True)
     thread.start()
+
     return thread
 
 

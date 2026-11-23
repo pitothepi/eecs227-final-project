@@ -53,23 +53,29 @@ class SimArm(Arm):
             q0: Starting joint angles, shape (5,), radians. Set before the viewer opens, so the
                 window never shows a teleport.
         """
+        # The physics model and its state.
         self.model = mujoco.MjModel.from_xml_path(str(SCENE_XML))
         self.model.opt.timestep = 1.0 / (CONTROL_HZ * SUBSTEPS)
         self.data = mujoco.MjData(self.model)
         self.kin = Kinematics()
         self._site_id = self.model.site(SITE_NAME).id
         self._base_body = self.model.body("base").id
+
+        # Viewer and pause state.
         self.realtime = viewer
         self.paused = False
         self._steps_allowed = 0  # ticks the right arrow has released while paused
         self._viewer = None
+
         self.reset(q0)
+
         if viewer:
             from mujoco import viewer as mj_viewer  # imported lazily: only needed with a display
 
             self._viewer = mj_viewer.launch_passive(
                 self.model, self.data, key_callback=self.handle_key
             )
+
 
     def reset(self, q: np.ndarray) -> None:
         """Teleport the arm to joint angles q, at rest, with the servos commanded to hold there.
@@ -80,14 +86,18 @@ class SimArm(Arm):
         self.data.qpos[:] = 0.0
         self.data.qvel[:] = 0.0
         self.data.qpos[:5] = q
+
         self.data.ctrl[:] = 0.0
         self.data.ctrl[:5] = q
+
         mujoco.mj_forward(self.model, self.data)
         self._sync_viewer()
+
 
     def read_q(self) -> np.ndarray:
         """Measured joint angles, shape (5,), radians."""
         return self.data.qpos[:5].copy()
+
 
     def write_q_cmd(self, q_cmd: np.ndarray) -> None:
         """Command joint positions and advance the simulation by one control tick.
@@ -100,6 +110,7 @@ class SimArm(Arm):
         self.data.ctrl[5] = 0.0
         mujoco.mj_step(self.model, self.data, nstep=SUBSTEPS)
         self._sync_viewer()
+
 
     def handle_key(self, keycode: int) -> None:
         """React to a key press in the viewer: space = pause/resume, right arrow = one tick.
@@ -116,29 +127,37 @@ class SimArm(Arm):
         elif keycode == KEY_RIGHT and self.paused:
             self._steps_allowed += 1
 
+
     def _wait_while_paused(self) -> None:
         """Block until unpaused, a single step is released, or the viewer window is closed."""
         while self.paused:
             if self._steps_allowed > 0:
                 self._steps_allowed -= 1
                 return
+
             if self._viewer is not None and not self._viewer.is_running():
                 self.paused = False  # window closed: don't hang forever
                 return
+
             time.sleep(0.01)
+
 
     def site_pos(self) -> np.ndarray:
         """Gripper site position according to MuJoCo, shape (3,), metres (for checks/tests)."""
         return self.data.site_xpos[self._site_id].copy()
+
 
     def in_collision(self) -> bool:
         """True if any part of the arm touches itself or the floor (base-on-floor is ignored)."""
         for i in range(self.data.ncon):
             contact = self.data.contact[i]
             bodies = {self.model.geom_bodyid[contact.geom1], self.model.geom_bodyid[contact.geom2]}
+
             if bodies != {0, self._base_body}:  # body 0 is the world (floor)
                 return True
+
         return False
+
 
     def set_target_marker(
         self,
@@ -158,9 +177,11 @@ class SimArm(Arm):
         """
         if self._viewer is None:
             return
+
         scene = self._viewer.user_scn
         scene.ngeom = 0
         self._add_geom(scene, mujoco.mjtGeom.mjGEOM_SPHERE, target.pos, [1, 0.3, 0.3, 0.6])
+
         if target.w_pitch > 0:
             heading = np.arctan2(target.pos[1], target.pos[0])  # approximate arm heading
             direction = np.array([
@@ -170,27 +191,32 @@ class SimArm(Arm):
             ])
             self._add_line(scene, mujoco.mjtGeom.mjGEOM_ARROW, 0.004, target.pos,
                            target.pos + ARROW_LENGTH * direction, [1, 0.6, 0.2, 0.8])
+
         for points, rgba in ((desired_path, [0.2, 0.9, 0.2, 0.8]), (trail, [0.2, 0.5, 1.0, 1.0])):
             if points is not None:
                 for a, b in zip(points[:-1], points[1:]):
                     self._add_line(scene, mujoco.mjtGeom.mjGEOM_LINE, 3.0, a, b, rgba)
+
 
     @staticmethod
     def _add_geom(scene, geom_type, pos, rgba) -> None:
         """Append a marker sphere to a viewer scene (silently skips if the scene is full)."""
         if scene.ngeom >= scene.maxgeom:
             return
+
         mujoco.mjv_initGeom(
             scene.geoms[scene.ngeom], geom_type, np.array([MARKER_RADIUS, 0, 0]),
             np.asarray(pos, dtype=float), np.eye(3).flatten(), np.array(rgba, dtype=np.float32),
         )
         scene.ngeom += 1
 
+
     @staticmethod
     def _add_line(scene, geom_type, width, start, end, rgba) -> None:
         """Append a line or arrow between two points (silently skips if the scene is full)."""
         if scene.ngeom >= scene.maxgeom:
             return
+
         geom = scene.geoms[scene.ngeom]
         mujoco.mjv_initGeom(geom, geom_type, np.zeros(3), np.zeros(3), np.eye(3).flatten(),
                             np.array(rgba, dtype=np.float32))
@@ -198,10 +224,12 @@ class SimArm(Arm):
                              np.asarray(end, dtype=float))
         scene.ngeom += 1
 
+
     def _sync_viewer(self) -> None:
         """Push the latest state to the viewer window, if one is open."""
         if self._viewer is not None:
             self._viewer.sync()
+
 
     def close(self) -> None:
         """Close the viewer window, if any."""

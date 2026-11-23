@@ -24,6 +24,7 @@ def test_sample_valid_q_is_collision_free_and_above_floor():
     """Sampled start poses are inside the limits, collision-free, with the gripper above 3 cm."""
     sim = SimArm()
     rng = np.random.default_rng(0)
+
     for _ in range(50):
         q = sample_valid_q(sim, rng)
         assert np.all(q >= sim.kin.q_lo) and np.all(q <= sim.kin.q_hi)
@@ -36,9 +37,11 @@ def test_unmixed_targets_are_exactly_reachable():
     """A target that isn't 'mixed' is the pose of a real joint configuration (so it's reachable)."""
     sim = SimArm()
     rng = np.random.default_rng(1)
+
     for _ in range(50):
         target, mixed, q_goal = sample_target(sim, rng)
         assert target.w_pitch in WEIGHT_CHOICES and target.w_roll in WEIGHT_CHOICES
+
         if not mixed:
             x = sim.kin.task(q_goal)
             np.testing.assert_allclose(target.pos, x[:3])
@@ -48,6 +51,7 @@ def test_unmixed_targets_are_exactly_reachable():
 def test_benchmark_deterministic():
     """The same seed always gives the same problems."""
     a, b = make_benchmark(5, seed=3), make_benchmark(5, seed=3)
+
     for pa, pb in zip(a, b):
         np.testing.assert_array_equal(pa.q_start, pb.q_start)
         np.testing.assert_array_equal(pa.target.pos, pb.target.pos)
@@ -58,6 +62,7 @@ def test_saved_benchmark_matches_generator():
     """The committed benchmark file is exactly what make_benchmark produces for its seed."""
     saved = load_benchmark(BENCHMARK_PATH)
     fresh = make_benchmark(3, seed=0)
+
     for ps, pf in zip(saved[:3], fresh):
         np.testing.assert_array_equal(ps.q_start, pf.q_start)
         np.testing.assert_array_equal(ps.target.pos, pf.target.pos)
@@ -97,6 +102,7 @@ def test_row_records_start_kind():
     """Each result row says which kind of start it used."""
     sim = SimArm()
     problem = make_benchmark(1, seed=6)[0]
+
     for start in ("random", "home"):
         row = run_episode(sim, DLSController(sim.kin), problem, speed=1.0, problem_id=0, start=start)
         assert row["start"] == start

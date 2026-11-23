@@ -38,12 +38,14 @@ def mujoco_site(mj, q: np.ndarray):
     mujoco.mj_kinematics(model, data)
     mujoco.mj_comPos(model, data)  # mj_jacSite needs the per-dof motion axes computed here
     site = model.site("gripperframe").id
+
     return data.site_xpos[site].copy(), data.site_xmat[site].reshape(3, 3).copy()
 
 
 def test_fk_matches_mujoco(kin, mj):
     """fk() gives the same gripperframe position and rotation as MuJoCo for random poses."""
     rng = np.random.default_rng(0)
+
     for _ in range(200):
         q = random_q(kin, rng)
         p, R = kin.fk(q)
@@ -57,6 +59,7 @@ def test_jacobian_position_rows_match_mujoco(kin, mj):
     model, data = mj
     rng = np.random.default_rng(1)
     site = model.site("gripperframe").id
+
     for _ in range(50):
         q = random_q(kin, rng)
         mujoco_site(mj, q)  # updates data for q
@@ -69,21 +72,25 @@ def test_jacobian_matches_finite_difference(kin):
     """The full 5x5 analytic Jacobian matches central finite differences of task()."""
     rng = np.random.default_rng(2)
     eps = 1e-6
+
     for _ in range(50):
         q = random_q(kin, rng)
         J_fd = np.zeros((5, N_ARM))
+
         for i in range(N_ARM):
             dq = np.zeros(N_ARM)
             dq[i] = eps
             diff = kin.task(q + dq) - kin.task(q - dq)
             diff[3:] = wrap(diff[3:])
             J_fd[:, i] = diff / (2 * eps)
+
         np.testing.assert_allclose(kin.jacobian(q), J_fd, atol=1e-5)
 
 
 def test_pitch_is_sum_of_flex_joints(kin):
     """Pitch changes by exactly -(change in lift + elbow + wrist_flex), whatever the other joints do."""
     rng = np.random.default_rng(3)
+
     for _ in range(100):
         q_a, q_b = random_q(kin, rng), random_q(kin, rng)
         d_pitch = wrap(kin.task(q_b)[3] - kin.task(q_a)[3])
@@ -94,6 +101,7 @@ def test_pitch_is_sum_of_flex_joints(kin):
 def test_roll_is_wrist_roll(kin):
     """Roll changes by exactly -(change in wrist_roll), whatever the other joints do."""
     rng = np.random.default_rng(4)
+
     for _ in range(100):
         q_a, q_b = random_q(kin, rng), random_q(kin, rng)
         d_roll = wrap(kin.task(q_b)[4] - kin.task(q_a)[4])
@@ -104,9 +112,11 @@ def test_pitch_continuous_through_vertical(kin):
     """Sweeping the wrist so the gripper passes straight down gives a smooth pitch (no flip)."""
     q = np.array([0.3, 0.0, 0.0, 0.0, 0.5])
     pitches = []
+
     for wrist in np.linspace(kin.q_lo[3], kin.q_hi[3], 200):
         q[3] = wrist
         pitches.append(kin.task(q)[3])
+
     steps = np.abs(np.diff(pitches))
     assert steps.max() < 0.1
     # The sweep really does cross "pointing straight down" (pitch = -90 degrees).
@@ -134,6 +144,7 @@ def test_target_rejects_speed_outside_range():
     """Target.speed is a fraction of the max joint speed: 0 < speed <= 1, anything else is an error."""
     Target(pos=np.zeros(3), speed=1.0)
     Target(pos=np.zeros(3), speed=0.05)
+
     for bad in (0.0, -0.5, 1.5, 2.0):
         with pytest.raises(ValueError):
             Target(pos=np.zeros(3), speed=bad)

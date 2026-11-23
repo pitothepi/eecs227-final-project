@@ -31,12 +31,14 @@ def test_dls_reaches_feasible_5d_target(arm, dls):
     """From HOME_Q, DLS reaches random reachable 5D targets within 5 mm / 5 deg in 8 s (>= 17/20)."""
     rng = np.random.default_rng(0)
     successes = 0
+
     for _ in range(20):
         x_goal = arm.kin.task(valid_q(arm, rng))
         target = Target(pos=x_goal[:3], pitch=x_goal[3], roll=x_goal[4], w_pitch=1.0, w_roll=1.0)
         arm.reset(HOME_Q)
         log = run_to_target(arm, dls, target, ticks=240)
         successes += within_tolerance(log["err"][-1], target)
+
     assert successes >= 17
 
 
@@ -54,11 +56,13 @@ def test_dls_step_bounded(arm):
     """For any pose, target and speed, both presets keep every joint step within step_limit."""
     rng = np.random.default_rng(2)
     controllers = [DLSController(arm.kin, preset="tuned"), DLSController(arm.kin, preset="naive")]
+
     for _ in range(200):
         q = rng.uniform(arm.kin.q_lo, arm.kin.q_hi)
         target = Target(pos=rng.uniform(-0.5, 0.5, 3), pitch=rng.uniform(-3, 3),
                         roll=rng.uniform(-3, 3), w_pitch=rng.uniform(), w_roll=rng.uniform(),
                         speed=rng.uniform(0.1, 1.0))
+
         for controller in controllers:
             assert np.max(np.abs(controller.step(q, q, target))) <= step_limit(target) + 1e-12
 
@@ -116,10 +120,12 @@ def test_weight_tradeoff(arm, dls):
     x_a = arm.kin.task(valid_q(arm, rng))
     x_b = arm.kin.task(valid_q(arm, rng))
     final = {}
+
     for w in (0.1, 1.0):
         arm.reset(HOME_Q)
         target = Target(pos=x_a[:3], pitch=x_b[3], w_pitch=w)
         final[w] = run_to_target(arm, dls, target, ticks=300)["err"][-1]
+
     # Really infeasible: even with full pitch weight, position and pitch can't both be met.
     assert np.linalg.norm(final[1.0][:3]) > 0.005 and abs(final[1.0][3]) > np.deg2rad(5)
     assert abs(final[1.0][3]) < abs(final[0.1][3])

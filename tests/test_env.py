@@ -47,9 +47,11 @@ def test_segments_switch_without_reset():
     env.reset(seed=1)
     first = env.segment
     q_before = env.sim.read_q()
+
     for _ in range(first.ticks):
         q_before = env.sim.read_q()
         env.step(np.zeros(5, dtype=np.float32))
+
     assert env.segment is not first
     assert np.max(np.abs(env.sim.read_q() - q_before)) < 0.1
 
@@ -58,6 +60,7 @@ def test_episode_truncates_at_episode_length():
     """Episodes end (truncated, not terminated) after EPISODE_TICKS steps."""
     env = ReachEnv()
     env.reset(seed=2)
+
     for tick in range(EPISODE_TICKS):
         _, _, terminated, truncated, _ = env.step(np.zeros(5, dtype=np.float32))
         assert not terminated
@@ -80,6 +83,7 @@ def test_static_segment_holds_still():
     sim, rng = SimArm(), np.random.default_rng(4)
     previous = Target(pos=np.array([0.2, 0.0, 0.2]))
     seg = next(s for s in (sample_segment(sim, rng, previous) for _ in range(50)) if not s.moving)
+
     for tick in (0, seg.ticks // 2, seg.ticks - 1):
         np.testing.assert_array_equal(segment_target(seg, tick).pos, seg.end.pos)
 
@@ -88,11 +92,14 @@ def test_glide_speed_bounded():
     """Moving targets glide no faster than the top of GLIDE_SPEED_RANGE."""
     sim, rng = SimArm(), np.random.default_rng(5)
     previous = Target(pos=np.array([0.2, 0.0, 0.2]))
+
     for _ in range(100):
         seg = sample_segment(sim, rng, previous)
+
         if seg.moving:
             glide = np.linalg.norm(seg.end.pos - seg.start.pos) / (seg.ticks / CONTROL_HZ)
             assert glide <= GLIDE_SPEED_RANGE[1] + 1e-9
+
         previous = seg.end
 
 
@@ -118,20 +125,26 @@ def test_dls_succeeds_in_env():
     env = ReachEnv(obs_noise=0.0)
     dls = DLSController(env.sim.kin)
     returns = {}
+
     for name in ("dls", "idle"):
         env.reset(seed=7)
         goal = Target(pos=np.array([0.25, 0.08, 0.18]), w_pitch=0.0, w_roll=0.0, speed=1.0)
         env.segment = Segment(start=goal, end=goal, ticks=5 * CONTROL_HZ, moving=False, mixed=False)
         env.segment_tick, env.target = 0, goal
         total, info = 0.0, {}
+
         for _ in range(5 * CONTROL_HZ - 1):
             if name == "dls":
                 action = dls.step(env.sim.read_q(), env.q_cmd, env.target) / step_limit(env.target)
             else:
                 action = np.zeros(5)
+
             _, r, _, _, info = env.step(action.astype(np.float32))
             total += r
+
         returns[name] = total
+
         if name == "dls":
             assert info["success"]
+
     assert returns["dls"] > returns["idle"]

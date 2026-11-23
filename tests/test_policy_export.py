@@ -18,6 +18,7 @@ def tiny_trained(tmp_path_factory):
     model.learn(total_timesteps=2048)
     path = tmp_path_factory.mktemp("policy") / "tiny.npz"
     export_policy(model, venv, path)
+
     return model, venv, path
 
 
@@ -27,11 +28,14 @@ def collect_observations(n: int) -> np.ndarray:
     obs, _ = env.reset(seed=0)
     rng = np.random.default_rng(0)
     rows = []
+
     for _ in range(n):
         rows.append(obs)
         obs, _, _, truncated, _ = env.step(rng.uniform(-1, 1, 5).astype(np.float32))
+
         if truncated:
             obs, _ = env.reset()
+
     return np.array(rows)
 
 
@@ -39,6 +43,7 @@ def test_numpy_policy_matches_sb3(tiny_trained):
     """On real env observations, the numpy forward pass equals SB3's deterministic action."""
     model, venv, path = tiny_trained
     policy = PolicyController(ReachEnv().sim.kin, path)
+
     for obs in collect_observations(200):
         expected, _ = model.predict(venv.normalize_obs(obs), deterministic=True)
         np.testing.assert_allclose(policy.act(obs), np.clip(expected, -1, 1), atol=1e-5)
@@ -76,5 +81,6 @@ def test_make_controller_builds_each_kind(tiny_trained):
     assert make_controller("naive", kin).preset == "naive"
     assert make_controller("tuned", kin).preset == "tuned"
     assert isinstance(make_controller("policy", kin, path), PolicyController)
+
     with pytest.raises(ValueError):
         make_controller("policy", kin)  # a policy needs a file

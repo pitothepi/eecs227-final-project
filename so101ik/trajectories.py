@@ -49,6 +49,7 @@ def _plane_axes(center: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     heading = np.arctan2(center[1], center[0])
     left = np.array([-np.sin(heading), np.cos(heading), 0.0])
     up = np.array([0.0, 0.0, 1.0])
+
     return left, up
 
 
@@ -56,6 +57,7 @@ def _make_target(pos: np.ndarray, level: bool, speed: float) -> Target:
     """A Target at pos: level (pitch 0, full pitch weight) or position-only."""
     if level:
         return Target(pos=pos, pitch=0.0, w_pitch=1.0, speed=speed)
+
     return Target(pos=pos, speed=speed)
 
 
@@ -80,6 +82,7 @@ def circle(
     def target_fn(t: float) -> Target:
         angle = 2.0 * np.pi * t / period_s
         pos = center + radius * (-np.cos(angle) * left + np.sin(angle) * up)
+
         return _make_target(pos, level, speed)
 
     return target_fn
@@ -117,6 +120,7 @@ def square(
         edge = int(lap_fraction * 4)  # which side we're on, 0..3
         along = lap_fraction * 4 - edge  # how far along that side, 0..1
         start, end = corners[edge], corners[(edge + 1) % 4]
+
         return _make_target(start + along * (end - start), level, speed)
 
     return target_fn

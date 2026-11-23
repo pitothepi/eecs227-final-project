@@ -68,6 +68,7 @@ def make_vec_env(n_envs: int = N_ENVS, seed: int = 0) -> VecNormalize:
     env_fns = [lambda: ReachEnv() for _ in range(n_envs)]
     venv = SubprocVecEnv(env_fns) if n_envs > 1 else DummyVecEnv(env_fns)
     venv.seed(seed)
+
     return VecNormalize(venv, norm_obs=True, norm_reward=True, clip_obs=CLIP_OBS)
 
 
@@ -100,11 +101,14 @@ class SuccessLogger(BaseCallback):
     def _on_rollout_start(self) -> None:
         self._success, self._pos_err = [], []
 
+
     def _on_step(self) -> bool:
         for info in self.locals["infos"]:
             self._success.append(info["success"])
             self._pos_err.append(info["pos_err"])
+
         return True
+
 
     def _on_rollout_end(self) -> None:
         self.logger.record("env/success_rate", float(np.mean(self._success)))
@@ -125,9 +129,11 @@ def export_policy(model: PPO, venv: VecNormalize, path: Path) -> None:
     layers = [m for m in model.policy.mlp_extractor.policy_net if hasattr(m, "weight")]
     layers.append(model.policy.action_net)
     arrays = {}
+
     for i, layer in enumerate(layers):
         arrays[f"W{i}"] = layer.weight.detach().cpu().numpy()
         arrays[f"b{i}"] = layer.bias.detach().cpu().numpy()
+
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     np.savez(

@@ -38,28 +38,39 @@ TRAIL_POINTS = 300
 def parse_args() -> argparse.Namespace:
     """Command-line options."""
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+
+    # What runs it.
     p.add_argument("--arm", choices=["sim"], default="sim")
     p.add_argument("--controller", choices=CONTROLLER_NAMES, default="tuned")
     p.add_argument("--policy", type=Path, default=Path("policies/v1.npz"),
                    help="exported policy for --controller policy")
+
+    # The shape and how fast to trace it.
     p.add_argument("--shape", choices=["circle", "square"], default="square")
     p.add_argument("--level", action="store_true", help="also keep the gripper level (pitch 0)")
     p.add_argument("--speed", type=float, default=1.0, help="fraction of max joint speed, (0, 1]")
     p.add_argument("--period", type=float, default=8.0, help="seconds per lap")
     p.add_argument("--laps", type=int, default=2)
+
+    # Where the shape is.
     p.add_argument("--scenario", choices=list(SCENARIOS), default="default",
                    help="named center/size preset (see trajectories.SCENARIOS)")
     p.add_argument("--size", type=float, default=None,
                    help="square side / circle diameter, m (overrides the scenario)")
     p.add_argument("--center", type=float, nargs=3, default=None, metavar=("X", "Y", "Z"),
                    help="shape center, m (overrides the scenario)")
+
+    # Output.
     p.add_argument("--viewer", action="store_true", help="show the MuJoCo viewer (sim only)")
     p.add_argument("--out", type=Path, default=None, help="CSV path (default: results/trace_*.csv)")
+
     args = p.parse_args()
+
     # Fill center/size from the scenario unless given explicitly.
     scenario = SCENARIOS[args.scenario]
     args.center = args.center if args.center is not None else list(scenario["center"])
     args.size = args.size if args.size is not None else scenario["size"]
+
     return args
 
 
@@ -71,8 +82,10 @@ def controller_label(args: argparse.Namespace) -> str:
 def make_shape(args: argparse.Namespace):
     """Build the target function chosen on the command line."""
     center = np.array(args.center)
+
     if args.shape == "circle":
         return circle(center, args.size / 2, args.period, level=args.level, speed=args.speed)
+
     return square(center, args.size, args.period, level=args.level, speed=args.speed)
 
 
@@ -102,8 +115,10 @@ def summarize(rows: list[dict], level: bool) -> dict:
     pos_mm = 1000 * np.linalg.norm(err[:, :3], axis=1)
     stats = {"rms_pos_mm": float(np.sqrt(np.mean(pos_mm**2))), "max_pos_mm": float(pos_mm.max()),
              "mean_step_us": float(np.mean([row["step_us"] for row in rows]))}
+
     if level:
         stats["rms_pitch_deg"] = float(np.rad2deg(np.sqrt(np.mean(err[:, 3] ** 2))))
+
     return stats
 
 
@@ -113,9 +128,11 @@ def write_csv(rows: list[dict], path: Path) -> None:
     header = (["t"] + [f"target_{k}" for k in ("x", "y", "z", "pitch", "roll")]
               + [f"actual_{k}" for k in ("x", "y", "z", "pitch", "roll")]
               + [f"q{i}" for i in range(5)] + [f"q_cmd{i}" for i in range(5)] + ["step_us"])
+
     with open(path, "w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(header)
+
         for row in rows:
             tg = row["target"]
             writer.writerow([row["t"], *tg.pos, tg.pitch, tg.roll, *row["x"], *row["q"],
@@ -143,16 +160,23 @@ def save_plot(rows: list[dict], args: argparse.Namespace, stats: dict, path: Pat
     err = np.array([row["err"] for row in rows])
 
     fig, (ax_path, ax_err) = plt.subplots(1, 2, figsize=(11, 4.5))
+
+    # Left: the path, as seen from the arm.
     ax_path.plot(*plane(desired), "--", color="0.5", label="desired")
     ax_path.plot(*plane(actual), color="tab:blue", label="actual")
     ax_path.set(xlabel="sideways (cm, + = arm's left)", ylabel="up (cm)", aspect="equal",
                 title="path, seen from the arm")
     ax_path.legend()
+
+    # Right: tracking error over time.
     ax_err.plot(t, 1000 * np.linalg.norm(err[:, :3], axis=1), color="tab:blue", label="position (mm)")
+
     if args.level:
         ax_err.plot(t, np.rad2deg(np.abs(err[:, 3])), color="tab:orange", label="|pitch| (deg)")
+
     ax_err.set(xlabel="time (s)", ylabel="error", title="tracking error")
     ax_err.legend()
+
     fig.suptitle(f"{controller_label(args)}, {args.shape}{' (level)' if args.level else ''}, "
                  f"speed {args.speed}, {args.period:g} s/lap: RMS {stats['rms_pos_mm']:.1f} mm")
     fig.tight_layout()
@@ -163,10 +187,12 @@ def save_plot(rows: list[dict], args: argparse.Namespace, stats: dict, path: Pat
 def main() -> None:
     args = parse_args()
     shape = make_shape(args)
+
     arm = make_arm(args)
     policy_path = args.policy if args.controller == "policy" else None
     controller = make_controller(args.controller, arm.kin, policy_path)
     on_tick = viewer_callback(arm, shape, args.period) if args.viewer else None
+
     try:
         run_loop(arm, controller, lambda t: shape(0.0), int(APPROACH_S * CONTROL_HZ), on_tick)
         rows = run_loop(arm, controller, shape, int(args.laps * args.period * CONTROL_HZ), on_tick)
@@ -175,9 +201,13 @@ def main() -> None:
 
     stats = summarize(rows, args.level)
     print(", ".join(f"{k} {v:.2f}" for k, v in stats.items()))
+
+    # Results file name, e.g. trace_sim_tuned_circle_overhead_level.csv
     scenario = "" if args.scenario == "default" else f"_{args.scenario}"
-    name = f"trace_{args.arm}_{controller_label(args)}_{args.shape}{scenario}{'_level' if args.level else ''}"
+    level = "_level" if args.level else ""
+    name = f"trace_{args.arm}_{controller_label(args)}_{args.shape}{scenario}{level}"
     csv_path = args.out or Path("results") / f"{name}.csv"
+
     write_csv(rows, csv_path)
     save_plot(rows, args, stats, csv_path.with_suffix(".png"))
     print(f"wrote {csv_path} and {csv_path.with_suffix('.png')}")

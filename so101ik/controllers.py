@@ -70,6 +70,7 @@ class Controller(Protocol):
 
     kin: Kinematics
 
+
     def step(self, q: np.ndarray, q_cmd: np.ndarray, target: Target) -> np.ndarray:
         """Compute this tick's joint step.
 
@@ -82,6 +83,7 @@ class Controller(Protocol):
             Joint step dq, shape (5,), radians, with |dq_i| <= step_limit(target).
         """
         ...
+
 
     def reset(self) -> None:
         """Clear any internal state (call when switching controllers or starting an episode)."""
@@ -114,8 +116,10 @@ def limit_step(dq: np.ndarray, max_step: float) -> np.ndarray:
         Limited joint step, shape (5,), radians.
     """
     biggest = np.max(np.abs(dq))
+
     if biggest > max_step:
         return dq * (max_step / biggest)
+
     return dq
 
 
@@ -158,10 +162,13 @@ def within_tolerance(err: np.ndarray, target: Target) -> bool:
     """
     if np.linalg.norm(err[:3]) > POS_TOL:
         return False
+
     if target.w_pitch >= 0.5 and abs(err[3]) > ANG_TOL:
         return False
+
     if target.w_roll >= 0.5 and abs(err[4]) > ANG_TOL:
         return False
+
     return True
 
 
@@ -197,8 +204,11 @@ class DLSController:
         self.kin = kin
         self.preset = preset
         self.gain = gain
-        self.damping = DLS_PRESETS[preset]["damping"]
-        self.max_task_error = DLS_PRESETS[preset]["max_task_error"]
+
+        settings = DLS_PRESETS[preset]
+        self.damping = settings["damping"]
+        self.max_task_error = settings["max_task_error"]
+
 
     def step(self, q: np.ndarray, q_cmd: np.ndarray, target: Target) -> np.ndarray:
         """Compute this tick's joint step (see the class docstring for the math).
@@ -211,26 +221,34 @@ class DLSController:
         Returns:
             Joint step dq, shape (5,), radians, |dq_i| <= step_limit(target).
         """
-        J = self.kin.jacobian(q)
-        e = self.kin.pose_error(q, target)
-        w = task_weights(target)
+        J = self.kin.jacobian(q)          # (5, 5)
+        e = self.kin.pose_error(q, target)  # (5,)
+        w = task_weights(target)          # (5,)
+
+        # Error clamping: act on at most max_task_error of (weighted) error at a time.
         if self.max_task_error is not None:
             weighted_size = np.linalg.norm(w * e)
+
             if weighted_size > self.max_task_error:
                 e = e * (self.max_task_error / weighted_size)  # same direction, bounded size
+
         if self.damping == 0.0:
             # Plain pseudo-inverse. W J is rank-deficient when orientation weights are 0, and
             # pinv then picks the smallest joint step that does the job.
-            dq = np.linalg.pinv(w[:, None] * J) @ (w * self.gain * e)
+            WJ = w[:, None] * J
+            dq = np.linalg.pinv(WJ) @ (w * self.gain * e)
         else:
+            # Damped least squares: solve (J^T W^2 J + lambda^2 I) dq = J^T W^2 (gain * e).
             W2 = np.diag(w**2)
             A = J.T @ W2 @ J + self.damping**2 * np.eye(5)
-            dq = np.linalg.solve(A, J.T @ W2 @ (self.gain * e))
+            b = J.T @ W2 @ (self.gain * e)
+            dq = np.linalg.solve(A, b)
+
         return limit_step(dq, step_limit(target))
+
 
     def reset(self) -> None:
         """DLS has no internal state."""
-
 
 
 class PolicyController:
@@ -251,11 +269,18 @@ class PolicyController:
         """
         self.kin = kin
         data = np.load(npz_path)
+
+        # Input normalization, exactly as VecNormalize did it during training.
         self.obs_mean = data["obs_mean"]
         self.obs_std = np.sqrt(data["obs_var"] + float(data["epsilon"]))
         self.clip_obs = float(data["clip_obs"])
-        self.weights = [(data[f"W{i}"], data[f"b{i}"]) for i in range(int(data["n_layers"]))]
+
+        # The actor network: a list of (weight matrix, bias vector), one per layer.
+        n_layers = int(data["n_layers"])
+        self.weights = [(data[f"W{i}"], data[f"b{i}"]) for i in range(n_layers)]
+
         self.prev_action = np.zeros(5, dtype=np.float32)
+
 
     def act(self, obs: np.ndarray) -> np.ndarray:
         """Run the network on a raw (unnormalized) observation.
@@ -266,11 +291,20 @@ class PolicyController:
         Returns:
             Action, shape (5,), in [-1, 1].
         """
-        x = np.clip((obs - self.obs_mean) / self.obs_std, -self.clip_obs, self.clip_obs)
+        # Normalize the input.
+        x = (obs - self.obs_mean) / self.obs_std
+        x = np.clip(x, -self.clip_obs, self.clip_obs)
+
+        # Hidden layers: linear, then tanh.
         for W, b in self.weights[:-1]:
-            x = np.tanh(W @ x + b)  # hidden layers
+            x = np.tanh(W @ x + b)
+
+        # Output layer: linear. This is the mean of the action distribution PPO trained.
         W, b = self.weights[-1]
-        return np.clip(W @ x + b, -1.0, 1.0).astype(np.float32)  # output layer: action mean
+        action = W @ x + b
+
+        return np.clip(action, -1.0, 1.0).astype(np.float32)
+
 
     def step(self, q: np.ndarray, q_cmd: np.ndarray, target: Target) -> np.ndarray:
         """Compute this tick's joint step.
@@ -283,9 +317,13 @@ class PolicyController:
         Returns:
             Joint step dq = action * step_limit(target), shape (5,), radians.
         """
-        action = self.act(policy_obs(self.kin, q, q_cmd, target, self.prev_action))
+        obs = policy_obs(self.kin, q, q_cmd, target, self.prev_action)
+        action = self.act(obs)
+
         self.prev_action = action
+
         return action * step_limit(target)
+
 
     def reset(self) -> None:
         """Forget the previous action (call when starting a run or switching controllers)."""
@@ -313,5 +351,7 @@ def make_controller(name: str, kin: Kinematics, policy_path: Path | None = None)
     if name == "policy":
         if policy_path is None:
             raise ValueError('controller "policy" needs a policy file (--policy policies/<run>.npz)')
+
         return PolicyController(kin, policy_path)
+
     return DLSController(kin, preset=name)

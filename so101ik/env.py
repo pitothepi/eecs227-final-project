@@ -64,6 +64,7 @@ def reward(err: np.ndarray, target: Target, action: np.ndarray) -> float:
     angle_cost = ANGLE_SCALE / POS_SCALE * (target.w_pitch * abs(err[3]) + target.w_roll * abs(err[4]))
     action_cost = ACTION_COST * float(np.sum(np.square(action)))
     bonus = SUCCESS_BONUS if within_tolerance(err, target) else 0.0
+
     return float(-position_cost - angle_cost - action_cost + bonus)
 
 
@@ -90,6 +91,7 @@ class ReachEnv(gym.Env):
         self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(5,), dtype=np.float32)
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(OBS_DIM,), dtype=np.float32)
 
+
     def reset(self, *, seed: int | None = None, options: dict | None = None):
         """Start an episode: random start pose, fresh random target path.
 
@@ -97,15 +99,21 @@ class ReachEnv(gym.Env):
             ``(observation, info)``.
         """
         super().reset(seed=seed)  # seeds self.np_random
+
+        # Random collision-free start pose, with the command starting where the arm is.
         q = sample_valid_q(self._scratch, self.np_random)
         self.sim.reset(q)
         self.q_cmd = q.copy()
         self.prev_action = np.zeros(5, dtype=np.float32)
         self.ticks = 0
+
+        # The first path segment starts from the gripper's current pose.
         x = self.sim.kin.task(q)
         here = Target(pos=x[:3], pitch=float(x[3]), roll=float(x[4]))
         self._start_segment(here)
+
         return self._observe(), {}
+
 
     def step(self, action: np.ndarray):
         """Apply one action for one control tick.
@@ -118,13 +126,23 @@ class ReachEnv(gym.Env):
         """
         a = np.clip(np.asarray(action, dtype=np.float32), -1.0, 1.0)
         target = self.target
-        self.q_cmd = apply_dq(self.q_cmd, a * step_limit(target), self.sim.kin)
+
+        # Act exactly like a controller: scale to a joint step, add it to the command, simulate.
+        dq = a * step_limit(target)
+        self.q_cmd = apply_dq(self.q_cmd, dq, self.sim.kin)
         self.sim.write_q_cmd(self.q_cmd)
+
+        # Score this tick.
         err = self.sim.kin.pose_error(self.sim.read_q(), target)
         r = reward(err, target, a)
-        info = {"success": within_tolerance(err, target), "pos_err": float(np.linalg.norm(err[:3])),
-                "moving": self.segment.moving, "mixed": self.segment.mixed}
+        info = {
+            "success": within_tolerance(err, target),
+            "pos_err": float(np.linalg.norm(err[:3])),
+            "moving": self.segment.moving,
+            "mixed": self.segment.mixed,
+        }
 
+        # Advance time, and move the target along its path.
         self.prev_action = a
         self.ticks += 1
         self.segment_tick += 1
@@ -132,8 +150,11 @@ class ReachEnv(gym.Env):
             self._start_segment(self.segment.end)
         else:
             self.target = segment_target(self.segment, self.segment_tick)
+
         truncated = self.ticks >= EPISODE_TICKS  # time limit, not a failure: not "terminated"
+
         return self._observe(), r, False, truncated, info
+
 
     def _start_segment(self, previous: Target) -> None:
         """Draw the next path segment, starting from the previous target."""
@@ -141,9 +162,12 @@ class ReachEnv(gym.Env):
         self.segment_tick = 0
         self.target = segment_target(self.segment, 0)
 
+
     def _observe(self) -> np.ndarray:
         """The policy's observation, with noise on the joint angles it sees."""
         q = self.sim.read_q()
+
         if self.obs_noise > 0:
             q = q + self.np_random.uniform(-self.obs_noise, self.obs_noise, size=5)
+
         return policy_obs(self.sim.kin, q, self.q_cmd, self.target, self.prev_action)

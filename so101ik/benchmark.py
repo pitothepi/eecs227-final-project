@@ -76,9 +76,11 @@ def make_benchmark(n: int, seed: int) -> list[Problem]:
     sim = SimArm()  # scratch arm for collision checks
     rng = np.random.default_rng(seed)
     problems = []
+
     for _ in range(n):
         target, mixed, _ = sample_target(sim, rng)
         problems.append(Problem(q_start=sample_valid_q(sim, rng), target=target, mixed=mixed))
+
     return problems
 
 
@@ -115,8 +117,10 @@ def weight_preset(target: Target) -> str:
     """Name the target's weighting: "position" (no orientation), "full" (both 1), or "partial"."""
     if target.w_pitch == 0.0 and target.w_roll == 0.0:
         return "position"
+
     if target.w_pitch == 1.0 and target.w_roll == 1.0:
         return "full"
+
     return "partial"
 
 
@@ -145,14 +149,18 @@ def run_episode(
     Returns:
         One result row (see the module docstring for the fields).
     """
+    # Run the episode.
     target = replace(problem.target, speed=speed)
     q_start = START_POSES[start](problem)
     sim.reset(q_start)
     rows = run_loop(sim, controller, lambda t: target, EPISODE_TICKS, on_tick)
+
+    # Score it.
     err = np.array([row["err"] for row in rows])
     ok = np.array([within_tolerance(e, target) for e in err])
     q = np.array([q_start] + [row["q"] for row in rows])
     final = np.abs(err[-HOLD_TICKS:]).mean(axis=0)
+
     return {
         "id": problem_id,
         "controller": getattr(controller, "preset", "policy"),

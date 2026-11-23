@@ -84,6 +84,7 @@ class Target:
     w_roll: float = 0.0
     speed: float = 1.0
 
+
     def __post_init__(self):
         """Reject a speed outside (0, 1]: it is a fraction of MAX_JOINT_SPEED, not a multiplier."""
         if not 0.0 < self.speed <= 1.0:
@@ -131,6 +132,7 @@ def axis_angle_matrix(axis: np.ndarray, angle: float) -> np.ndarray:
     """
     x, y, z = axis
     K = np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])  # cross-product matrix of axis
+
     return np.eye(3) + np.sin(angle) * K + (1.0 - np.cos(angle)) * (K @ K)
 
 
@@ -156,38 +158,50 @@ class Kinematics:
         Raises:
             ValueError: If the file doesn't have the body/joint layout this module assumes.
         """
-        body = ET.parse(xml_path).getroot().find("worldbody").find(f"body[@name='{BODY_CHAIN[0]}']")
+        # The base body: where the chain starts.
+        worldbody = ET.parse(xml_path).getroot().find("worldbody")
+        body = worldbody.find(f"body[@name='{BODY_CHAIN[0]}']")
         self._base_pos, self._base_rot = self._body_offset(body)
 
         # For each joint: fixed offset of its body from the parent body, and its local axis.
         self._offsets_pos, self._offsets_rot, self._axes_local = [], [], []
         q_lo, q_hi = [], []
+
         for body_name, joint_name in zip(BODY_CHAIN[1:], JOINT_NAMES):
             body = body.find(f"body[@name='{body_name}']")
             joint = body.find("joint")
+
             if joint is None or joint.get("name") != joint_name:
                 raise ValueError(f"body {body_name!r} should carry joint {joint_name!r}")
+
             if np.any(_vec(joint, "pos", "0 0 0") != 0.0):
                 raise ValueError(f"joint {joint_name!r}: only joints at the body origin are supported")
+
             pos, rot = self._body_offset(body)
             self._offsets_pos.append(pos)
             self._offsets_rot.append(rot)
             self._axes_local.append(_vec(joint, "axis", "0 0 1"))
+
             lo, hi = _vec(joint, "range", "0 0")
             q_lo.append(lo)
             q_hi.append(hi)
+
         self.q_lo = np.array(q_lo)
         self.q_hi = np.array(q_hi)
 
+        # The end-effector site, on the last body.
         site = body.find(f"site[@name='{SITE_NAME}']")
         self._site_pos, self._site_rot = self._body_offset(site)
+
 
     @staticmethod
     def _body_offset(element: ET.Element) -> tuple[np.ndarray, np.ndarray]:
         """Position (3,) and rotation (3, 3) of a body or site relative to its parent."""
         if element.get("euler") or element.get("axisangle") or element.get("xyaxes"):
             raise ValueError("only pos/quat orientations are supported in the MJCF")
+
         return _vec(element, "pos", "0 0 0"), quat_to_matrix(_vec(element, "quat", "1 0 0 0"))
+
 
     def _forward(self, q: np.ndarray):
         """Walk the chain and return every joint's world axis and origin, plus the site pose.
@@ -204,15 +218,19 @@ class Kinematics:
         """
         pos, rot = self._base_pos.copy(), self._base_rot.copy()
         axes, origins = np.zeros((5, 3)), np.zeros((5, 3))
+
         for i in range(5):
             pos = pos + rot @ self._offsets_pos[i]  # move to this link's origin
             rot = rot @ self._offsets_rot[i]
             axes[i] = rot @ self._axes_local[i]  # the joint axis doesn't move when its joint turns
             origins[i] = pos
             rot = rot @ axis_angle_matrix(self._axes_local[i], q[i])  # turn the joint
+
         p = pos + rot @ self._site_pos
         R = rot @ self._site_rot
+
         return axes, origins, p, R
+
 
     def fk(self, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Forward kinematics of the gripper site.
@@ -226,6 +244,7 @@ class Kinematics:
         _, _, p, R = self._forward(q)
         return p, R
 
+
     @staticmethod
     def _pitch_roll(R: np.ndarray, n: np.ndarray) -> tuple[float, float]:
         """Pitch and roll (radians) of site rotation R, given the pitch axis n (see module doc)."""
@@ -234,7 +253,9 @@ class Kinematics:
         h = h / np.linalg.norm(h)
         pitch = np.arctan2(a @ Z_WORLD, a @ h)
         roll = np.arctan2(b @ np.cross(a, n), b @ n)
+
         return float(pitch), float(roll)
+
 
     def task(self, q: np.ndarray) -> np.ndarray:
         """Task-space pose of the gripper.
@@ -247,7 +268,9 @@ class Kinematics:
         """
         axes, _, p, R = self._forward(q)
         pitch, roll = self._pitch_roll(R, axes[PITCH_JOINT])
+
         return np.array([p[0], p[1], p[2], pitch, roll])
+
 
     def jacobian(self, q: np.ndarray) -> np.ndarray:
         """Analytic task Jacobian d(task)/dq.
@@ -273,12 +296,16 @@ class Kinematics:
         n = axes[PITCH_JOINT]
         a = R[:, APPROACH_AXIS]
         J = np.zeros((5, 5))
+
         for i in range(5):
             J[:3, i] = np.cross(axes[i], p - origins[i])
+
         for i in range(1, 5):  # pan (i = 0) leaves pitch and roll unchanged, see above
             J[3, i] = -(axes[i] @ n)
             J[4, i] = axes[i] @ a
+
         return J
+
 
     def pose_error(self, q: np.ndarray, target: Target) -> np.ndarray:
         """Task-space error from the current pose to the target (unweighted).
@@ -296,4 +323,5 @@ class Kinematics:
         e[:3] = target.pos - x[:3]
         e[3] = wrap(target.pitch - x[3])
         e[4] = wrap(target.roll - x[4])
+
         return e

@@ -30,13 +30,16 @@ class Arm(Protocol):
 
     realtime: bool
 
+
     def read_q(self) -> np.ndarray:
         """Measured joint angles, shape (5,), radians, sim convention (see kinematics.JOINT_NAMES)."""
         ...
 
+
     def write_q_cmd(self, q_cmd: np.ndarray) -> None:
         """Send a joint-position command, shape (5,), radians. The servos move toward it."""
         ...
+
 
     def close(self) -> None:
         """Release resources (viewer window, serial port). Safe to call more than once."""

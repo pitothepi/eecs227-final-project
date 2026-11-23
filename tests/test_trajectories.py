@@ -17,6 +17,7 @@ CENTER = np.array(DEFAULT_CENTER)
 def test_circle_radius():
     """Every point of a circle is exactly `radius` from its center."""
     shape = circle(CENTER, radius=0.05, period_s=8.0)
+
     for t in np.linspace(0, 8, 50):
         assert np.isclose(np.linalg.norm(shape(t).pos - CENTER), 0.05, atol=1e-9)
 
@@ -31,6 +32,7 @@ def test_circle_is_in_vertical_plane_facing_arm():
     """The circle spans up/down and left/right as seen from the base: no motion toward the base."""
     shape = circle(CENTER, radius=0.05, period_s=8.0)
     heading = CENTER[:2] / np.linalg.norm(CENTER[:2])
+
     for t in np.linspace(0, 8, 20):
         offset = shape(t).pos - CENTER
         assert abs(offset[:2] @ heading) < 1e-12
@@ -41,8 +43,10 @@ def test_square_corners_and_constant_speed():
     side, period = 0.08, 8.0
     shape = square(CENTER, side=side, period_s=period)
     corners = [shape(k * period / 4).pos for k in range(4)]
+
     for k in range(4):
         assert np.isclose(np.linalg.norm(corners[(k + 1) % 4] - corners[k]), side)
+
     times = np.linspace(0, period, 401)
     steps = np.linalg.norm(np.diff([shape(t).pos for t in times], axis=0), axis=1)
     np.testing.assert_allclose(steps, 4 * side / 400, rtol=1e-9)
@@ -62,6 +66,7 @@ def test_default_shapes_reachable():
     shapes = [make(CENTER, size, 8.0, level=level)
               for make, size in ((circle, DEFAULT_SIZE / 2), (square, DEFAULT_SIZE))
               for level in (True, False)]
+
     for shape in shapes:
         for t in np.linspace(0, 8, 16, endpoint=False):
             arm.reset(HOME_Q)
@@ -76,8 +81,10 @@ def test_run_loop_sim():
     arm.reset(HOME_Q)
     rows = run_loop(arm, DLSController(arm.kin), circle(CENTER, 0.05, 8.0), ticks=2 * CONTROL_HZ)
     assert len(rows) == 2 * CONTROL_HZ
+
     for key in ("t", "q", "q_cmd", "x", "target", "err", "step_us"):
         assert key in rows[0]
+
     assert np.isclose(rows[-1]["t"], (2 * CONTROL_HZ - 1) / CONTROL_HZ)
 
 
@@ -94,16 +101,21 @@ class StallingArm:
 
     realtime = True
 
+
     def __init__(self):
         self.write_times = []
+
 
     def read_q(self):
         return HOME_Q.copy()
 
+
     def write_q_cmd(self, q_cmd):
         self.write_times.append(time.perf_counter())
+
         if len(self.write_times) == 3:
             time.sleep(0.3)
+
 
     def close(self):
         pass
@@ -132,10 +144,13 @@ def test_overhead_scenario_reachable():
     arm = SimArm()
     dls = DLSController(arm.kin)
     starts = [HOME_Q, np.array([1.6, -1.4, 0.9, 0.9, 0.0]), np.array([-1.6, -1.4, 0.9, 0.9, 0.0])]
+
     for t in np.linspace(0, 8, 8, endpoint=False):
         target = shape(t)
         best = np.inf
+
         for q0 in starts:
             arm.reset(q0)
             best = min(best, np.linalg.norm(run_to_target(arm, dls, target, 240)["err"][-1][:3]))
+
         assert best < 0.005, f"t={t}: best {1000 * best:.1f} mm"

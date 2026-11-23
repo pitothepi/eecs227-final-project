@@ -51,36 +51,51 @@ def run_loop(
     q_cmd = arm.read_q()
     rows = []
     start = time.perf_counter()
+
     try:
         for tick in range(ticks):
             t = tick / CONTROL_HZ
             target = target_fn(t)
             q = arm.read_q()
+
+            # Ask the controller for a step (and time how long it takes to think).
             compute_start = time.perf_counter()
             dq = controller.step(q, q_cmd, target)
             step_us = (time.perf_counter() - compute_start) * 1e6
+
+            # Add it to the command and send it.
             q_cmd = apply_dq(q_cmd, dq, kin)
             arm.write_q_cmd(q_cmd)
 
+            # Log what happened this tick.
             q_after = arm.read_q()
             row = {
-                "t": t, "target": target, "q": q_after, "q_cmd": q_cmd.copy(),
-                "x": kin.task(q_after), "err": kin.pose_error(q_after, target), "step_us": step_us,
+                "t": t,
+                "target": target,
+                "q": q_after,
+                "q_cmd": q_cmd.copy(),
+                "x": kin.task(q_after),
+                "err": kin.pose_error(q_after, target),
+                "step_us": step_us,
             }
             rows.append(row)
+
             if on_tick is not None:
                 on_tick(row)
+
             if arm.realtime:
                 # Sleep until the next tick is due. If we fell behind by more than a tick (a
                 # pause, a serial hiccup), restart the schedule from now instead of racing
                 # through the missed ticks to catch up.
                 delay = start + (tick + 1) / CONTROL_HZ - time.perf_counter()
+
                 if delay > 0:
                     time.sleep(delay)
                 elif delay < -1.0 / CONTROL_HZ:
                     start = time.perf_counter() - (tick + 1) / CONTROL_HZ
     except KeyboardInterrupt:
         print("\nstopped by Ctrl-C")
+
     return rows
 
 

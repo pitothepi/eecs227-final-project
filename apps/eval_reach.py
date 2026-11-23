@@ -46,12 +46,15 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--controller", choices=CONTROLLER_NAMES, default="tuned")
     p.add_argument("--policy", type=Path, default=Path("policies/v1.npz"),
                    help="exported policy for --controller policy")
+
     p.add_argument("--speeds", type=float, nargs="+", default=[0.3, 1.0])
     p.add_argument("--starts", choices=["random", "home"], nargs="+", default=["random", "home"])
     p.add_argument("--ids", type=int, nargs="+", default=None, help="only these problem ids")
+
     p.add_argument("--viewer", action="store_true", help="watch episodes in real time")
     p.add_argument("--workers", type=int, default=WORKERS)
     p.add_argument("--out-dir", type=Path, default=Path("results"))
+
     return p.parse_args()
 
 
@@ -91,6 +94,7 @@ def run_in_viewer(
     sim = SimArm(viewer=True)
     controller = make_controller(controller_name, sim.kin, policy_path)
     results = []
+
     try:
         for problem_id in ids:
             trail = []
@@ -108,6 +112,7 @@ def run_in_viewer(
                   f"final {row['final_pos_mm']:6.1f} mm, pitch {row['final_pitch_deg']:5.1f} deg")
     finally:
         sim.close()
+
     return results
 
 
@@ -115,6 +120,7 @@ def run_in_viewer(
 def write_csv(rows: list[dict], path: Path) -> None:
     """One line per episode."""
     path.parent.mkdir(parents=True, exist_ok=True)
+
     with open(path, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]))
         writer.writeheader()
@@ -125,13 +131,18 @@ def print_summary(rows: list[dict]) -> None:
     """Success rates and median errors, split by weighting and by mixed/unmixed targets."""
     print(f"{'group':22s} {'n':>4s} {'reached':>8s} {'held':>6s} {'pos mm':>7s} {'t_reach s':>9s}")
     groups = [("all", lambda r: True)]
+
     for preset in ("position", "partial", "full"):
         groups.append((f"{preset}, reachable", lambda r, p=preset: r["preset"] == p and not r["mixed"]))
+
     groups.append(("mixed (orientation on)", lambda r: r["mixed"] and r["preset"] != "position"))
+
     for name, keep in groups:
         sel = [r for r in rows if keep(r)]
+
         if not sel:
             continue
+
         times = [r["time_to_reach_s"] for r in sel if r["reached"]]
         print(f"{name:22s} {len(sel):4d} {100 * np.mean([r['reached'] for r in sel]):7.1f}% "
               f"{100 * np.mean([r['held'] for r in sel]):5.1f}% "
@@ -144,14 +155,17 @@ def main() -> None:
     ids = args.ids if args.ids is not None else list(range(len(load_benchmark())))
     policy_path = args.policy if args.controller == "policy" else None
     label = f"policy-{args.policy.stem}" if policy_path else args.controller
+
     for start in args.starts:
         for speed in args.speeds:
             print(f"\n== {label}, {start} start, speed {speed}, {len(ids)} problems")
+
             if args.viewer:
                 rows = run_in_viewer(args.controller, policy_path, ids, speed, start)
             else:
                 rows = run_parallel(args.controller, policy_path, ids, speed, start, args.workers)
                 write_csv(rows, args.out_dir / f"reach_{label}_{start}_s{speed}.csv")
+
             print_summary(rows)
 
 
