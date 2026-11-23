@@ -36,6 +36,14 @@ The author is new to RL and will read and modify this code by hand.
   The gripper is held fixed.
 - Controllers output Δq, which is added to the commanded target `q_cmd`, never to measured `q`.
 
+## Training log
+
+Every policy training run gets an entry in `docs/training-log.md`, using the template the
+existing entries follow. Write the goal, changes vs. the parent run, and config **before**
+launching. Fill in results (training curves and reach benchmark), observations, problems and
+next steps **after** it finishes. Infrastructure problems that cost time go in its
+"Infrastructure notes" section. Keep it honest: record failures and wrong hypotheses too.
+
 ## Commands
 
 - `uv sync --extra sim` — install everything (WSL2).

@@ -1,0 +1,98 @@
+# Training log
+
+A running record of every policy training run: why it was run, what changed, what happened,
+and what we learned. Newest runs at the bottom. Update an entry **before** launching a run
+(goal, changes, config) and **after** it finishes (results, observations, problems, next).
+
+How to read the numbers:
+
+- `pos_err` / `success` / `action_change` are training-time averages over the random-path
+  environment (moving targets, impossible holds and travel time included). They are noisier
+  and worse than true performance; compare runs with them, judge runs with the benchmark.
+- `action_change` (mean |a - a_prev| per joint) is measured on the *sampled* actions, so it
+  includes exploration noise (σ). It only reflects real jitter once σ is small.
+- `ep_rew` is only comparable between runs with the same reward version.
+- Benchmark = `apps/eval_reach.py`: 500 fixed problems, 8 s each; "reached" = within
+  5 mm / 5° at any tick, "held" = for the whole last second. Reference (tuned DLS, home start,
+  full speed): 87% reached / 86% held.
+
+---
+
+## v1: baseline
+
+- **Date:** 2026-11-22. **Status:** done.
+- **Goal:** first end-to-end PPO run; does the setup learn at all?
+- **Changes:** n/a (first run).
+- **Config:** reward `v1` (linear position/orientation costs, action cost 0.05, +1 bonus per tick
+  within 5 mm / 5°); 16 workers × 8 envs = 128 envs, n_steps 128 (16,384 per update), batch
+  4,096, 10 epochs, lr 3e-4, γ 0.99, λ 0.95, clip 0.2, ent 0; MLP 2×256 tanh; CPU updates;
+  10M steps; ~5,300 steps/s, ~30 min.
+- **Training curves (at 10M):** ep_rew −4,208 → −1,238; pos_err 289 → 85 mm; success ~0.1%;
+  σ 1.00 → 0.57; explained variance 0.83; KL 0.015; clip fraction 0.15. Still improving at the
+  end (no plateau).
+- **Benchmark:** reached 7% (random start, 30% speed) / 14% (random, 100%) / 7% (home, 30%) /
+  19% (home, 100%); **held 0%** everywhere; median final error 30–36 mm. Traces: level square
+  35 mm RMS (pitch 12°); overhead circle 44 mm RMS (tuned DLS: 10 mm).
+- **Observations:**
+  - Gets within a few cm in ~0.5 s, then **thrashes**: joint steps average 0.09 of the
+    0.10 rad/tick cap, with 20–50 direction flips per 2 s (bang-bang control). It passes
+    through the 5 mm window but never stays.
+  - Random vs. home start barely matters (unlike DLS), but at this precision that says little.
+- **Problems / hypotheses:**
+  - Exploration noise (σ ≈ 0.6 of the step) hides the benefit of small, gentle actions.
+  - The linear distance penalty pulls equally hard at 1 mm and 10 cm, so it favours full-force
+    corrections; with servo lag those overshoot, causing chatter.
+  - The 5 mm bonus was almost never reached, so it taught nothing.
+  - Velocity is only indirectly observable (via `q_cmd − q`); in bang-bang mode the previous
+    action is always ±1 and carries no speed information.
+- **Next:** v2a (same reward, much longer) vs. v2b (new reward) on the GPU.
+
+## v2a: v1, continued for longer
+
+- **Date:** 2026-11-22. **Status:** running.
+- **Goal:** does thrashing fade with more training alone (no reward change)? Tests the
+  hypothesis "noise hides gentleness; as σ shrinks, the policy learns to settle".
+- **Changes vs v1:** none to the task or reward; resumed from v1's weights, optimizer state and
+  normalization (`--resume runs/v1 --reward v1`).
+- **Config:** as v1, but 8 workers × 16 envs = 128 envs, GPU updates, +40M steps
+  (50M total); runs side by side with v2b, ~7,400 steps/s each, ~90 min.
+- **Results:** (pending)
+- **Observations:** (pending)
+
+## v2b: new reward
+
+- **Date:** 2026-11-22. **Status:** running.
+- **Goal:** does a reward that values the last millimetres and charges for direction changes
+  make the policy settle instead of thrash?
+- **Changes vs v1:** reward `v2`. The 5 mm bonus is removed; fine-grained terms
+  1 − tanh(error / scale) are added (position scale 1 cm, weighted angles 0.05 rad, weight 1);
+  action-rate penalty 0.02·|a − a_prev|² is added. Fresh network (not resumed).
+- **Config:** 8 workers × 16 envs = 128 envs, GPU updates, 40M steps; otherwise as v1.
+- **Results:** (pending)
+- **Observations:** (pending)
+- **Caveat:** changes three reward terms at once; if it works, ablate (especially the
+  action-rate penalty, which the user is lukewarm on).
+
+---
+
+## Infrastructure notes
+
+Things that cost time and are worth remembering.
+
+- **WSL out-of-memory crashes (twice).** Root cause: each `SimArm` loaded its own ~100 MB copy
+  of the MuJoCo model (detailed meshes), two per environment. Fixed by `sim.shared_model()`
+  (one model per process) and by building the model before forking workers. Also: background
+  jobs stopped via the harness can leave orphaned worker processes. Check with
+  `ps -eo args | grep '[a]pps/'` before starting another heavy job.
+- **Slow training (~2,000 steps/s).** SB3's `SubprocVecEnv` steps one env per process in
+  lockstep, and each message round trip costs ~2 ms under WSL. Fixed with
+  `BatchedSubprocVecEnv` (many envs per worker process).
+- **GPU.** torch 2.14.1+cu130 works in WSL on this machine. With 256 batched envs the updates
+  are ~2× faster on the GPU than the CPU, despite SB3's warning. More torch CPU threads (12 vs
+  4) made CPU updates slower.
+- **Memory budget.** WSL gets 9.3 GB; VS Code and the rest use ~3 GB. One 16×16 run ≈ 2.7 GB;
+  two 8×16 runs side by side leave ~3 GB free. Don't run the 8-worker benchmark alongside
+  training.
+- **Jitter metric caveat.** `env/action_change` includes exploration noise (see top). A clean
+  jitter measure needs the deterministic policy: TODO, add direction flips per second (of
+  `q_cmd`, last second of each episode) to the reach benchmark.
