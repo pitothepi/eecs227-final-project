@@ -33,7 +33,8 @@ from so101ik.training import (  # noqa: E402
     make_vec_env,
 )
 
-#: Threads torch may use for the gradient updates (the env processes use the other cores).
+#: Threads torch may use for the gradient updates. Measured: 4 -> 5,500 steps/s end to end,
+#: 12 -> 4,300 (our matrices are small, so coordinating more threads costs more than it saves).
 TORCH_THREADS = 4
 
 
