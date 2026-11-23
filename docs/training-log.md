@@ -410,6 +410,11 @@ out-of-distribution):
   zero output by construction, e.g. (a) the network outputs a gain matrix that multiplies the
   weighted error vector (a learned, pose-dependent "J⁺"), or (b) a = f(obs) − f(obs with the
   error channels zeroed). Both need a custom SB3 policy. Kept running meanwhile.
+- **Final results (80M):** no further progress after ~25M. Eval reached 4–22% (noisy, no
+  trend), **held 0%**, median final 27–42 mm (final eval 36 mm), flips 0–5/s (mostly 1–2),
+  square RMS 23–41 mm, circle RMS 46–70 mm. Exported as `policies/v10.npz` (model.zip saved).
+  Confirms the diagnosis above: a smooth action curve buys low jitter but not accuracy; more
+  training doesn't move the parking distance.
 
 ## v7a_rerun: v7a's exact config, seed 0, 80M
 
