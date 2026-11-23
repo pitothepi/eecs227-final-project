@@ -258,7 +258,23 @@ out-of-distribution):
   `v3_smooth`, observation `multi`.
 - **Config:** 8 workers × 16 envs, GPU, 40M steps, target_kl 0.02, side by side with v6b.
 - **Watch:** `approx_kl` must stay ~0.03 (v5 blew up from ~6M); eval `flips_per_s`, `held_pct`.
-- **Results:** (pending)
+- **Status:** finished, 40M.
+- **Results (40M):** eval reached 8%, **held 0%**, median final 38 mm, **flips 12.9/s (lowest
+  yet; v3–v4: 17–28)**; square 36 mm, overhead 45 mm RMS. KL ~0.027 throughout: **the
+  env-side tanh fixed v5's divergence.** gSDE std 0.135 → 0.034; action_change 0.80 → 0.20.
+- **Observations:**
+  - **Saturation is gone.** At 3 mm error, 0–29% of pre-tanh means are past ±1 (v6b: 46–96%);
+    end-of-episode steps are 17–34 mrad (v6b, v3b: ~100, i.e. pinned at the limit).
+  - **Fast but stalls ~4 cm out.** Median distance on feasible problems, home start:
+    61 mm at 0.5 s (DLS 83), 41 at 1 s, then ~35–44 mm for the remaining 7 s; closest
+    approach 12 mm (DLS reaches 1 mm by 2 s). It isn't short of large outputs.
+  - **Cause: an output bias that doesn't vanish at the target.** With the arm still at the
+    target, the commanded hand motion is ~13–15 mm/tick at 1, 3 and 10 mm error alike (mostly
+    sideways), while the pull toward the target is only ~0.25 × error per tick. The arm
+    settles where pull ≈ bias: ~0.25 e ≈ 10–15 mm → e ≈ 4–6 cm, and wanders there (9 mm/tick,
+    ~50% sign flips). DLS has zero bias by construction (dq = J⁺e = 0 at e = 0). Chicken and
+    egg: the policy rarely gets within a centimetre, so it never gets the data to learn
+    "output exactly 0 here".
 
 ## v6b: gSDE with the old clip (no squashing), fixed action units
 
@@ -268,7 +284,13 @@ out-of-distribution):
   setup (gSDE with PPO, actions clipped to ±1).
 - **Changes vs v6a:** no `--squash` (actions clipped to [−1, 1], effort on the clipped action).
 - **Config:** as v6a.
-- **Results:** (pending)
+- **Status:** finished, 40M.
+- **Results (40M):** eval reached 6–8%, **held 0%**, median final 37–45 mm, **flips 29/s**
+  (worst yet); square 40 mm, overhead 90 mm RMS. KL fine (~0.025).
+- **Observations:** saturated bang-bang is back: 46–96% of means past ±1 near the target,
+  every joint pinned at ±100 mrad at episode end, 83–99% sign flips per tick. **gSDE alone
+  does not fix it; the squash + raw-effort restoring force is what removes saturation**
+  (answers the v6a/v6b ablation).
 
 ## Candidate ideas (not scheduled)
 
