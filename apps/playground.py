@@ -9,7 +9,9 @@ Then open the printed URL (http://localhost:8080 by default) in a browser on Win
 starts at rest and the simulation runs in real time from the start. In the side panel you pick
 a controller (DLS presets or any exported policy in ``--policies-dir``) and either drag a single
 target around ("Target" mode) or have the arm trace a circle or square whose centre and plane
-you drag ("Trajectory" mode). Ctrl-C here stops it.
+you drag ("Trajectory" mode). "Add arm" adds up to three more arms, each with its own
+controller, chasing the same goal, drawn on top of the first in a colour tint: a live side-by-side
+comparison. Ctrl-C here stops it.
 
 Read next: ``so101play/session.py`` (what runs each tick) and ``so101play/gui.py``.
 """

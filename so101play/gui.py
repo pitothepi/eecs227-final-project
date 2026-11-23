@@ -4,13 +4,21 @@ This module holds no simulation logic. It only
 
 * builds the scene (arm meshes, floor grid, gizmos, path and trail lines) and the side panel,
 * turns widget values and gizmo poses into a target (via ``poses`` / ``shapes``) and hands it
-  to the session, and
-* redraws the arm, trail and readout when the sim loop calls ``draw()`` after each tick.
+  to the session,
+* adds and removes arms: each arm has an ``ArmView`` (its meshes and trail in the scene, its
+  box with a controller dropdown in the panel), all drawn overlaid at the same base, and
+* redraws the arms, trails and readout when the sim loop calls ``draw()`` after each tick.
 
-viser runs widget and gizmo callbacks in its own threads; the session's lock makes that safe.
+viser runs widget and gizmo callbacks in its own threads while the sim loop calls ``draw()``
+from another. The session's lock protects the simulation; the GUI's own ``_views_lock`` makes
+sure ``draw()`` never moves the meshes of an arm whose handles are being removed (viser raises
+an error on writes to a removed handle, which would stop the sim thread).
 
 Read next: ``apps/playground.py`` (the launcher).
 """
+
+import threading
+from dataclasses import dataclass
 
 import numpy as np
 import viser
@@ -21,7 +29,7 @@ from so101ik.sampling import WEIGHT_CHOICES
 from so101ik.trajectories import DEFAULT_CENTER, DEFAULT_SIZE
 from so101play.meshes import visual_geom_meshes
 from so101play.poses import achievable_rotation, gizmo_to_target, matrix_to_wxyz
-from so101play.session import TRAIL_POINTS, Frame, Session, controller_choices
+from so101play.session import MAX_ARMS, TRAIL_POINTS, ArmFrame, Session, controller_choices
 from so101play.shapes import (
     PATH_POINTS,
     SHAPES,
@@ -40,8 +48,20 @@ READOUT_EVERY = 6
 
 #: Scene colours, RGB 0-255.
 PATH_COLOR = (40, 180, 80)      # desired path (trajectory mode)
-TRAIL_COLOR = (40, 110, 255)    # where the gripper has actually been
+TRAIL_COLOR = (40, 110, 255)    # where arm 1's gripper has actually been
 TARGET_COLOR = (230, 50, 50)    # the target the controller is chasing right now
+
+#: Arm colours by slot, RGB 0-255. Arm 1 (slot 0) keeps the model's own colours (None) and the
+#: blue trail; each added arm is drawn, trail included, in one solid tint so that overlapping
+#: arms can be told apart.
+ARM_TINTS = (None, (255, 140, 0), (160, 80, 220), (0, 170, 170))
+
+#: Names of those tints, for the panel boxes and the readout table.
+ARM_TINT_NAMES = ("", "orange", "purple", "teal")
+
+#: Opacity of added arms, 0-1. Lower = arm 1 shows through them better but they get faint;
+#: 1 = solid, hiding whatever is behind them.
+ADDED_ARM_OPACITY = 0.45
 
 #: Line thickness for the path and trail, metres (drawn in world units, so it scales with zoom).
 LINE_THICKNESS = 0.002
@@ -57,6 +77,34 @@ MARKER_AXES_LENGTH = 0.05
 def weight_label(weight: float) -> str:
     """Dropdown label for an orientation weight, e.g. 0.1 -> "0.1", 1.0 -> "1"."""
     return f"{weight:g}"
+
+
+def arm_label(slot: int) -> str:
+    """How an arm is named in the panel and the readout, e.g. 0 -> "1", 1 -> "2 orange"."""
+    return f"{slot + 1} {ARM_TINT_NAMES[slot]}".strip()
+
+
+def trail_color(slot: int) -> tuple[int, int, int]:
+    """Trail colour of an arm (RGB 0-255): blue for arm 1, the arm's tint for the others."""
+    tint = ARM_TINTS[slot]
+
+    return TRAIL_COLOR if tint is None else tint
+
+
+def arm_box_order(slot: int) -> float:
+    """Panel position of an arm's box: arm 1's "Controller" box first, then the added arms.
+
+    viser sorts panel elements by ``order``, and elements created without one get 1, 2, 3, ...
+    in creation order. Values below 1 keep the arm boxes above Simulation, Goal and the rest,
+    in slot order, however late an arm is added.
+
+    Args:
+        slot: Which arm, 0..MAX_ARMS-1.
+
+    Returns:
+        A number in [0, 1).
+    """
+    return slot / MAX_ARMS
 
 
 def line_segments(points: np.ndarray) -> np.ndarray:
@@ -90,12 +138,47 @@ def pad_front(points: np.ndarray, length: int) -> np.ndarray:
     return np.concatenate([padding, points])
 
 
+@dataclass
+class ArmView:
+    """The viser handles that show one arm: its meshes and trail in the scene, its panel box.
+
+    Attributes:
+        slot: Which arm.
+        meshes: One mesh per visual geom, in the order of ``PlaygroundGui._geom_ids``.
+        trail: The gripper trail line.
+        dropdown: The arm's controller dropdown.
+        message: Text under the dropdown saying why a policy was refused (empty otherwise).
+        folder: The arm's panel box, or None for arm 1 (whose "Controller" box stays for good).
+    """
+
+    slot: int
+    meshes: list[viser.MeshHandle]
+    trail: viser.LineSegmentsHandle
+    dropdown: viser.GuiDropdownHandle
+    message: viser.GuiMarkdownHandle
+    folder: viser.GuiFolderHandle | None = None
+
+
+    def remove(self) -> None:
+        """Take the arm's meshes, trail and panel box (with everything in it) off the page."""
+        for mesh in self.meshes:
+            mesh.remove()
+
+        self.trail.remove()
+
+        if self.folder is not None:
+            self.folder.remove()  # also removes the dropdown, message and button inside it
+
+
 class PlaygroundGui:
     """The viser server, its widgets and scene, driving one Session.
 
     Attributes:
         session: The simulation being shown and controlled.
         server: The viser server (serves the page and talks to browsers over a websocket).
+        controller: Arm 1's controller dropdown.
+        controller_message: Text under it (why a policy was refused or an arm couldn't be added).
+        add_arm_button: Adds an arm; disabled while there are MAX_ARMS arms.
     """
 
     def __init__(self, session: Session, host: str = "0.0.0.0", port: int = 8080):
@@ -110,6 +193,11 @@ class PlaygroundGui:
         self.session = session
         self.server = viser.ViserServer(host=host, port=port, verbose=False)
         self._ticks_drawn = 0
+
+        # One view per arm, by slot. The lock is held whenever the dict changes and while draw()
+        # moves the views' handles, so a view is never drawn while its handles are being removed.
+        self._views: dict[int, ArmView] = {}
+        self._views_lock = threading.Lock()
 
         self._build_scene()
         self._build_controller_panel()
@@ -126,26 +214,24 @@ class PlaygroundGui:
         return self.server.get_port()
 
 
+    @property
+    def arm_dropdowns(self) -> dict[int, viser.GuiDropdownHandle]:
+        """Each arm's controller dropdown, by slot (arm 1's is also ``controller``)."""
+        with self._views_lock:
+            return {slot: view.dropdown for slot, view in self._views.items()}
+
+
     # --- building the scene and panel ---------------------------------------------------------
 
     def _build_scene(self) -> None:
-        """Floor, arm meshes, target dot, path and trail lines, gizmos and orientation marker."""
+        """Floor, target dot, path line, gizmos and orientation marker (arms come per arm)."""
         scene = self.server.scene
         scene.add_grid("/floor", width=1.0, height=1.0, cell_size=0.05, section_size=0.25)
 
-        # The arm: one mesh per visual geom, moved every frame.
-        self._meshes = visual_geom_meshes(self.session.arm.model)
+        # The arm's shape: one mesh per visual geom. It is the same for every arm; each arm gets
+        # its own copies (see _add_arm_scene), moved every frame.
+        self._meshes = visual_geom_meshes(self.session.rigs[0].arm.model)
         self._geom_ids = [mesh.geom_id for mesh in self._meshes]
-        self._mesh_handles = []
-
-        for mesh in self._meshes:
-            handle = scene.add_mesh_simple(
-                f"/arm/geom_{mesh.geom_id}",
-                vertices=mesh.vertices,
-                faces=mesh.faces,
-                color=tuple(int(c) for c in mesh.color),
-            )
-            self._mesh_handles.append(handle)
 
         self._target_dot = scene.add_icosphere(
             "/target_dot",
@@ -157,26 +243,61 @@ class PlaygroundGui:
 
 
     def _build_lines(self) -> None:
-        """The desired path (trajectory mode) and the gripper trail, as fixed-size line sets."""
-        scene = self.server.scene
-        self._path_line = scene.add_line_segments(
+        """The desired path (trajectory mode), as a fixed-size line set."""
+        self._path_line = self.server.scene.add_line_segments(
             "/path",
             points=np.zeros((PATH_POINTS - 1, 2, 3)),
             colors=PATH_COLOR,
             thickness=LINE_THICKNESS,
         )
-        self._trail_line = scene.add_line_segments(
-            "/trail",
+
+
+    def _add_arm_scene(self, slot: int) -> tuple[list[viser.MeshHandle], viser.LineSegmentsHandle]:
+        """Add one arm's meshes and trail line to the scene (arm 1 in model colours, others tinted).
+
+        Args:
+            slot: Which arm.
+
+        Returns:
+            The mesh handles (in ``_geom_ids`` order) and the trail line.
+        """
+        scene = self.server.scene
+        tint = ARM_TINTS[slot]
+        handles = []
+
+        for mesh in self._meshes:
+            if tint is None:
+                color = tuple(int(c) for c in mesh.color)
+                opacity = None  # solid
+            else:
+                color = tint
+                opacity = ADDED_ARM_OPACITY
+
+            handle = scene.add_mesh_simple(
+                f"/arm{slot}/geom_{mesh.geom_id}",
+                vertices=mesh.vertices,
+                faces=mesh.faces,
+                color=color,
+                opacity=opacity,
+            )
+            handles.append(handle)
+
+        # A fixed segment count (see pad_front); hidden until the trail has two points.
+        trail = scene.add_line_segments(
+            f"/trail{slot}",
             points=np.zeros((TRAIL_POINTS - 1, 2, 3)),
-            colors=TRAIL_COLOR,
+            colors=trail_color(slot),
             thickness=LINE_THICKNESS,
+            visible=False,
         )
+
+        return handles, trail
 
 
     def _build_gizmos(self) -> None:
         """The target gizmo (starts at the gripper), the plane gizmo, and the orientation marker."""
         scene = self.server.scene
-        rest_pos, rest_rotation = self.session.kin.fk(self.session.q_cmd)
+        rest_pos, rest_rotation = self.session.kin.fk(self.session.rigs[0].q_cmd)
 
         self.target_gizmo = scene.add_transform_controls(
             "/target_gizmo",
@@ -204,30 +325,71 @@ class PlaygroundGui:
 
 
     def _build_controller_panel(self) -> None:
-        """Controller dropdown and rescan button; pause and reset buttons."""
+        """Arm 1's box (dropdown, rescan, Add arm) and its view; the pause and reset buttons."""
         gui = self.server.gui
 
-        with gui.add_folder("Controller"):
+        with gui.add_folder("Controller", order=arm_box_order(0)):
             self.controller = gui.add_dropdown(
                 "Controller",
                 options=controller_choices(self.session.policies_dir),
-                initial_value=self.session.controller_name,
+                initial_value=self.session.rigs[0].controller_name,
                 hint="naive / tuned = Jacobian DLS presets; *.npz = exported PPO policies.",
             )
             self.rescan = gui.add_button("Rescan policies folder")
             self.controller_message = gui.add_markdown("")  # says why a policy was refused
+            self.add_arm_button = gui.add_button(
+                "Add arm",
+                hint="Another arm with its own controller, chasing the same goal.",
+            )
+
+        meshes, trail = self._add_arm_scene(0)
+        self._views[0] = ArmView(0, meshes, trail, self.controller, self.controller_message)
 
         with gui.add_folder("Simulation"):
             self.pause = gui.add_button("Pause")
             self.reset = gui.add_button(
                 "Reset to rest",
-                hint="Teleport the arm back to rest. The goal stays.",
+                hint="Teleport every arm back to rest. The goal stays.",
             )
 
-        self.controller.on_update(lambda _event: self._on_controller_change())
+        self.controller.on_update(lambda _event: self._on_controller_change(0))
         self.rescan.on_click(lambda _event: self.rescan_policies())
+        self.add_arm_button.on_click(lambda _event: self.add_arm())
         self.pause.on_click(lambda _event: self.toggle_pause())
         self.reset.on_click(lambda _event: self.session.reset_to_rest())
+
+
+    def _build_arm_box(
+        self,
+        slot: int,
+        choice: str,
+    ) -> tuple[viser.GuiFolderHandle, viser.GuiDropdownHandle, viser.GuiMarkdownHandle]:
+        """An added arm's panel box: its controller dropdown, a message line and a red ✕ button.
+
+        The ✕ sits inside the box because viser folder headers can't hold buttons.
+
+        Args:
+            slot: Which arm (1..MAX_ARMS-1).
+            choice: The controller it starts with.
+
+        Returns:
+            The box (a folder), its dropdown and its message.
+        """
+        gui = self.server.gui
+
+        with gui.add_folder(f"Arm {arm_label(slot)}", order=arm_box_order(slot)) as folder:
+            dropdown = gui.add_dropdown(
+                "Controller",
+                options=controller_choices(self.session.policies_dir),
+                initial_value=choice,
+            )
+            message = gui.add_markdown("")
+            remove_button = gui.add_button("Remove arm", icon=viser.Icon.X, color="red")
+
+        dropdown.on_update(lambda _event: self._on_controller_change(slot))
+        remove_button.on_click(lambda _event: self.remove_arm(slot))
+
+        return folder, dropdown, message
 
 
     def _build_goal_panel(self) -> None:
@@ -359,27 +521,121 @@ class PlaygroundGui:
         self._marker.visible = False
 
 
-    def _on_controller_change(self) -> None:
-        """Switch controller; if the choice can't be used, keep the old one and say why."""
-        choice = self.controller.value
+    def add_arm(self) -> None:
+        """Add an arm at rest, starting with arm 1's current controller, and show it.
 
-        if choice == self.session.controller_name:
-            return  # nothing to do (e.g. the dropdown was just snapped back below)
+        If that controller can't be loaded (e.g. the policy file changed on disk) or there are
+        already MAX_ARMS arms, nothing is added and arm 1's box says why.
+        """
+        choice = self.session.rig(0).controller_name
 
         try:
-            self.session.set_controller(choice)
+            slot = self.session.add_rig(choice)
         except (FileNotFoundError, ValueError) as error:
-            self.rescan_policies()  # snaps the dropdown back to the running controller
-            self.controller_message.content = f"Can't use **{choice}**: {error}"
+            self.controller_message.content = f"Can't add an arm: {error}"
             return
 
+        # The session already ticks the new arm; draw() skips it until its view is in the dict.
+        meshes, trail = self._add_arm_scene(slot)
+        folder, dropdown, message = self._build_arm_box(slot, choice)
+        view = ArmView(slot, meshes, trail, dropdown, message, folder)
+
+        with self._views_lock:
+            self._views[slot] = view
+
         self.controller_message.content = ""
+        self._update_add_button()
+
+
+    def remove_arm(self, slot: int) -> None:
+        """Remove an added arm: from the simulation first, then its meshes, trail and box.
+
+        Args:
+            slot: Which arm (1..MAX_ARMS-1). Arm 1, or an arm that is already gone (e.g. after
+                a double click), is ignored.
+        """
+        try:
+            self.session.remove_rig(slot)
+        except ValueError:
+            return
+
+        # Out of the dict first, under the lock (so draw() isn't using it right now), then off
+        # the page: after the pop, draw() can't reach these handles any more.
+        with self._views_lock:
+            view = self._views.pop(slot, None)
+
+        if view is not None:
+            view.remove()
+
+        self._update_add_button()
+
+
+    def _update_add_button(self) -> None:
+        """Disable "Add arm" while there are MAX_ARMS arms."""
+        with self._views_lock:
+            arm_count = len(self._views)
+
+        self.add_arm_button.disabled = arm_count >= MAX_ARMS
+
+
+    def _on_controller_change(self, slot: int) -> None:
+        """Switch one arm's controller; if the choice can't be used, keep the old one and say why.
+
+        Args:
+            slot: Which arm's dropdown changed.
+        """
+        with self._views_lock:
+            view = self._views.get(slot)
+
+        try:
+            current = self.session.rig(slot).controller_name
+        except ValueError:
+            return  # the arm was just removed
+
+        if view is None or view.dropdown.value == current:
+            return  # nothing to do (e.g. the dropdown was just snapped back below)
+
+        choice = view.dropdown.value
+
+        try:
+            self.session.set_controller(slot, choice)
+        except (FileNotFoundError, ValueError) as error:
+            self._refresh_dropdown(view)  # snaps only this dropdown back to its arm's controller
+            view.message.content = f"Can't use **{choice}**: {error}"
+            return
+
+        view.message.content = ""
 
 
     def rescan_policies(self) -> None:
-        """Re-read the policies folder into the dropdown, keeping the current choice selected."""
-        self.controller.options = controller_choices(self.session.policies_dir)
-        self.controller.value = self.session.controller_name
+        """Re-read the policies folder into every arm's dropdown, keeping each one's choice."""
+        with self._views_lock:
+            views = list(self._views.values())
+
+        for view in views:
+            self._refresh_dropdown(view)
+
+
+    def _refresh_dropdown(self, view: ArmView) -> None:
+        """Re-read the policies folder into one arm's dropdown and select what that arm runs.
+
+        Args:
+            view: The arm's view.
+        """
+        try:
+            current = self.session.rig(view.slot).controller_name
+        except ValueError:
+            return  # the arm was just removed
+
+        # Keep the running choice listed even if its file is gone: viser would otherwise jump
+        # the dropdown to the first option, and that would switch the arm to "naive".
+        options = controller_choices(self.session.policies_dir)
+
+        if current not in options:
+            options.append(current)
+
+        view.dropdown.options = options
+        view.dropdown.value = current
 
 
     def toggle_pause(self) -> None:
@@ -404,19 +660,22 @@ class PlaygroundGui:
     # --- drawing every tick -------------------------------------------------------------------
 
     def draw(self) -> None:
-        """Move the arm meshes, trail and target dot to the latest sim state; refresh the readout.
+        """Move every arm and trail and the target dot to the latest sim state; refresh the readout.
 
-        Called by the sim loop after every tick. All scene changes go out in one batch.
+        Called by the sim loop after every tick. All scene changes go out in one batch. An arm
+        being added or removed right now can be in the frame without a view, or have a view but
+        no longer be in the frame; either way it is simply skipped this time.
         """
         frame = self.session.frame(self._geom_ids)
 
-        with self.server.atomic():
-            for row, handle in enumerate(self._mesh_handles):
-                handle.position = frame.geom_positions[row]
-                handle.wxyz = frame.geom_wxyzs[row]
+        with self._views_lock, self.server.atomic():
+            for arm in frame.arms:
+                view = self._views.get(arm.slot)
+
+                if view is not None:
+                    self._draw_arm(view, arm)
 
             self._target_dot.position = frame.target.pos
-            self._draw_trail(frame)
 
         self._ticks_drawn += 1
 
@@ -424,19 +683,31 @@ class PlaygroundGui:
             self._readout.content = self.readout_markdown(frame.target)
 
 
-    def _draw_trail(self, frame: Frame) -> None:
-        """Update the trail line (hidden until there are two points to join)."""
-        if len(frame.trail) < 2:
-            self._trail_line.visible = False
+    def _draw_arm(self, view: ArmView, arm: ArmFrame) -> None:
+        """Move one arm's meshes and update its trail (hidden until there are two points to join).
+
+        Args:
+            view: The arm's handles.
+            arm: Its geom poses and trail this frame.
+        """
+        for row, handle in enumerate(view.meshes):
+            handle.position = arm.geom_positions[row]
+            handle.wxyz = arm.geom_wxyzs[row]
+
+        if len(arm.trail) < 2:
+            view.trail.visible = False
             return
 
-        trail = pad_front(frame.trail, TRAIL_POINTS)
-        self._trail_line.points = line_segments(trail)
-        self._trail_line.visible = True
+        trail = pad_front(arm.trail, TRAIL_POINTS)
+        view.trail.points = line_segments(trail)
+        view.trail.visible = True
 
 
     def readout_markdown(self, target: Target) -> str:
-        """The readout text: controller, state, errors, speed and chatter.
+        """The readout text: the run state, then a table with one row per arm.
+
+        Columns: arm, controller, position error (mm), pitch and roll error (deg, with the goal's
+        weights in the header) and direction flips per joint per second (chatter).
 
         Args:
             target: The current target (its weights are shown next to the angle errors).
@@ -447,17 +718,27 @@ class PlaygroundGui:
         status = self.session.status()
         state = "paused" if status.paused else f"running, {status.tick_hz:.0f} / {CONTROL_HZ} Hz"
 
+        header = (
+            f"| arm | controller | pos mm | pitch deg (w {target.w_pitch:g}) "
+            f"| roll deg (w {target.w_roll:g}) | flips/s |"
+        )
         lines = [
-            f"**{status.controller}** ({state})",
+            f"**{state}**",
             "",
-            "| | |",
-            "|---|---|",
-            f"| position error | {status.pos_err_mm:.1f} mm |",
-            f"| pitch error (w {target.w_pitch:g}) | {status.pitch_err_deg:+.1f} deg |",
-            f"| roll error (w {target.w_roll:g}) | {status.roll_err_deg:+.1f} deg |",
-            f"| fastest joint | {status.joint_speed_deg_s:.0f} deg/s |",
-            f"| direction flips | {status.flips_per_s:.0f} /s |",
+            header,
+            "|---|---|---|---|---|---|",
         ]
+
+        for row in status.rigs:
+            cells = [
+                arm_label(row.slot),
+                row.controller,
+                f"{row.pos_err_mm:.1f}",
+                f"{row.pitch_err_deg:+.1f}",
+                f"{row.roll_err_deg:+.1f}",
+                f"{row.flips_per_s:.1f}",
+            ]
+            lines.append("| " + " | ".join(cells) + " |")
 
         return "\n".join(lines)
 
