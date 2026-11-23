@@ -307,7 +307,20 @@ out-of-distribution):
   --action-mode absolute`, reward `v3_smooth`, obs `multi`. Side by side with v7b.
 - **Relaunched** 2026-11-23 ~03:00 after the first launch hung for 55 min at 0 steps (see
   Infrastructure notes: near-target sampler loop).
-- **Results:** (pending)
+- **Status:** **killed by the kernel OOM killer at ~53M** (04:50; my test run on top of two
+  training runs, see Infrastructure notes). No model.zip; the deployable policy is the last
+  periodic eval export (~52M), saved as `policies/v7a.npz`.
+- **Results (52M):** best so far at reaching. Eval reached 30–58% (noisy, rising), **held 0%**,
+  median final 24–33 mm, flips 18–20/s; square 24–29 mm, overhead 27–46 mm RMS. Training
+  success 0.9–1.5% (v6a ~0.05%), ep_rew −4100 → −270.
+- **Observations:**
+  - **Close-in practice helps:** at matched steps it is clearly ahead of v6a (26M: median
+    25–38 mm vs ~50; reached up to 32% vs 0–14%), and it was still improving at 52M.
+  - **But pan and wrist roll saturate at the raw bound.** Mid-run probe (26M), 1 cm hold: raw
+    pan output flips sign every tick at magnitude 3–11, wrist roll ±5. Episode ends: pan and roll
+    pinned at ±99.5 mrad with ~100% sign flips; bias at the target ~25 mm/tick. SB3 clips the
+    raw action to ±3 before the env charges the raw-effort penalty, so past 3 the penalty is
+    flat (see v8). At 52M pan/roll steps were 57 mrad median, 75–86% flips: still there.
 
 ## v7b: v6a's exact setup, 80M (control)
 
@@ -342,6 +355,22 @@ out-of-distribution):
 - **Config:** as v7a (`--sde --squash --near --action-mode absolute`, reward `v3_smooth`,
   obs `multi`), 8 × 16 envs, up to 80M, side by side with v7a (clean A/B: only the bound
   differs).
+- **Results:** (pending)
+
+## v9: v8 + cubic action curve — branch `experiments`
+
+- **Date:** 2026-11-23 (overnight, run autonomously).
+- **Goal:** make holding still easy to represent. Probe of v8 at 24M, 1 cm hold: raw outputs
+  are now small (0.1–0.4: the wider bound fixed the saturation), yet the hand walks from 5 to
+  30 mm in 6 ticks. With linear units an output of 0.2 is 20 mrad, ~6 mm of hand motion per
+  tick; holding still needs outputs within ~0.02 of zero for every pose, and the network's
+  error there is ~0.2.
+- **Changes vs v8:** `--action-mode cubic`: dq = a³ × 0.1 rad (then capped by the speed limit),
+  an "expo" curve like an RC transmitter's. a = 1 is still full speed; a = 0.5 → 12.5 mrad,
+  a = 0.2 → 0.8 mrad (~0.25 mm at the hand). Exploration noise gets the same fine scale
+  near zero.
+- **Config:** as v8 (`--sde --squash --near --raw-bound 10`, reward `v3_smooth`, obs `multi`),
+  8 × 16 envs, up to 80M, side by side with v8.
 - **Results:** (pending)
 
 ## Candidate ideas (not scheduled)
@@ -403,3 +432,8 @@ Things that cost time and are worth remembering.
 - **Same seed = same run.** Physics and sampling are deterministic per seed, so relaunching a
   setup from scratch with the same seed replays it exactly. To extend a run, `--resume` it;
   to get an independent repeat, change `--seed`.
+- **Don't run the test suite next to two training runs** (2026-11-23, 04:50). Two 8 × 16 runs
+  leave ~1–1.5 GB free; `pytest` builds its own envs and models (~1 GB) and pushed WSL to
+  17 MB available. The kernel OOM killer SIGKILLed v7a's main process at ~53M before the
+  watchdog (5 s poll) could stop it gracefully: no model.zip, 8 orphaned workers. Run tests
+  only with ≤ 1 training run active.

@@ -128,7 +128,11 @@ def limit_step(dq: np.ndarray, max_step: float) -> np.ndarray:
 #:       limit, so the same small correction needs a 10x bigger action at speed 0.1 than at 1.
 #:   "absolute" (v5a on): dq = a * MAX_STEP, then capped at the speed limit by limit_step, as
 #:       DLS does. a means the same number of radians at every speed.
-ACTION_MODES = ("relative", "absolute")
+#:   "cubic" (v9): dq = a^3 * MAX_STEP, then capped like "absolute". An "expo" curve, as on RC
+#:       transmitters: full range unchanged, but fine near zero (a = 0.2 -> 0.8 mrad instead of
+#:       20). Holding still with linear units needs outputs within ~0.02 of zero; the network's
+#:       error there was ~0.2 (v8), i.e. a ~6 mm/tick drift.
+ACTION_MODES = ("relative", "absolute", "cubic")
 
 #: Largest joint step at full speed, radians per tick: the scale of an "absolute" action.
 MAX_STEP = MAX_JOINT_SPEED / CONTROL_HZ
@@ -162,6 +166,9 @@ def action_to_dq(action: np.ndarray, target: Target, mode: str) -> np.ndarray:
 
     if mode == "absolute":
         return limit_step(action * MAX_STEP, step_limit(target))
+
+    if mode == "cubic":
+        return limit_step(action**3 * MAX_STEP, step_limit(target))
 
     raise ValueError(f"unknown action mode {mode!r}; expected one of {ACTION_MODES}")
 

@@ -230,3 +230,17 @@ def test_wider_raw_bound_keeps_effort_slope():
 
     assert np.isclose(rewards[3.0, 3.0], rewards[3.0, 8.0])
     assert rewards[10.0, 8.0] < rewards[10.0, 3.0] - 2.0  # 0.05 * (64 - 9) = 2.75 more effort
+
+
+def test_cubic_action_is_fine_near_zero_and_full_at_one():
+    """"cubic": dq = a^3 * MAX_STEP (capped by speed). a = 1 is still the full step; a = 0.2 is
+    0.8 mrad instead of 20, so small output errors barely move the arm."""
+    fast = Target(pos=np.zeros(3), speed=1.0)
+    full = action_to_dq(np.array([1.0, -1.0, 0, 0, 0]), fast, "cubic")
+    np.testing.assert_allclose(full[:2], [MAX_STEP, -MAX_STEP])
+
+    small = action_to_dq(np.full(5, 0.2), fast, "cubic")
+    np.testing.assert_allclose(small, np.full(5, 0.008 * MAX_STEP))
+
+    slow = Target(pos=np.zeros(3), speed=0.3)
+    assert np.max(np.abs(action_to_dq(np.ones(5), slow, "cubic"))) <= step_limit(slow) + 1e-12
