@@ -23,6 +23,17 @@ DEFAULT_CENTER = (0.30, 0.0, 0.21)
 #: Default shape size: square side / circle diameter, metres.
 DEFAULT_SIZE = 0.25
 
+#: Named shape placements (center in metres, size = square side / circle diameter in metres).
+#:   default:  in front of the arm, comfortably reachable everywhere.
+#:   overhead: a circle passing ~3 cm in front of the base's vertical axis. No single "side"
+#:             of the arm reaches all of it: the ideal motion swings the base ~180 deg once per
+#:             lap, near the top where that swing barely moves the gripper (the singularity).
+#:             Differential IK never starts that swing, so it gets pinned at the shoulder limit.
+SCENARIOS = {
+    "default": {"center": DEFAULT_CENTER, "size": DEFAULT_SIZE},
+    "overhead": {"center": (0.03, 0.0, 0.37), "size": 0.14},
+}
+
 TargetFn = Callable[[float], Target]
 
 

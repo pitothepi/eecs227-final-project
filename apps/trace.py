@@ -4,6 +4,7 @@ Examples (from the repo root)::
 
     uv run python apps/trace.py --controller tuned --shape square --viewer
     uv run python apps/trace.py --controller naive --shape circle --level --speed 0.3
+    uv run python apps/trace.py --controller tuned --shape circle --scenario overhead --viewer
 
 In the viewer: space pauses/resumes, right arrow steps one tick while paused.
 
@@ -24,7 +25,7 @@ from so101ik.arm import CONTROL_HZ
 from so101ik.controllers import DLSController
 from so101ik.kinematics import HOME_Q
 from so101ik.loop import run_loop
-from so101ik.trajectories import DEFAULT_CENTER, DEFAULT_SIZE, circle, square
+from so101ik.trajectories import SCENARIOS, circle, square
 
 #: Time allowed to move from wherever the arm is to the shape's start point, seconds.
 APPROACH_S = 3.0
@@ -43,11 +44,20 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--speed", type=float, default=1.0, help="fraction of max joint speed, (0, 1]")
     p.add_argument("--period", type=float, default=8.0, help="seconds per lap")
     p.add_argument("--laps", type=int, default=2)
-    p.add_argument("--size", type=float, default=DEFAULT_SIZE, help="square side / circle diameter, m")
-    p.add_argument("--center", type=float, nargs=3, default=DEFAULT_CENTER, metavar=("X", "Y", "Z"))
+    p.add_argument("--scenario", choices=list(SCENARIOS), default="default",
+                   help="named center/size preset (see trajectories.SCENARIOS)")
+    p.add_argument("--size", type=float, default=None,
+                   help="square side / circle diameter, m (overrides the scenario)")
+    p.add_argument("--center", type=float, nargs=3, default=None, metavar=("X", "Y", "Z"),
+                   help="shape center, m (overrides the scenario)")
     p.add_argument("--viewer", action="store_true", help="show the MuJoCo viewer (sim only)")
     p.add_argument("--out", type=Path, default=None, help="CSV path (default: results/trace_*.csv)")
-    return p.parse_args()
+    args = p.parse_args()
+    # Fill center/size from the scenario unless given explicitly.
+    scenario = SCENARIOS[args.scenario]
+    args.center = args.center if args.center is not None else list(scenario["center"])
+    args.size = args.size if args.size is not None else scenario["size"]
+    return args
 
 
 def make_shape(args: argparse.Namespace):
@@ -157,7 +167,8 @@ def main() -> None:
 
     stats = summarize(rows, args.level)
     print(", ".join(f"{k} {v:.2f}" for k, v in stats.items()))
-    name = f"trace_{args.arm}_{args.controller}_{args.shape}{'_level' if args.level else ''}"
+    scenario = "" if args.scenario == "default" else f"_{args.scenario}"
+    name = f"trace_{args.arm}_{args.controller}_{args.shape}{scenario}{'_level' if args.level else ''}"
     csv_path = args.out or Path("results") / f"{name}.csv"
     write_csv(rows, csv_path)
     save_plot(rows, args, stats, csv_path.with_suffix(".png"))

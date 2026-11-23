@@ -9,7 +9,7 @@ from so101ik.controllers import DLSController, within_tolerance
 from so101ik.kinematics import HOME_Q
 from so101ik.loop import run_loop, run_to_target
 from so101ik.sim import SimArm
-from so101ik.trajectories import DEFAULT_CENTER, DEFAULT_SIZE, circle, square
+from so101ik.trajectories import DEFAULT_CENTER, DEFAULT_SIZE, SCENARIOS, circle, square
 
 CENTER = np.array(DEFAULT_CENTER)
 
@@ -115,3 +115,27 @@ def test_run_loop_does_not_burst_after_stall():
     run_loop(arm, DLSController(SimArm().kin), circle(CENTER, 0.05, 8.0), ticks=10)
     gaps = np.diff(arm.write_times[3:])  # intervals after the stall
     assert np.all(gaps > 0.8 / CONTROL_HZ)
+
+
+def test_overhead_scenario_passes_near_base_axis():
+    """The overhead circle comes within 4 cm of the base's vertical axis (that's its point)."""
+    sc = SCENARIOS["overhead"]
+    shape = circle(np.array(sc["center"]), sc["size"] / 2, 8.0)
+    closest = min(np.linalg.norm(shape(t).pos[:2]) for t in np.linspace(0, 8, 200))
+    assert closest < 0.04
+
+
+def test_overhead_scenario_reachable():
+    """Every sampled point of the overhead circle is reachable from HOME_Q or a few other poses."""
+    sc = SCENARIOS["overhead"]
+    shape = circle(np.array(sc["center"]), sc["size"] / 2, 8.0)
+    arm = SimArm()
+    dls = DLSController(arm.kin)
+    starts = [HOME_Q, np.array([1.6, -1.4, 0.9, 0.9, 0.0]), np.array([-1.6, -1.4, 0.9, 0.9, 0.0])]
+    for t in np.linspace(0, 8, 8, endpoint=False):
+        target = shape(t)
+        best = np.inf
+        for q0 in starts:
+            arm.reset(q0)
+            best = min(best, np.linalg.norm(run_to_target(arm, dls, target, 240)["err"][-1][:3]))
+        assert best < 0.005, f"t={t}: best {1000 * best:.1f} mm"
