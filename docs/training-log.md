@@ -59,6 +59,13 @@ g(d) = 1 − tanh(d / 0.08) if gated (full strength at the target, ~0 beyond 15�
 | `v3` | 1 | 1 | 0 | – | 0 |
 | `v3_smooth` | 1 | 1 | 0.1 | yes | 0 |
 
+### Actor networks
+
+| Actor | Action mean |
+|---|---|
+| MLP | out(L(x)): 2×256 tanh MLP L on the normalized observation x, linear output layer `out` |
+| zero-bias (v11 on, `--zero-bias`) | out(L(x)) − out(L(x₀)), x₀ = x with the pose-error entries (`obs.error_indices`) at their normalized zero. Exactly 0 at zero error, at every pose (`so101ik/zero_bias.py`). gSDE noise still uses L(x). |
+
 ### Action modes (`controllers.action_to_dq`)
 
 MAX_STEP = 3 rad/s ÷ 30 Hz = 0.1 rad; every mode is finally capped at the target's speed limit
@@ -79,25 +86,26 @@ Common to all: PPO, MLP 2×256 (separate actor and critic), n_steps 128, batch 4
 lr 3e-4, γ 0.99, λ 0.95, clip 0.2, ent 0. Exploration "Gauss" = SB3's default independent
 per-tick noise; "gSDE" = state-dependent noise redrawn once per rollout (log_std_init −2).
 
-| Run | Reward | Obs | Action mode | Exploration | Squash | Near practice | Raw bound | target_kl | Steps |
-|---|---|---|---|---|---|---|---|---|---|
-| v1 | v1 | base | relative | Gauss | clip | no | – | – | 10M |
-| v2a | v1 | base | relative | Gauss | clip | no | – | – | v1 + 40M |
-| v2b | v2 | base | relative | Gauss | clip | no | – | – | 40M |
-| v3a | v2 | fine | relative | Gauss | clip | no | – | 0.02 | 40M |
-| v3b | v2 | fine_vel | relative | Gauss | clip | no | – | 0.02 | 40M |
-| v4a | v3 | multi | relative | Gauss | clip | no | – | 0.02 | 40M |
-| v4b | v3_smooth | multi | relative | Gauss | clip | no | – | 0.02 | 40M |
-| v5a | v3_smooth | multi | absolute | gSDE | SB3 `squash_output` | no | – | 0.02 | diverged ~5M |
-| v5b | v3_smooth | multi | relative | gSDE | SB3 `squash_output` | no | – | 0.02 | diverged ~8M |
-| v6a | v3_smooth | multi | absolute | gSDE | env tanh | no | 3 | 0.02 | 40M |
-| v6b | v3_smooth | multi | absolute | gSDE | clip | no | – | 0.02 | 40M |
-| v7a | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 53M (OOM) |
-| v7b | v3_smooth | multi | absolute | gSDE | env tanh | no | 3 | 0.02 | v6a + 26M |
-| v8 | v3_smooth | multi | absolute | gSDE | env tanh | yes | 10 | 0.02 | 50M (stopped) |
-| v9 | v3_smooth | multi | cubic | gSDE | env tanh | yes | 10 | 0.02 | 44M (stopped) |
-| v10 | v3_smooth | multi | expo | gSDE | env tanh | yes | 10 | 0.02 | 80M |
-| v7a_rerun | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M |
+| Run | Actor | Reward | Obs | Action mode | Exploration | Squash | Near practice | Raw bound | target_kl | Steps |
+|---|---|---|---|---|---|---|---|---|---|---|
+| v1 | MLP | v1 | base | relative | Gauss | clip | no | – | – | 10M |
+| v2a | MLP | v1 | base | relative | Gauss | clip | no | – | – | v1 + 40M |
+| v2b | MLP | v2 | base | relative | Gauss | clip | no | – | – | 40M |
+| v3a | MLP | v2 | fine | relative | Gauss | clip | no | – | 0.02 | 40M |
+| v3b | MLP | v2 | fine_vel | relative | Gauss | clip | no | – | 0.02 | 40M |
+| v4a | MLP | v3 | multi | relative | Gauss | clip | no | – | 0.02 | 40M |
+| v4b | MLP | v3_smooth | multi | relative | Gauss | clip | no | – | 0.02 | 40M |
+| v5a | MLP | v3_smooth | multi | absolute | gSDE | SB3 `squash_output` | no | – | 0.02 | diverged ~5M |
+| v5b | MLP | v3_smooth | multi | relative | gSDE | SB3 `squash_output` | no | – | 0.02 | diverged ~8M |
+| v6a | MLP | v3_smooth | multi | absolute | gSDE | env tanh | no | 3 | 0.02 | 40M |
+| v6b | MLP | v3_smooth | multi | absolute | gSDE | clip | no | – | 0.02 | 40M |
+| v7a | MLP | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 53M (OOM) |
+| v7b | MLP | v3_smooth | multi | absolute | gSDE | env tanh | no | 3 | 0.02 | v6a + 26M |
+| v8 | MLP | v3_smooth | multi | absolute | gSDE | env tanh | yes | 10 | 0.02 | 50M (stopped) |
+| v9 | MLP | v3_smooth | multi | cubic | gSDE | env tanh | yes | 10 | 0.02 | 44M (stopped) |
+| v10 | MLP | v3_smooth | multi | expo | gSDE | env tanh | yes | 10 | 0.02 | 80M |
+| v7a_rerun | MLP | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M |
+| v11 | zero-bias | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | (running) |
 
 ---
 
@@ -519,6 +527,26 @@ out-of-distribution):
 - **Takeaway:** close-in practice is the best setup so far, but it too parks 2–3 cm out and
   never holds, consistent with the bias/gain diagnosis under v10. Longer training doesn't fix
   it (third run to show this, after v7b and v10).
+
+## v11: v7a's config + zero-bias actor — branch `experiments`
+
+- **Date:** 2026-11-23.
+- **Goal:** test the bias/gain diagnosis directly. If the parking (2–5 cm, held 0%) and the
+  near-target jitter come from the network's non-zero output at zero error, an actor that is
+  exactly 0 there should hold targets and stop flipping. The user is sceptical; it's an
+  experiment. Design: `docs/superpowers/specs/2026-11-23-zero-bias-policy-design.md`.
+- **Changes vs v7a_rerun:** `--zero-bias` only. Action mean = out(L(x)) − out(L(x₀)), x₀ = the
+  observation with its 15 pose-error entries at their normalized zero (refreshed from
+  VecNormalize each rollout by `ZeroErrorSync`). gSDE noise still uses L(x). Everything else is
+  identical, so v7a_rerun (same seed) is the control.
+- **Config:** `--obs multi --reward v3_smooth --sde --squash --near --action-mode absolute
+  --zero-bias`, raw bound 3, 8 workers × 16 envs, GPU, 80M steps, target_kl 0.02, seed 0.
+- **Success looks like:** eval held % above 0; median final error well under v7a_rerun's
+  ~28 mm; flips/s well under its ~17. Possible failure modes to watch: slow learning (the
+  difference of two forward passes may start out tiny, so early actions are small), tracking
+  lag on the moving shapes (no error, no motion, as with DLS), or instability if the learned
+  gain gets too high for the servo lag (oscillation around the target rather than parking).
+- **Results:** (pending)
 
 ## Candidate ideas (not scheduled)
 
