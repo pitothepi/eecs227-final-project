@@ -57,5 +57,11 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
 - **Small-σ stall** (v2a, ~25M+ steps): as σ → 0.1, `approx_kl` and `clip_fraction` climb (KL
   grows like (Δμ / σ)²), `policy_gradient_loss` drifts back toward 0, and progress stops.
   Remedy: `target_kl` (stop an update's epochs early once KL exceeds it).
+- **KL-limited regime** (v3a onward, with `target_kl` 0.02): once σ is small, `approx_kl` sits
+  pinned near 0.03 (SB3 stops an update's passes once KL > 1.5 × target_kl) and `clip_fraction`
+  stays ~0.2–0.25. `policy_gradient_loss` then *rises* toward 0. That's bookkeeping, not
+  regression: the logged value averages only the passes that ran, and early passes have
+  less-negative loss than later ones. Healthy. If progress still stalls here, the limit is
+  what the policy can see or what the reward asks for, not the optimizer.
 - **Early learning** looks like: `ep_rew` up fast, `explained_variance` past 0.5 within ~1M
   steps, `std` barely moving.
