@@ -116,6 +116,16 @@ How to read the numbers (full graph-by-graph guide: [tensorboard-guide.md](tenso
   (Task 7). If v3a performs about as well in sim, prefer it for the real arm. (Possible
   mitigations if needed: divide by the actual elapsed time, or train with timing noise.)
 
+## Candidate ideas (not scheduled)
+
+- **Log-magnitude error input** (user idea, 2026-11-22): instead of (or alongside) the fine
+  tanh channel, feed the error vector scaled by log(1 + |e| / 1 mm) / |e|. That gives equal
+  input resolution per decade (1–10 mm as much as 1–10 cm), and it compresses the vector's
+  *length* while keeping its direction. Per-axis squashing (tanh or log of each component)
+  distorts direction far away: (20 cm, 1 cm) → tanh → (1.0, 0.76). That's harmless in v3
+  only because the raw error is also fed in. Try only if v3a doesn't fix the thrashing;
+  decided to keep the PolicyIK setup for now.
+
 ---
 
 ## Infrastructure notes
