@@ -274,6 +274,7 @@ def test_adding_and_removing_while_the_sim_thread_draws(gui):
     errors = []
 
     def sim_loop() -> None:
+        """What run_realtime does with on_tick=gui.draw, flat out, recording any crash."""
         while not stop.is_set():
             try:
                 gui.session.tick()
