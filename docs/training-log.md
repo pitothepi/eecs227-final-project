@@ -426,7 +426,16 @@ out-of-distribution):
 - **Config:** identical to v7a (`--sde --squash --near --action-mode absolute`, default raw
   bound 3, reward `v3_smooth`, obs `multi`, 8 × 16 envs). Run from branch `experiments`,
   whose defaults reproduce `impl`'s behaviour exactly.
-- **Results:** (pending)
+- **Results (80M, finished 09:10):** replay was exact up to v7a's death (52M eval identical:
+  58%, 24.4 mm). After that it **plateaued; the 58% at 52M was a lucky spike, not a trend.**
+  52–80M: eval reached 6–38% (typically 20–34%), **held 0%**, median final 25–37 mm
+  (typically ~28), flips 16–20/s (pan/roll thrash never went away), square RMS 22–48 mm,
+  circle RMS 27–46 mm. Final export `policies/v7a_rerun.npz` (reached 26%, 32 mm) plus a
+  resumable `model.zip`. The 52M eval export (`policies/v7a.npz`) remains the best single
+  snapshot, but it is a lucky draw, so quote the plateau (~30% reached, ~27 mm) in the report.
+- **Takeaway:** close-in practice is the best setup so far, but it too parks 2–3 cm out and
+  never holds, consistent with the bias/gain diagnosis under v10. Longer training doesn't fix
+  it (third run to show this, after v7b and v10).
 
 ## Candidate ideas (not scheduled)
 
