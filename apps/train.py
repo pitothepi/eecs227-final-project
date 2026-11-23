@@ -31,6 +31,7 @@ import torch  # noqa: E402
 from stable_baselines3.common.callbacks import CallbackList  # noqa: E402
 
 from so101ik.env import DEFAULT_REWARD, REWARDS  # noqa: E402
+from so101ik.obs import OBS_LAYOUTS  # noqa: E402
 from so101ik.training import (  # noqa: E402
     DEVICE,
     ENVS_PER_WORKER,
@@ -60,6 +61,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--device", default=DEVICE, help='"auto" (GPU if available), "cuda" or "cpu"')
     p.add_argument("--reward", choices=list(REWARDS), default=None,
                    help=f"reward version (default {DEFAULT_REWARD}, or the resumed run's)")
+    p.add_argument("--obs", choices=list(OBS_LAYOUTS), default="base",
+                   help="observation layout (see so101ik/obs.py); ignored when resuming")
     p.add_argument("--resume", type=Path, default=None,
                    help="continue training a saved run (e.g. runs/v1); --steps are then *extra* steps")
 
@@ -76,11 +79,12 @@ def main() -> None:
                                  reward=args.reward, seed=args.seed, tensorboard_log=str(run_dir))
     else:
         venv = make_vec_env(args.workers, args.envs_per_worker, seed=args.seed,
-                            reward=args.reward or DEFAULT_REWARD)
+                            reward=args.reward or DEFAULT_REWARD, obs_layout=args.obs)
         model = make_model(venv, tensorboard_log=str(run_dir), device=args.device, seed=args.seed)
 
     reward = venv.get_attr("reward_weights")[0]
-    print(f"training on {model.device}, {venv.num_envs} envs, reward {reward}")
+    print(f"training on {model.device}, {venv.num_envs} envs, obs {venv.get_attr('obs_layout')[0]}, "
+          f"reward {reward}")
 
     # Callbacks: training-time averages every rollout, and a deterministic benchmark eval
     # every EVAL_EVERY steps (TensorBoard "eval/..." graphs).

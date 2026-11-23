@@ -279,14 +279,19 @@ class PolicyController:
         n_layers = int(data["n_layers"])
         self.weights = [(data[f"W{i}"], data[f"b{i}"]) for i in range(n_layers)]
 
+        # Which observation layout it was trained with (older exports: the original "base").
+        self.obs_layout = str(data["obs_layout"]) if "obs_layout" in data else "base"
+
         self.prev_action = np.zeros(5, dtype=np.float32)
+        self.prev_q = None    # last measured joints (for the velocity input)
+        self.last_obs = None  # the most recent observation (handy for debugging)
 
 
     def act(self, obs: np.ndarray) -> np.ndarray:
         """Run the network on a raw (unnormalized) observation.
 
         Args:
-            obs: Observation from ``policy_obs``, shape (OBS_DIM,).
+            obs: Observation from ``policy_obs``, shape (obs_dim(self.obs_layout),).
 
         Returns:
             Action, shape (5,), in [-1, 1].
@@ -317,17 +322,20 @@ class PolicyController:
         Returns:
             Joint step dq = action * step_limit(target), shape (5,), radians.
         """
-        obs = policy_obs(self.kin, q, q_cmd, target, self.prev_action)
+        obs = policy_obs(self.kin, q, q_cmd, target, self.prev_action, self.prev_q, self.obs_layout)
         action = self.act(obs)
 
         self.prev_action = action
+        self.prev_q = np.array(q, copy=True)
+        self.last_obs = obs
 
         return action * step_limit(target)
 
 
     def reset(self) -> None:
-        """Forget the previous action (call when starting a run or switching controllers)."""
+        """Forget the previous action and reading (call when starting or switching controllers)."""
         self.prev_action = np.zeros(5, dtype=np.float32)
+        self.prev_q = None
 
 
 #: Controller names accepted by make_controller (and by the apps' --controller flag).

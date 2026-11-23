@@ -84,3 +84,45 @@ def test_make_controller_builds_each_kind(tiny_trained):
 
     with pytest.raises(ValueError):
         make_controller("policy", kin)  # a policy needs a file
+
+
+@pytest.fixture(scope="module")
+def tiny_fine_vel(tmp_path_factory):
+    """Like tiny_trained, but with the "fine_vel" observation layout."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1, obs_layout="fine_vel")
+    model = make_model(venv, n_steps=512, batch_size=128, n_epochs=2)
+    model.learn(total_timesteps=1024)
+    path = tmp_path_factory.mktemp("policy") / "tiny_fine_vel.npz"
+    export_policy(model, venv, path)
+    return model, venv, path
+
+
+def test_numpy_policy_matches_sb3_with_fine_vel(tiny_fine_vel):
+    """The exported policy remembers its layout and matches SB3 on fine_vel observations."""
+    model, venv, path = tiny_fine_vel
+    policy = PolicyController(ReachEnv().sim.kin, path)
+    assert policy.obs_layout == "fine_vel"
+
+    env = ReachEnv(obs_layout="fine_vel")
+    obs, _ = env.reset(seed=0)
+    for _ in range(50):
+        expected, _ = model.predict(venv.normalize_obs(obs), deterministic=True)
+        np.testing.assert_allclose(policy.act(obs), np.clip(expected, -1, 1), atol=1e-5)
+        obs, *_ = env.step(np.random.default_rng(0).uniform(-1, 1, 5).astype(np.float32))
+
+
+def test_policy_controller_feeds_previous_reading(tiny_fine_vel):
+    """PolicyController remembers the last measured q, so its velocity input matches training."""
+    _, _, path = tiny_fine_vel
+    policy = PolicyController(ReachEnv().sim.kin, path)
+    target = Target(pos=np.array([0.25, 0.05, 0.2]))
+    q1 = HOME_Q + 0.01
+
+    policy.reset()
+    policy.step(HOME_Q, HOME_Q, target)
+    first_action = policy.prev_action.copy()
+    dq = policy.step(q1, HOME_Q, target)
+
+    obs = policy_obs(policy.kin, q1, HOME_Q, target, first_action, HOME_Q, "fine_vel")
+    np.testing.assert_array_equal(policy.last_obs, obs)
+    assert dq.shape == (5,)

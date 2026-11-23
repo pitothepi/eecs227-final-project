@@ -5,6 +5,12 @@ This one function is used both during training (``env.py``) and at runtime on th
 inputs, in the same order, in both places. A mismatch here is the classic silent sim-to-real
 bug.
 
+There are three named layouts (the one a policy was trained with is saved alongside it):
+
+* ``base`` (23 numbers): joints, command gap, pose error, weights/speed, previous action.
+* ``fine`` (28): base + a magnified view of the pose error near the target (as in PolicyIK).
+* ``fine_vel`` (33): fine + joint velocity.
+
 Numpy only (runtime-safe).
 
 Read next: ``env.py``.
@@ -12,10 +18,23 @@ Read next: ``env.py``.
 
 import numpy as np
 
+from so101ik.arm import CONTROL_HZ
 from so101ik.kinematics import Kinematics, Target
 
-#: Length of the observation vector.
-OBS_DIM = 23
+#: Observation layouts, in order of how much they add (see the module docstring).
+OBS_LAYOUTS = ("base", "fine", "fine_vel")
+
+#: Position error at which the fine channel reaches tanh(1) ~ 0.76, metres. The fine channel is
+#: steep inside ~1 cm and saturates beyond. Smaller = sharper close in, blind sooner.
+FINE_POS_SCALE = 0.01
+
+#: The same for the pitch/roll errors, radians (~3 degrees).
+FINE_ANGLE_SCALE = 0.05
+
+
+def obs_dim(layout: str) -> int:
+    """Length of the observation vector for a layout ("base", "fine" or "fine_vel")."""
+    return {"base": 23, "fine": 28, "fine_vel": 33}[layout]
 
 
 def policy_obs(
@@ -24,10 +43,12 @@ def policy_obs(
     q_cmd: np.ndarray,
     target: Target,
     prev_action: np.ndarray,
+    q_prev: np.ndarray | None = None,
+    layout: str = "base",
 ) -> np.ndarray:
     """Build the policy's observation.
 
-    Layout (23 numbers):
+    Base layout (23 numbers):
 
     * ``q`` (5): measured joint angles. Tells the policy where the arm is, and therefore what
       the Jacobian looks like and how close each joint is to its limit.
@@ -38,8 +59,14 @@ def policy_obs(
       (its actions are scaled by the speed limit, so it needs to know how big a step is).
     * ``prev_action`` (5): the last action, so the policy can keep its motion smooth.
 
-    No scaling happens here: SB3's ``VecNormalize`` learns per-entry mean/std during training,
-    and the exported policy applies the same normalization at runtime.
+    ``fine`` adds (5): ``tanh(error / scale)``, a magnified view of the pose error. The raw error
+    gets normalized by its typical size during training (~10 cm), so a 3 mm error reaches the
+    network as ~0.03: too small to act on precisely. Here 3 mm becomes ~0.29. Because it
+    saturates at +/-1 far away, the normalization can't shrink it back down.
+
+    ``fine_vel`` also adds (5): joint velocity ``(q - q_prev) * CONTROL_HZ``, from two measured
+    readings (so the real arm computes it the same way). Lets the policy see how fast it's
+    arriving, so it can brake instead of overshooting.
 
     Args:
         kin: Robot kinematics.
@@ -47,14 +74,28 @@ def policy_obs(
         q_cmd: Commanded joint angles, shape (5,), radians.
         target: The goal.
         prev_action: Previous policy action, shape (5,), in [-1, 1] (dq / step_limit).
+        q_prev: Measured joint angles one tick earlier, shape (5,), radians (None = same as q,
+            i.e. zero velocity; only used by "fine_vel").
+        layout: "base", "fine" or "fine_vel".
 
     Returns:
-        Observation, shape (OBS_DIM,), float32.
+        Observation, shape (obs_dim(layout),), float32.
     """
-    return np.concatenate([
+    error = kin.pose_error(q, target)
+    parts = [
         q,
         q_cmd - q,
-        kin.pose_error(q, target),
+        error,
         [target.w_pitch, target.w_roll, target.speed],
         prev_action,
-    ]).astype(np.float32)
+    ]
+
+    if layout in ("fine", "fine_vel"):
+        parts.append(np.tanh(error[:3] / FINE_POS_SCALE))
+        parts.append(np.tanh(error[3:] / FINE_ANGLE_SCALE))
+
+    if layout == "fine_vel":
+        previous = q if q_prev is None else q_prev
+        parts.append((q - previous) * CONTROL_HZ)
+
+    return np.concatenate(parts).astype(np.float32)

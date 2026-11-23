@@ -8,7 +8,7 @@ from so101ik.arm import CONTROL_HZ
 from so101ik.controllers import DLSController, step_limit
 from so101ik.env import EPISODE_TICKS, REWARDS, ReachEnv, reward
 from so101ik.kinematics import Target
-from so101ik.obs import OBS_DIM, policy_obs
+from so101ik.obs import obs_dim, policy_obs
 from so101ik.sampling import GLIDE_SPEED_RANGE, Segment, sample_segment, segment_target
 from so101ik.sim import SimArm
 
@@ -26,7 +26,7 @@ def test_obs_matches_policy_obs():
     env = ReachEnv(obs_noise=0.0)
     obs, _ = env.reset(seed=0)
     expected = policy_obs(env.sim.kin, env.sim.read_q(), env.q_cmd, env.target, np.zeros(5))
-    assert obs.shape == (OBS_DIM,)
+    assert obs.shape == (obs_dim("base"),)
     np.testing.assert_array_equal(obs, expected)
     action = np.full(5, 0.5, dtype=np.float32)
     obs, *_ = env.step(action)
@@ -207,3 +207,20 @@ def test_dls_succeeds_in_env():
             assert info["success"]
 
     assert returns["dls"] > returns["idle"]
+
+
+def test_fine_vel_obs_matches_policy_obs():
+    """With layout "fine_vel" (noise off), the env obs is policy_obs() with the previous reading."""
+    env = ReachEnv(obs_noise=0.0, obs_layout="fine_vel")
+    assert env.observation_space.shape == (obs_dim("fine_vel"),)
+
+    obs, _ = env.reset(seed=4)
+    q0 = env.sim.read_q()
+    expected = policy_obs(env.sim.kin, q0, env.q_cmd, env.target, ZERO, q0, "fine_vel")
+    np.testing.assert_array_equal(obs, expected)
+
+    action = np.full(5, 0.5, dtype=np.float32)
+    obs, *_ = env.step(action)
+    q1 = env.sim.read_q()
+    expected = policy_obs(env.sim.kin, q1, env.q_cmd, env.target, action, q0, "fine_vel")
+    np.testing.assert_allclose(obs, expected, atol=1e-5)

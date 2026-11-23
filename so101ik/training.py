@@ -60,6 +60,9 @@ NET_ARCH = [256, 256]
 #:   gae_lambda: bias/variance trade-off of the advantage estimate (0.95 is the usual choice).
 #:   clip_range: how far one update may move the policy (PPO's "proximal" part).
 #:   ent_coef: bonus for keeping the action distribution wide (exploration). 0 = none.
+#:   target_kl: stop an update's passes early once the policy has changed this much (KL).
+#:            Keeps updates small once sigma is small (v2a stalled without it: KL 0.14, 55%
+#:            of samples clipped). Smaller = gentler, slower updates.
 PPO_KWARGS = {
     "n_steps": 128,
     "batch_size": 4096,
@@ -69,6 +72,7 @@ PPO_KWARGS = {
     "gae_lambda": 0.95,
     "clip_range": 0.2,
     "ent_coef": 0.0,
+    "target_kl": 0.02,
 }
 
 #: Where the networks train. "auto" = the GPU if torch can see one, else the CPU. Only the
@@ -96,6 +100,7 @@ def make_vec_env(
     seed: int = 0,
     reward: str = DEFAULT_REWARD,
     vecnorm_path: Path | None = None,
+    obs_layout: str = "base",
 ) -> VecNormalize:
     """Create n_workers x envs_per_worker ReachEnvs, wrapped in VecMonitor and VecNormalize.
 
@@ -106,11 +111,12 @@ def make_vec_env(
         seed: Base random seed (env i gets seed + i).
         reward: Reward version for the environments (a key of env.REWARDS).
         vecnorm_path: Saved normalization statistics to continue from (when resuming), or None.
+        obs_layout: Observation layout for the environments ("base", "fine" or "fine_vel").
 
     Returns:
         The normalized vectorized environment.
     """
-    env_fn = partial(ReachEnv, reward=reward)
+    env_fn = partial(ReachEnv, reward=reward, obs_layout=obs_layout)
     if n_workers == 1 and envs_per_worker == 1:
         venv = DummyVecEnv([env_fn])
     else:
@@ -314,7 +320,8 @@ def save_run(model: PPO, venv: VecNormalize, run_dir: Path) -> None:
 
     weights = venv.get_attr("reward_weights")[0]
     reward = next(name for name, w in REWARDS.items() if w == weights)
-    (run_dir / "config.json").write_text(json.dumps({"reward": reward}))
+    config = {"reward": reward, "obs_layout": venv.get_attr("obs_layout")[0]}
+    (run_dir / "config.json").write_text(json.dumps(config))
 
 
 def resume_run(
@@ -344,11 +351,13 @@ def resume_run(
         ``(model, venv)`` ready for ``model.learn(..., reset_num_timesteps=False)``.
     """
     run_dir = Path(run_dir)
+    config = json.loads((run_dir / "config.json").read_text())
     if reward is None:
-        reward = json.loads((run_dir / "config.json").read_text())["reward"]
+        reward = config["reward"]
 
     venv = make_vec_env(n_workers, envs_per_worker, seed=seed, reward=reward,
-                        vecnorm_path=run_dir / "vecnorm.pkl")
+                        vecnorm_path=run_dir / "vecnorm.pkl",
+                        obs_layout=config.get("obs_layout", "base"))
     model = PPO.load(run_dir / "model.zip", env=venv, device=device,
                      tensorboard_log=tensorboard_log)
 
@@ -383,5 +392,6 @@ def export_policy(model: PPO, venv: VecNormalize, path: Path) -> None:
         epsilon=np.array(venv.epsilon),
         clip_obs=np.array(venv.clip_obs),
         n_layers=np.array(len(layers)),
+        obs_layout=np.array(venv.get_attr("obs_layout")[0]),
         **arrays,
     )

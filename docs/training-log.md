@@ -49,7 +49,7 @@ How to read the numbers (full graph-by-graph guide: [tensorboard-guide.md](tenso
 
 ## v2a: v1, continued for longer
 
-- **Date:** 2026-11-22. **Status:** running.
+- **Date:** 2026-11-22. **Status:** stopped (stalled).
 - **Goal:** does thrashing fade with more training alone (no reward change)? Tests the
   hypothesis "noise hides gentleness; as σ shrinks, the policy learns to settle".
 - **Changes vs v1:** none to the task or reward; resumed from v1's weights, optimizer state and
@@ -70,7 +70,7 @@ How to read the numbers (full graph-by-graph guide: [tensorboard-guide.md](tenso
 
 ## v2b: new reward
 
-- **Date:** 2026-11-22. **Status:** running.
+- **Date:** 2026-11-22. **Status:** stopped (stalled).
 - **Goal:** does a reward that values the last millimetres and charges for direction changes
   make the policy settle instead of thrash?
 - **Changes vs v1:** reward `v2`. The 5 mm bonus is removed; fine-grained terms
@@ -81,6 +81,33 @@ How to read the numbers (full graph-by-graph guide: [tensorboard-guide.md](tenso
 - **Observations:** (pending)
 - **Caveat:** changes three reward terms at once; if it works, ablate (especially the
   action-rate penalty, which the user is lukewarm on).
+- **Results (stopped at ~31M):** pos_err ~85–92 mm, success ~0.2%; σ 1.0 → 0.08; still
+  thrashing: `action_change` 0.49 against ~0.09 from noise alone. Same small-σ stall as v2a
+  (KL 0.11, clip fraction 0.52). Stopped early: stalled, and its question was answered.
+- **Observations:** the reward change alone (fine terms + action-rate penalty) does **not**
+  stop the thrashing. Consistent with the hypothesis that the policy can't *perceive* small
+  errors (normalized 3 mm ≈ 0.03), so incentives alone can't help.
+
+## v3a: fine-scale error input
+
+- **Date:** 2026-11-22. **Status:** running.
+- **Goal:** does giving the network a magnified view of the near-target error (as in
+  PolicyIK) stop the thrashing?
+- **Changes vs v2b:** observation layout `fine` (+5 inputs: tanh(position error / 1 cm),
+  tanh(angle error / 0.05 rad)); `target_kl` 0.02 (avoid the small-σ stall). Reward `v2`.
+  Fresh network.
+- **Config:** 8 workers × 16 envs, GPU, 40M steps, side by side with v3b. First run with
+  `EvalLogger` (eval/* graphs and trace pictures every 2M steps).
+- **Results:** (pending)
+
+## v3b: fine-scale error + joint velocity
+
+- **Date:** 2026-11-22. **Status:** running.
+- **Goal:** as v3a, plus: does seeing joint velocity (so it can brake) help further?
+- **Changes vs v3a:** observation layout `fine_vel` (+5 more: joint velocity from the last two
+  measured readings).
+- **Config:** as v3a.
+- **Results:** (pending)
 
 ---
 

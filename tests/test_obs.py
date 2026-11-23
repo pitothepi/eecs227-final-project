@@ -1,0 +1,54 @@
+"""Tests for the observation layouts (base, fine, fine_vel)."""
+
+import numpy as np
+
+from so101ik.arm import CONTROL_HZ
+from so101ik.kinematics import HOME_Q, Kinematics, Target
+from so101ik.obs import FINE_POS_SCALE, OBS_LAYOUTS, obs_dim, policy_obs
+
+KIN = Kinematics()
+ZERO = np.zeros(5)
+
+
+def test_obs_dims():
+    """base has 23 inputs; fine adds 5 (fine-scale error); fine_vel adds 5 more (joint velocity)."""
+    assert obs_dim("base") == 23
+    assert obs_dim("fine") == 28
+    assert obs_dim("fine_vel") == 33
+    for layout in OBS_LAYOUTS:
+        obs = policy_obs(KIN, HOME_Q, HOME_Q, Target(pos=np.ones(3)), ZERO, HOME_Q, layout)
+        assert obs.shape == (obs_dim(layout),)
+
+
+def test_base_layout_is_unchanged():
+    """The base layout is exactly the original 23 numbers (so v1/v2 policies still work)."""
+    target = Target(pos=np.array([0.2, 0.05, 0.2]), w_pitch=1.0, speed=0.5)
+    q_cmd = HOME_Q + 0.01
+    prev = np.full(5, 0.3)
+    obs = policy_obs(KIN, HOME_Q, q_cmd, target, prev, HOME_Q, "base")
+    expected = np.concatenate([HOME_Q, q_cmd - HOME_Q, KIN.pose_error(HOME_Q, target),
+                               [1.0, 0.0, 0.5], prev]).astype(np.float32)
+    np.testing.assert_array_equal(obs, expected)
+
+
+def test_fine_channel_magnifies_small_errors():
+    """A 3 mm error shows up as tanh(0.3) ~ 0.29 in the fine channel (vs 0.003 in the raw error)."""
+    x = KIN.task(HOME_Q)
+    target = Target(pos=x[:3] + np.array([0.003, 0.0, 0.0]))
+    obs = policy_obs(KIN, HOME_Q, HOME_Q, target, ZERO, HOME_Q, "fine")
+    fine = obs[23:28]
+    assert np.isclose(fine[0], np.tanh(0.003 / FINE_POS_SCALE), atol=1e-6)
+
+
+def test_fine_channel_saturates_far_away():
+    """Far from the target the fine channel sits near +/-1 (so normalization can't shrink it)."""
+    target = Target(pos=KIN.task(HOME_Q)[:3] + np.array([0.2, 0.0, 0.0]))
+    obs = policy_obs(KIN, HOME_Q, HOME_Q, target, ZERO, HOME_Q, "fine")
+    assert obs[23] > 0.99
+
+
+def test_velocity_channel_is_finite_difference():
+    """The velocity inputs are (q - q_prev) * CONTROL_HZ, from measured joints only."""
+    q_prev = HOME_Q - np.array([0.01, 0.0, -0.02, 0.0, 0.005])
+    obs = policy_obs(KIN, HOME_Q, HOME_Q, Target(pos=np.ones(3)), ZERO, q_prev, "fine_vel")
+    np.testing.assert_allclose(obs[28:33], (HOME_Q - q_prev) * CONTROL_HZ, atol=1e-5)

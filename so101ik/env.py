@@ -24,7 +24,7 @@ import numpy as np
 
 from so101ik.controllers import ANGLE_SCALE, apply_dq, step_limit, within_tolerance
 from so101ik.kinematics import Target
-from so101ik.obs import OBS_DIM, policy_obs
+from so101ik.obs import obs_dim, policy_obs
 from so101ik.sampling import Segment, sample_segment, sample_valid_q, segment_target
 from so101ik.sim import SimArm
 
@@ -130,19 +130,25 @@ class ReachEnv(gym.Env):
         target: The target the policy is currently chasing.
     """
 
-    def __init__(self, obs_noise: float = OBS_NOISE, reward: str = DEFAULT_REWARD):
+    def __init__(
+        self, obs_noise: float = OBS_NOISE, reward: str = DEFAULT_REWARD, obs_layout: str = "base"
+    ):
         """Create the environment.
 
         Args:
             obs_noise: Half-width of the uniform noise on observed joint angles, radians.
             reward: Name of the reward version (a key of REWARDS).
+            obs_layout: Observation layout: "base", "fine" or "fine_vel" (see obs.py).
         """
         self.reward_weights = REWARDS[reward]
+        self.obs_layout = obs_layout
+        self._q_seen_before = None  # the joint reading the policy saw last tick (for velocity)
         self.sim = SimArm()
         self._scratch = SimArm()  # sampling teleports its arm; keep that away from self.sim
         self.obs_noise = obs_noise
         self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(5,), dtype=np.float32)
-        self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(OBS_DIM,), dtype=np.float32)
+        self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(obs_dim(obs_layout),),
+                                                dtype=np.float32)
 
 
     def reset(self, *, seed: int | None = None, options: dict | None = None):
@@ -158,6 +164,7 @@ class ReachEnv(gym.Env):
         self.sim.reset(q)
         self.q_cmd = q.copy()
         self.prev_action = np.zeros(5, dtype=np.float32)
+        self._q_seen_before = None  # new episode: no previous reading yet (velocity = 0)
         self.ticks = 0
 
         # The first path segment starts from the gripper's current pose.
@@ -218,10 +225,17 @@ class ReachEnv(gym.Env):
 
 
     def _observe(self) -> np.ndarray:
-        """The policy's observation, with noise on the joint angles it sees."""
-        q = self.sim.read_q()
+        """The policy's observation, with noise on the joint angles it sees.
 
+        The velocity input (layout "fine_vel") is computed from the two most recent *seen*
+        readings, noise included, exactly as the real arm would from two serial reads.
+        """
+        q = self.sim.read_q()
         if self.obs_noise > 0:
             q = q + self.np_random.uniform(-self.obs_noise, self.obs_noise, size=5)
 
-        return policy_obs(self.sim.kin, q, self.q_cmd, self.target, self.prev_action)
+        q_prev = self._q_seen_before if self._q_seen_before is not None else q
+        self._q_seen_before = q
+
+        return policy_obs(self.sim.kin, q, self.q_cmd, self.target, self.prev_action, q_prev,
+                          self.obs_layout)
