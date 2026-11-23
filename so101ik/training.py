@@ -23,11 +23,13 @@ from pathlib import Path
 import numpy as np
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
-from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecMonitor, VecNormalize
 
 from so101ik.env import ReachEnv
 
-#: Parallel environments (one process each, ~430 MB each). More = faster data collection.
+#: Parallel environments (one process each, ~550 MB each). More is NOT faster here: SB3 steps
+#: all workers in lockstep and inter-process messaging (~2 ms per step under WSL) dominates, so
+#: 8 envs give ~4,000 steps/s and 16 give fewer. (Measured 2026-11-22.)
 N_ENVS = 8
 
 #: Hidden layer sizes of both the actor and the critic.
@@ -66,8 +68,17 @@ def make_vec_env(n_envs: int = N_ENVS, seed: int = 0) -> VecNormalize:
         The normalized vectorized environment.
     """
     env_fns = [lambda: ReachEnv() for _ in range(n_envs)]
-    venv = SubprocVecEnv(env_fns) if n_envs > 1 else DummyVecEnv(env_fns)
+
+    # "fork" workers start as copies of this process instead of re-importing everything
+    # (torch included): ~900 MB less memory for 8 envs, and a bit faster.
+    if n_envs > 1:
+        venv = SubprocVecEnv(env_fns, start_method="fork")
+    else:
+        venv = DummyVecEnv(env_fns)
     venv.seed(seed)
+
+    # VecMonitor records each episode's total reward and length (TensorBoard: rollout/ep_rew_mean).
+    venv = VecMonitor(venv)
 
     return VecNormalize(venv, norm_obs=True, norm_reward=True, clip_obs=CLIP_OBS)
 
