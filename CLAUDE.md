@@ -43,6 +43,8 @@ existing entries follow. Write the goal, changes vs. the parent run, and config 
 launching. Fill in results (training curves and reach benchmark), observations, problems and
 next steps **after** it finishes. Infrastructure problems that cost time go in its
 "Infrastructure notes" section. Keep it honest: record failures and wrong hypotheses too.
+When a run shows a new pattern in the TensorBoard graphs (a failure mode, or a metric that
+behaves surprisingly), add it to "Patterns seen so far" in `docs/tensorboard-guide.md`.
 
 ## Commands
 
