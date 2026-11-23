@@ -11,12 +11,18 @@ how a controller trades position against orientation.
 
 Needs MuJoCo (collision checks), so it's sim-side only.
 
+The RL environment strings targets into random *paths* (``sample_segment``): some segments
+jump to a new target and hold it (reaching), others glide there in a straight line (tracking).
+
 Read next: ``benchmark.py`` or ``env.py``.
 """
 
+from dataclasses import dataclass, replace
+
 import numpy as np
 
-from so101ik.kinematics import Target
+from so101ik.arm import CONTROL_HZ
+from so101ik.kinematics import Target, wrap
 from so101ik.sim import SimArm
 
 #: Fraction of each joint's range used for random poses. <1 keeps poses away from hard stops.
@@ -32,6 +38,21 @@ MIXED_PROB = 0.2
 #: 0 = don't care, 0.1 = mild preference, 1 = full weight.
 WEIGHT_CHOICES = (0.0, 0.1, 1.0)
 WEIGHT_PROBS = (0.3, 0.2, 0.5)
+
+#: Range of Target.speed (fraction of MAX_JOINT_SPEED) drawn for each target.
+SPEED_RANGE = (0.1, 1.0)
+
+#: Probability that a path segment glides (tracking) rather than jumps and holds (reaching).
+P_MOVING = 0.5
+
+#: Duration range of a jump-and-hold segment, seconds.
+HOLD_S = (1.0, 5.0)
+
+#: Range of gliding speeds for moving segments, m/s. Segment duration = distance / speed.
+GLIDE_SPEED_RANGE = (0.03, 0.25)
+
+#: Longest allowed glide, seconds (very long glides are sped up to fit).
+MAX_GLIDE_S = 8.0
 
 
 def sample_valid_q(sim: SimArm, rng: np.random.Generator) -> np.ndarray:
@@ -81,3 +102,71 @@ def sample_target(
     target = Target(pos=x[:3], pitch=float(pitch), roll=float(roll),
                     w_pitch=float(w_pitch), w_roll=float(w_roll), speed=speed)
     return target, bool(mixed), q_goal
+
+
+@dataclass
+class Segment:
+    """One piece of a random target path: either jump-and-hold, or a straight-line glide.
+
+    Attributes:
+        start: Target at the segment's first tick (for a hold, equal to ``end``).
+        end: Target at the segment's last tick.
+        ticks: Duration, control ticks.
+        moving: True for a glide (tracking), False for jump-and-hold (reaching).
+        mixed: True if ``end`` is a "mixed" (usually infeasible) target.
+    """
+
+    start: Target
+    end: Target
+    ticks: int
+    moving: bool
+    mixed: bool
+
+
+def sample_segment(sim: SimArm, rng: np.random.Generator, previous: Target) -> Segment:
+    """Draw the next segment of a random target path.
+
+    Jump-and-hold segments teach reaching; glides teach tracking. Mixing both in one
+    environment lets a single policy learn both. Glides start where the previous segment ended,
+    so the path is continuous.
+
+    Args:
+        sim: A scratch SimArm for collision checks (it gets teleported).
+        rng: Random number generator.
+        previous: The target at the end of the previous segment (where a glide starts).
+
+    Returns:
+        The new segment.
+    """
+    end, mixed, _ = sample_target(sim, rng, speed=float(rng.uniform(*SPEED_RANGE)))
+    if rng.random() >= P_MOVING:
+        ticks = int(rng.uniform(*HOLD_S) * CONTROL_HZ)
+        return Segment(start=end, end=end, ticks=ticks, moving=False, mixed=mixed)
+    start = replace(previous, w_pitch=end.w_pitch, w_roll=end.w_roll, speed=end.speed)
+    distance = float(np.linalg.norm(end.pos - start.pos))
+    glide_s = distance / rng.uniform(*GLIDE_SPEED_RANGE)
+    glide_s = float(np.clip(glide_s, distance / GLIDE_SPEED_RANGE[1], MAX_GLIDE_S))
+    ticks = max(1, int(np.ceil(glide_s * CONTROL_HZ)))
+    return Segment(start=start, end=end, ticks=ticks, moving=True, mixed=mixed)
+
+
+def segment_target(segment: Segment, tick: float) -> Target:
+    """The target at a given tick of a segment (linear interpolation for glides).
+
+    Args:
+        segment: The segment.
+        tick: Ticks since the segment started (0 .. segment.ticks).
+
+    Returns:
+        The target at that moment.
+    """
+    if not segment.moving:
+        return segment.end
+    frac = min(tick / segment.ticks, 1.0)
+    a, b = segment.start, segment.end
+    return replace(
+        b,
+        pos=a.pos + frac * (b.pos - a.pos),
+        pitch=float(wrap(a.pitch + frac * wrap(b.pitch - a.pitch))),
+        roll=float(wrap(a.roll + frac * wrap(b.roll - a.roll))),
+    )

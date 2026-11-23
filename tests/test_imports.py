@@ -9,6 +9,7 @@ import sys
 
 RUNTIME_MODULES = [
     "so101ik.kinematics", "so101ik.arm", "so101ik.controllers", "so101ik.trajectories", "so101ik.loop",
+    "so101ik.obs",
 ]
 HEAVY = ["mujoco", "torch", "gymnasium", "stable_baselines3"]
 
