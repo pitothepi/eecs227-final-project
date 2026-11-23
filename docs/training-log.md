@@ -106,7 +106,7 @@ per-tick noise; "gSDE" = state-dependent noise redrawn once per rollout (log_std
 | v9 | MLP | v3_smooth | multi | cubic | gSDE | env tanh | yes | 10 | 0.02 | 44M (stopped) |
 | v10 | MLP | v3_smooth | multi | expo | gSDE | env tanh | yes | 10 | 0.02 | 80M |
 | v7a_rerun | MLP | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M |
-| v11 | zero-bias | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | (running) |
+| v11 | zero-bias | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M |
 | v12 | zero-bias | v3_smooth | multi_w | absolute | gSDE | env tanh | yes | 3 | 0.02 | (queued after v11) |
 
 ---
@@ -566,7 +566,23 @@ out-of-distribution):
   others sit on target but dither (21–29 flips/s). **4 of the 5 held targets have full tilt
   weight** (~22% of the benchmark): fits the v12 hypothesis that the guarantee only bites
   where every error entry can actually reach zero.
-- **Results:** (pending)
+- **Results (80M, finished 13:56):** plateau from ~25M with slow gains. Last 10M: eval
+  reached 24–38%, **held 0–6% (non-zero in 9 of the last 13 evals from 56M on; no plain-MLP
+  run ever held in eval)**, median final 27–35 mm, flips 13–17/s, square RMS 19–25 mm (best
+  13 mm at 60M; tuned DLS ~11), circle 31–45 mm. vs the control v7a_rerun (52–80M):
+  reached typically 20–34%, held 0%, median ~28 mm, flips 16–20/s, square 22–48 mm. So:
+  real holds (some DLS-like: 0.1 mm, 0–3 flips/s), less jitter, better tracking; the median
+  error is *not* better. Saved: `policies/v11.npz`, `runs/v11/model.zip`.
+- **Observations:** the zero-bias actor removed the false parking point (v1–v10's failure)
+  but the target itself is only weakly stable: it often reaches and leaves, or dithers on
+  target. Holds concentrate on full-weight targets (4 of 5 at 56M). `std` collapsed ~2×
+  faster than the control's (0.020 vs 0.049 at 36M), plausibly because at the target the
+  mean is 0 but gSDE noise isn't, so noise there is pure cost; less exploration then means
+  slow learning of the near-target gain.
+- **Next:** v12 (weighted angle errors, `multi_w`) tests the full-weight concentration. If
+  it also plateaus with σ collapsing, try an entropy bonus or a σ floor. Training never shows
+  clean sub-mm errors (±0.005 rad joint noise ≈ 1–2 mm), a candidate cause of the unstable
+  near-target gain.
 
 ## v12: v11 + weighted angle errors in the observation (`multi_w`) — branch `experiments`
 
