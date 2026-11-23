@@ -147,7 +147,11 @@ class PlaygroundGui:
             )
             self._mesh_handles.append(handle)
 
-        self._target_dot = scene.add_icosphere("/target_dot", radius=TARGET_DOT_RADIUS, color=TARGET_COLOR)
+        self._target_dot = scene.add_icosphere(
+            "/target_dot",
+            radius=TARGET_DOT_RADIUS,
+            color=TARGET_COLOR,
+        )
         self._build_lines()
         self._build_gizmos()
 
@@ -175,15 +179,24 @@ class PlaygroundGui:
         rest_pos, rest_rotation = self.session.kin.fk(self.session.q_cmd)
 
         self.target_gizmo = scene.add_transform_controls(
-            "/target_gizmo", scale=GIZMO_SCALE, position=rest_pos, wxyz=matrix_to_wxyz(rest_rotation)
+            "/target_gizmo",
+            scale=GIZMO_SCALE,
+            position=rest_pos,
+            wxyz=matrix_to_wxyz(rest_rotation),
         )
         self.plane_gizmo = scene.add_transform_controls(
-            "/plane_gizmo", scale=1.5 * GIZMO_SCALE, position=DEFAULT_CENTER, wxyz=(1.0, 0.0, 0.0, 0.0)
+            "/plane_gizmo",
+            scale=1.5 * GIZMO_SCALE,
+            position=DEFAULT_CENTER,
+            wxyz=(1.0, 0.0, 0.0, 0.0),  # unrotated = the vertical plane facing the arm
         )
 
         # What the arm will actually aim for: the gizmo's rotation minus the yaw it can't do.
         self._marker = scene.add_frame(
-            "/orientation_marker", axes_length=MARKER_AXES_LENGTH, axes_radius=0.003, origin_radius=0.004
+            "/orientation_marker",
+            axes_length=MARKER_AXES_LENGTH,
+            axes_radius=0.003,
+            origin_radius=0.004,
         )
 
         self.target_gizmo.on_update(lambda _event: self.push_goal())
@@ -206,7 +219,10 @@ class PlaygroundGui:
 
         with gui.add_folder("Simulation"):
             self.pause = gui.add_button("Pause")
-            self.reset = gui.add_button("Reset to rest", hint="Teleport the arm back to rest. The goal stays.")
+            self.reset = gui.add_button(
+                "Reset to rest",
+                hint="Teleport the arm back to rest. The goal stays.",
+            )
 
         self.controller.on_update(lambda _event: self._on_controller_change())
         self.rescan.on_click(lambda _event: self.rescan_policies())
@@ -222,13 +238,24 @@ class PlaygroundGui:
         with gui.add_folder("Goal"):
             self.mode = gui.add_dropdown("Mode", options=MODES, initial_value=MODES[0])
             self.w_pitch = gui.add_dropdown(
-                "Pitch weight", options=weights, initial_value="0", hint="0 = don't care, 1 = full weight."
+                "Pitch weight",
+                options=weights,
+                initial_value="0",
+                hint="0 = don't care, 1 = full weight.",
             )
             self.w_roll = gui.add_dropdown(
-                "Roll weight", options=weights, initial_value="0", hint="0 = don't care, 1 = full weight."
+                "Roll weight",
+                options=weights,
+                initial_value="0",
+                hint="0 = don't care, 1 = full weight.",
             )
             self.speed = gui.add_slider(
-                "Speed", min=0.05, max=1.0, step=0.05, initial_value=0.5, hint="Fraction of max joint speed."
+                "Speed",
+                min=0.05,
+                max=1.0,
+                step=0.05,
+                initial_value=0.5,
+                hint="Fraction of max joint speed.",
             )
 
         self.mode.on_update(lambda _event: self.set_mode(self.mode.value))
@@ -243,8 +270,14 @@ class PlaygroundGui:
 
         with gui.add_folder("Trajectory") as folder:
             self.shape = gui.add_dropdown("Shape", options=SHAPES, initial_value=SHAPES[0])
-            self.size = gui.add_number("Size (m)", DEFAULT_SIZE, min=0.01, max=0.5, step=0.01,
-                                       hint="Circle diameter or square side.")
+            self.size = gui.add_number(
+                "Size (m)",
+                DEFAULT_SIZE,
+                min=0.01,
+                max=0.5,
+                step=0.01,
+                hint="Circle diameter or square side.",
+            )
             self.period = gui.add_number("Period (s/lap)", 8.0, min=1.0, max=60.0, step=0.5)
             self.pitch = gui.add_slider("Pitch (deg)", min=-180, max=180, step=1, initial_value=0)
             self.roll = gui.add_slider("Roll (deg)", min=-180, max=180, step=1, initial_value=0)
@@ -297,7 +330,8 @@ class PlaygroundGui:
             self._push_trajectory(w_pitch, w_roll, speed)
             return
 
-        target = gizmo_to_target(self.target_gizmo.position, self.target_gizmo.wxyz, w_pitch, w_roll, speed)
+        gizmo = self.target_gizmo
+        target = gizmo_to_target(gizmo.position, gizmo.wxyz, w_pitch, w_roll, speed)
         self.session.set_target(target)
 
         # Show the orientation the arm will really aim for (hidden when orientation is free).
@@ -326,7 +360,7 @@ class PlaygroundGui:
 
 
     def _on_controller_change(self) -> None:
-        """Switch the session's controller. If the choice can't be used, keep the old one and say why."""
+        """Switch controller; if the choice can't be used, keep the old one and say why."""
         choice = self.controller.value
 
         if choice == self.session.controller_name:

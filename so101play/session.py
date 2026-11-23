@@ -267,7 +267,7 @@ class Session:
 
 
     def reset_to_rest(self) -> None:
-        """Teleport the arm to REST_Q, command REST_Q, and clear the controller's memory and trail."""
+        """Teleport to REST_Q, command REST_Q, clear the controller's memory and the trail."""
         with self.lock:
             self.arm.reset(REST_Q)
             self.q_cmd = REST_Q.copy()
@@ -282,7 +282,7 @@ class Session:
 
 
     def tick(self) -> bool:
-        """Run one control tick (unless paused): read joints, step the controller, command, simulate.
+        """Run one control tick unless paused: read joints, step the controller, command, simulate.
 
         Returns:
             True if the simulation advanced, False if paused.

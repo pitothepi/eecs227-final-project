@@ -103,10 +103,13 @@ def make_target_fn(center: np.ndarray, wxyz: np.ndarray, settings: TrajectorySet
     plane = plane_from_wxyz(wxyz)
 
     # The position part: reuse the trace shapes, in our plane.
+    period = settings.period_s
+    speed = settings.speed
+
     if settings.shape == "circle":
-        shape_fn = circle(center, settings.size / 2, settings.period_s, speed=settings.speed, plane=plane)
+        shape_fn = circle(center, settings.size / 2, period, speed=speed, plane=plane)
     elif settings.shape == "square":
-        shape_fn = square(center, settings.size, settings.period_s, speed=settings.speed, plane=plane)
+        shape_fn = square(center, settings.size, period, speed=speed, plane=plane)
     else:
         raise ValueError(f"unknown shape {settings.shape!r}, expected one of {SHAPES}")
 

@@ -11,11 +11,11 @@ RUNTIME_MODULES = [
     "so101ik.kinematics", "so101ik.arm", "so101ik.controllers", "so101ik.trajectories", "so101ik.loop",
     "so101ik.obs",
 ]
-HEAVY = ["mujoco", "torch", "gymnasium", "stable_baselines3"]
+HEAVY = ["mujoco", "torch", "gymnasium", "stable_baselines3", "viser", "so101play"]
 
 
 def test_runtime_imports_are_light():
-    """Importing every runtime module loads none of mujoco, torch, gymnasium, stable_baselines3."""
+    """Importing every runtime module loads no sim, training or playground library (see HEAVY)."""
     code = (
         "import sys\n"
         + "".join(f"import {m}\n" for m in RUNTIME_MODULES)
