@@ -1,0 +1,61 @@
+# Reading the TensorBoard graphs
+
+`uv run tensorboard --logdir runs`, then open http://localhost:6006. Set **Smoothing** to
+~0.8–0.9 (PPO curves are noisy) and the x-axis to **Step**. Tick several runs on the left to
+overlay them. Run history and conclusions live in [training-log.md](training-log.md).
+
+## How much to trust each group
+
+1. **`eval/`**: the deterministic policy, tested the way it will be deployed (every 2M steps).
+   *Trust this most.*
+2. **`rollout/`, `env/`**: averages over the training environment, *with* exploration noise and
+   *including* impossible / moving targets. Good for "is it still improving?" and for
+   comparing runs; poor as an absolute measure.
+3. **`train/`**: health of the learning process itself. Says nothing directly about how good
+   the policy is.
+
+## `eval/`: deployment-style evaluation (`training.EvalLogger`)
+
+| Graph | Meaning | Good |
+|---|---|---|
+| `reached_pct` / `held_pct` | Of 50 fixed benchmark problems (home start, full speed): got within 5 mm / 5° at all / for the whole last second | Up; held ≈ reached. Tuned DLS: ~90% |
+| `median_final_mm` | Typical error over the last second of those episodes | Down; DLS ≈ 0 |
+| `flips_per_s` | Commanded joints reversing direction, per joint per second (last second). **The clean jitter metric** | ≈ 0 when settled; DLS < 1 |
+| `square_level_rms_mm`, `overhead_circle_rms_mm` | Tracking error on one lap of each shape | Down; tuned DLS ≈ 11 / 10 mm |
+| Images tab: `square_level`, `overhead_circle` | Desired vs. actual path + error over time; drag the step slider | |
+
+## `rollout/` and `env/`: training-time averages
+
+| Graph | Meaning | Notes |
+|---|---|---|
+| `rollout/ep_rew_mean` | Total reward per 15 s episode (raw) | **The quantity PPO maximizes.** Flat for a long stretch = real plateau. Only comparable between runs with the same reward version. |
+| `rollout/ep_len_mean` | Episode length | Always 450; sanity check only |
+| `env/pos_err_mm` | Mean distance to target over all ticks | Dominated by travel / impossible targets, so it has a high floor (~80+ mm) |
+| `env/success_rate` | Fraction of ticks within 5 mm / 5° | A tiny tail (≈0.1–1%); steep-looking curves are often tiny absolute changes |
+| `env/action_change` | Mean \|a − a_prev\| per joint, on *sampled* actions | Includes noise. Rule of thumb: noise alone gives ≈ 1.13 × σ. Well above that = the policy itself is flipping (thrashing). |
+
+## `train/`: learning health
+
+| Graph | Meaning | Healthy | Warning |
+|---|---|---|---|
+| `std` | Exploration noise σ (learned; starts at 1.0) | Shrinks gradually | Collapses within the first few million steps; or rises a lot |
+| `entropy_loss` | −(policy randomness); mirrors `std` | — | — |
+| `explained_variance` | How well the critic predicts returns (1 = perfect) | 0.7–0.95 | ≤ 0: advantages are noise |
+| `value_loss` | Critic's squared error, in units that keep rescaling | Noisy, bounded | Runaway growth. Read `explained_variance` instead. |
+| `approx_kl` | How much one update changed the policy | ~0.005–0.03 | > 0.05 regularly: updates too big |
+| `clip_fraction` | Share of samples hitting PPO's ±20% clip | ~0.05–0.3 | > 0.4: most of each update is thrown away |
+| `policy_gradient_loss` | −(PPO's clipped objective), advantages normalized per batch | Small, negative, noisy | Not a progress measure. Drifting *toward 0* while KL/clip rise = clipping is eating the updates |
+| `loss` | Actor + 0.5 × critic loss (last minibatch) | — | Ignore; targets change every update, unlike supervised learning |
+| `learning_rate`, `clip_range` | Settings (3e-4, 0.2) | Flat | — |
+
+`time/fps` is training speed (env steps per second).
+
+## Patterns seen so far
+
+- **Thrashing** (v1, v2a): `action_change` stays far above 1.13 × σ while `std` shrinks, and
+  eval `flips_per_s` is high. The policy *intends* to flip; it's not noise.
+- **Small-σ stall** (v2a, ~25M+ steps): as σ → 0.1, `approx_kl` and `clip_fraction` climb (KL
+  grows like (Δμ / σ)²), `policy_gradient_loss` drifts back toward 0, and progress stops.
+  Remedy: `target_kl` (stop an update's epochs early once KL exceeds it).
+- **Early learning** looks like: `ep_rew` up fast, `explained_variance` past 0.5 within ~1M
+  steps, `std` barely moving.

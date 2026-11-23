@@ -4,7 +4,7 @@ A running record of every policy training run: why it was run, what changed, wha
 and what we learned. Newest runs at the bottom. Update an entry **before** launching a run
 (goal, changes, config) and **after** it finishes (results, observations, problems, next).
 
-How to read the numbers:
+How to read the numbers (full graph-by-graph guide: [tensorboard-guide.md](tensorboard-guide.md)):
 
 - `pos_err` / `success` / `action_change` are training-time averages over the random-path
   environment (moving targets, impossible holds and travel time included). They are noisier
@@ -56,8 +56,17 @@ How to read the numbers:
   normalization (`--resume runs/v1 --reward v1`).
 - **Config:** as v1, but 8 workers × 16 envs = 128 envs, GPU updates, +40M steps
   (50M total); runs side by side with v2b, ~7,400 steps/s each, ~90 min.
-- **Results:** (pending)
-- **Observations:** (pending)
+- **Results (at ~31M total steps):** pos_err flat at ~85–105 mm since ~15M; success ~0.1–0.2%;
+  ep_rew flat (~−1,250 to −1,320).
+- **Observations:**
+  - **Hypothesis refuted:** σ shrank 0.57 → 0.07, but `action_change` stayed ~0.53 against a
+    noise-only ~0.08. The thrashing is intended by the policy, not exploration noise.
+  - Checked on v1: raw outputs near the target are 37% beyond ±1 (saturated bang-bang), and
+    the normalized pose-error input for a 3 mm error is only ~0.03–0.04 (spread 67–105 mm), so
+    the network barely "sees" near-target errors.
+  - **Small-σ stall:** from ~25M, `approx_kl` 0.015 → 0.137 and `clip_fraction` 0.14 → 0.55;
+    `policy_gradient_loss` drifted back toward 0. Updates are mostly clipped away.
+- **Next:** stop v2a; v3 adds a fine-scale error input (PolicyIK) and `target_kl`.
 
 ## v2b: new reward
 
