@@ -1,0 +1,82 @@
+"""Tests for random sampling and the reach benchmark."""
+
+import numpy as np
+
+from so101ik.benchmark import (
+    BENCHMARK_PATH,
+    EPISODE_TICKS,
+    load_benchmark,
+    make_benchmark,
+    run_episode,
+)
+from so101ik.controllers import DLSController
+from so101ik.sampling import WEIGHT_CHOICES, sample_target, sample_valid_q
+from so101ik.sim import SimArm
+
+ROW_FIELDS = (
+    "id", "controller", "speed", "preset", "mixed", "reached", "held", "time_to_reach_s",
+    "final_pos_mm", "final_pitch_deg", "final_roll_deg", "path_len_rad", "step_us",
+)
+
+
+def test_sample_valid_q_is_collision_free_and_above_floor():
+    """Sampled start poses are inside the limits, collision-free, with the gripper above 3 cm."""
+    sim = SimArm()
+    rng = np.random.default_rng(0)
+    for _ in range(50):
+        q = sample_valid_q(sim, rng)
+        assert np.all(q >= sim.kin.q_lo) and np.all(q <= sim.kin.q_hi)
+        sim.reset(q)
+        assert not sim.in_collision()
+        assert sim.site_pos()[2] > 0.03
+
+
+def test_unmixed_targets_are_exactly_reachable():
+    """A target that isn't 'mixed' is the pose of a real joint configuration (so it's reachable)."""
+    sim = SimArm()
+    rng = np.random.default_rng(1)
+    for _ in range(50):
+        target, mixed, q_goal = sample_target(sim, rng)
+        assert target.w_pitch in WEIGHT_CHOICES and target.w_roll in WEIGHT_CHOICES
+        if not mixed:
+            x = sim.kin.task(q_goal)
+            np.testing.assert_allclose(target.pos, x[:3])
+            assert np.isclose(target.pitch, x[3]) and np.isclose(target.roll, x[4])
+
+
+def test_benchmark_deterministic():
+    """The same seed always gives the same problems."""
+    a, b = make_benchmark(5, seed=3), make_benchmark(5, seed=3)
+    for pa, pb in zip(a, b):
+        np.testing.assert_array_equal(pa.q_start, pb.q_start)
+        np.testing.assert_array_equal(pa.target.pos, pb.target.pos)
+        assert pa.mixed == pb.mixed
+
+
+def test_saved_benchmark_matches_generator():
+    """The committed benchmark file is exactly what make_benchmark produces for its seed."""
+    saved = load_benchmark(BENCHMARK_PATH)
+    fresh = make_benchmark(3, seed=0)
+    for ps, pf in zip(saved[:3], fresh):
+        np.testing.assert_array_equal(ps.q_start, pf.q_start)
+        np.testing.assert_array_equal(ps.target.pos, pf.target.pos)
+
+
+def test_episode_row_fields():
+    """Running an episode gives one result row with every field filled and sensible values."""
+    sim = SimArm()
+    problem = make_benchmark(1, seed=4)[0]
+    row = run_episode(sim, DLSController(sim.kin), problem, speed=1.0, problem_id=0)
+    assert set(ROW_FIELDS) <= set(row)
+    assert row["speed"] == 1.0 and row["controller"] == "tuned"
+    assert row["final_pos_mm"] >= 0 and row["path_len_rad"] > 0
+    assert row["held"] <= row["reached"]  # holding implies having reached
+
+
+def test_episode_uses_requested_speed():
+    """At 30% speed no measured joint moves faster than about 30% of the cap allows."""
+    sim = SimArm()
+    problem = make_benchmark(1, seed=5)[0]
+    row = run_episode(sim, DLSController(sim.kin), problem, speed=0.3, problem_id=0)
+    # 8 s at 0.9 rad/s bounds the total motion of the fastest joint; path_len sums all 5 joints.
+    assert row["path_len_rad"] <= 5 * 0.3 * 3.0 * EPISODE_TICKS / 30 * 1.2
