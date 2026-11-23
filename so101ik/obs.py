@@ -44,6 +44,34 @@ def obs_dim(layout: str) -> int:
     return {"base": 23, "fine": 28, "fine_vel": 33, "multi": 33}[layout]
 
 
+def error_indices(layout: str) -> np.ndarray:
+    """Positions of the pose-error entries in the observation: the raw error and its tanh views.
+
+    These are exactly the entries that are zero when the gripper is on the target. The
+    zero-bias policy (``zero_bias.py``) uses them to compute "what would I output at zero
+    error?" and subtracts it. Joints, the command gap, weights, speed, the previous action and
+    joint velocity are not error entries.
+
+    Args:
+        layout: "base", "fine", "fine_vel" or "multi".
+
+    Returns:
+        Indices into the observation, ascending, int array.
+    """
+    raw_error = list(range(10, 15))   # [dx, dy, dz, dpitch, droll], after q and q_cmd - q
+    fine = list(range(23, 28))        # tanh(error / fine scale), after prev_action
+    mid = list(range(28, 33))         # tanh(error / mid scale), "multi" only
+
+    indices = {
+        "base": raw_error,
+        "fine": raw_error + fine,
+        "fine_vel": raw_error + fine,  # its 28-32 is joint velocity
+        "multi": raw_error + fine + mid,
+    }
+
+    return np.array(indices[layout])
+
+
 def policy_obs(
     kin: Kinematics,
     q: np.ndarray,

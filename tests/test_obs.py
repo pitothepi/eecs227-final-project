@@ -4,7 +4,7 @@ import numpy as np
 
 from so101ik.arm import CONTROL_HZ
 from so101ik.kinematics import HOME_Q, Kinematics, Target
-from so101ik.obs import FINE_POS_SCALE, MID_POS_SCALE, OBS_LAYOUTS, obs_dim, policy_obs
+from so101ik.obs import FINE_POS_SCALE, MID_POS_SCALE, OBS_LAYOUTS, error_indices, obs_dim, policy_obs
 
 KIN = Kinematics()
 ZERO = np.zeros(5)
@@ -63,3 +63,30 @@ def test_multi_layout_adds_a_wider_scale():
     np.testing.assert_array_equal(obs[:28], policy_obs(KIN, HOME_Q, HOME_Q, target, ZERO, HOME_Q, "fine"))
     assert np.isclose(obs[28], np.tanh(0.03 / MID_POS_SCALE), atol=1e-6)
     assert obs[23] > 0.99  # the 1 cm channel is saturated at 3 cm
+
+
+def test_error_indices_pick_the_error_entries():
+    """error_indices lists the raw pose error and its tanh views, nothing else, per layout."""
+    raw = list(range(10, 15))
+    fine = list(range(23, 28))
+    mid = list(range(28, 33))
+
+    assert error_indices("base").tolist() == raw
+    assert error_indices("fine").tolist() == raw + fine
+    assert error_indices("fine_vel").tolist() == raw + fine  # 28-32 is joint velocity, not error
+    assert error_indices("multi").tolist() == raw + fine + mid
+
+
+def test_error_entries_are_zero_at_the_target():
+    """With the target at the arm's own pose, exactly the error entries read zero."""
+    pos, _ = KIN.fk(HOME_Q)
+    pitch, roll = KIN.task(HOME_Q)[3:]
+    target = Target(pos=pos, pitch=float(pitch), roll=float(roll), w_pitch=1.0, w_roll=1.0)
+
+    for layout in OBS_LAYOUTS:
+        idx = error_indices(layout)
+        at_target = policy_obs(KIN, HOME_Q, HOME_Q + 0.01, target, np.full(5, 0.3), HOME_Q, layout)
+        elsewhere = policy_obs(KIN, HOME_Q + 0.05, HOME_Q, target, ZERO, HOME_Q, layout)
+
+        np.testing.assert_allclose(at_target[idx], 0.0, atol=1e-6)
+        assert np.all(np.abs(elsewhere[idx]) > 0)
