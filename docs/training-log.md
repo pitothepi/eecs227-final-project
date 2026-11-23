@@ -446,6 +446,18 @@ out-of-distribution):
   distorts direction far away: (20 cm, 1 cm) → tanh → (1.0, 0.76). That's harmless in v3
   only because the raw error is also fed in. Try only if v3a doesn't fix the thrashing;
   decided to keep the PolicyIK setup for now.
+- **Targets near the joint limits** (user idea, 2026-11-23): `sampling.LIMIT_MARGIN` (0.9)
+  keeps every training and benchmark target away from the hard stops, so the policy has never
+  seen e.g. low points behind the base (around (−0.2, 0, 0.1), reachable only with elbow ≈ −90°
+  and wrist ≈ −90°). Tuned DLS from home also fails there: it pins lift, elbow and wrist at
+  their limits on the wrong wrist branch, 14 cm off (a local minimum). Measured with tuned DLS
+  from home, 120 position-only targets: margin 0.9 → 98% reached; margin 1.0 → 93% (36% of
+  targets come from poses beyond 90% of some joint's range, but most of their hand positions
+  are reachable from ordinary poses). Parked because the policy can't yet settle within ~2 cm
+  even at easy targets. Worth trying after a precision fix, with a *training-only* margin (keep
+  the benchmark at 0.9 so numbers stay comparable): could RL learn to get round the traps that
+  local IK falls into? That would be a place the policy beats DLS. Real arm: stay away from
+  the hard stops regardless.
 
 ---
 
