@@ -253,3 +253,21 @@ def test_v3_smooth_penalizes_flipping_only_near_the_target():
     assert flip_cost(0.0, v3) == 0.0                                # v3: flipping is free
     assert np.isclose(flip_cost(0.0, smooth), 0.1 * np.sum((2 * a) ** 2))  # full 0.1 at target
     assert flip_cost(0.30, smooth) < 0.01 * flip_cost(0.0, smooth)  # 30 cm away: nearly free
+
+
+def test_effort_cost_uses_raw_action_when_squashing():
+    """With a raw (pre-tanh) action given, effort is charged on it: a saturated output (raw 3,
+    tanh ~0.995) costs much more than raw 1, so PPO is pulled back from saturation."""
+    w = REWARDS["v3_smooth"]
+    target = Target(pos=np.zeros(3))
+    err = np.array([0.1, 0.0, 0.0, 0.0, 0.0])
+    zero = np.zeros(5)
+    big_raw, small_raw = np.full(5, 3.0), np.full(5, 1.0)
+
+    r_big = reward(err, target, np.tanh(big_raw), np.tanh(big_raw), w, big_raw)
+    r_small = reward(err, target, np.tanh(small_raw), np.tanh(small_raw), w, small_raw)
+    r_unsquashed = reward(err, target, np.tanh(big_raw), np.tanh(big_raw), w)
+
+    assert np.isclose(r_small - r_big, w.action_cost * 5 * (9 - 1))
+    assert r_unsquashed > r_big
+    assert reward(err, target, zero, zero, w, zero) == reward(err, target, zero, zero, w)

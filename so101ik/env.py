@@ -13,7 +13,7 @@ reset between segments, so it learns to start from wherever it happens to be.
 **Each step:** the policy outputs an action ``a`` in [-1, 1]^5, turned into a joint step
 ``dq`` by ``controllers.action_to_dq`` (scaled by the speed limit, or in fixed radians capped by
 it, depending on ``action_mode``) and added to the commanded joints, exactly like the DLS
-controller. The reward says how well it did on that tick (see ``reward``).
+controller. With ``squash=True`` the policy's raw output is first squashed: a = tanh(raw). The reward says how well it did on that tick (see ``reward``).
 
 Read next: ``apps/train.py``.
 """
@@ -23,7 +23,13 @@ from dataclasses import dataclass
 import gymnasium as gym
 import numpy as np
 
-from so101ik.controllers import ANGLE_SCALE, action_to_dq, apply_dq, within_tolerance
+from so101ik.controllers import (
+    ANGLE_SCALE,
+    RAW_ACTION_BOUND,
+    action_to_dq,
+    apply_dq,
+    within_tolerance,
+)
 from so101ik.kinematics import Target
 from so101ik.obs import obs_dim, policy_obs
 from so101ik.sampling import Segment, sample_segment, sample_valid_q, segment_target
@@ -36,6 +42,7 @@ EPISODE_TICKS = 450
 #: policy robust to encoder noise on the real arm. More = more robust but less precise.
 OBS_NOISE = 0.005
 
+
 @dataclass(frozen=True)
 class RewardWeights:
     """The knobs of the per-tick reward (see ``reward`` for how they combine).
@@ -43,7 +50,10 @@ class RewardWeights:
     Attributes:
         pos_scale: Position error that costs 1 reward unit per tick, metres (linear "coarse" term:
             steers from far away, but pulls equally hard at 1 mm and at 10 cm).
-        action_cost: Cost per unit of ||a||^2. Discourages wasted effort. Too big = sluggish.
+        action_cost: Cost per unit of ||a||^2 (with a squashing env: of the raw, pre-tanh
+            action). Discourages wasted effort. On the raw action it also pulls a saturated
+            output back toward 0 when being big doesn't pay (tanh alone is flat out there).
+            Too big = sluggish.
         success_bonus: Flat bonus per tick inside the 5 mm / 5 deg tolerance. All-or-nothing: a
             policy that never gets inside never feels it.
         fine_weight: Weight of the "fine-grained" terms 1 - tanh(error / fine_scale). They are
@@ -98,6 +108,7 @@ def reward(
     action: np.ndarray,
     prev_action: np.ndarray,
     weights: RewardWeights,
+    raw_action: np.ndarray | None = None,
 ) -> float:
     """Per-tick reward: closeness (coarse + fine), minus effort and thrashing, plus any bonus.
 
@@ -111,6 +122,8 @@ def reward(
         action: The policy action this tick, shape (5,), in [-1, 1].
         prev_action: The previous tick's action, shape (5,), in [-1, 1].
         weights: Which reward version to use (see REWARDS).
+        raw_action: The pre-tanh action, shape (5,), when the env squashes; the effort cost
+            applies to it instead of ``action``. None = no squashing.
 
     Returns:
         The reward for this tick.
@@ -132,7 +145,8 @@ def reward(
     mid += float(angle_weights @ (1.0 - np.tanh(angle_errors / weights.mid_angle_scale)))
 
     # Effort and thrashing.
-    effort = weights.action_cost * float(np.sum(np.square(action)))
+    effort_on = action if raw_action is None else raw_action
+    effort = weights.action_cost * float(np.sum(np.square(effort_on)))
     thrash = weights.action_rate_cost * float(np.sum(np.square(action - prev_action)))
     if weights.gate_action_rate:
         thrash *= 1.0 - np.tanh(distance / weights.mid_pos_scale)  # only near the target
@@ -160,6 +174,7 @@ class ReachEnv(gym.Env):
         reward: str = DEFAULT_REWARD,
         obs_layout: str = "base",
         action_mode: str = "relative",
+        squash: bool = False,
     ):
         """Create the environment.
 
@@ -168,15 +183,19 @@ class ReachEnv(gym.Env):
             reward: Name of the reward version (a key of REWARDS).
             obs_layout: Observation layout (see obs.OBS_LAYOUTS).
             action_mode: "relative" or "absolute" (see controllers.ACTION_MODES).
+            squash: Execute tanh(raw action), raw in [-RAW_ACTION_BOUND, RAW_ACTION_BOUND],
+                instead of the action clipped to [-1, 1].
         """
         self.reward_weights = REWARDS[reward]
         self.obs_layout = obs_layout
         self.action_mode = action_mode
+        self.squash = squash
         self._q_seen_before = None  # the joint reading the policy saw last tick (for velocity)
         self.sim = SimArm()
         self._scratch = SimArm()  # sampling teleports its arm; keep that away from self.sim
         self.obs_noise = obs_noise
-        self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(5,), dtype=np.float32)
+        bound = RAW_ACTION_BOUND if squash else 1.0
+        self.action_space = gym.spaces.Box(-bound, bound, shape=(5,), dtype=np.float32)
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(obs_dim(obs_layout),),
                                                 dtype=np.float32)
 
@@ -209,12 +228,13 @@ class ReachEnv(gym.Env):
         """Apply one action for one control tick.
 
         Args:
-            action: Shape (5,), in [-1, 1] (clipped if outside).
+            action: Shape (5,): in [-1, 1] (clipped if outside), or with squash=True a raw
+                action that gets squashed (see _executed_action).
 
         Returns:
             ``(observation, reward, terminated, truncated, info)``.
         """
-        a = np.clip(np.asarray(action, dtype=np.float32), -1.0, 1.0)
+        a, raw = self._executed_action(action)
         target = self.target
 
         # Act exactly like a controller: turn into a joint step, add it to the command, simulate.
@@ -224,7 +244,7 @@ class ReachEnv(gym.Env):
 
         # Score this tick.
         err = self.sim.kin.pose_error(self.sim.read_q(), target)
-        r = reward(err, target, a, self.prev_action, self.reward_weights)
+        r = reward(err, target, a, self.prev_action, self.reward_weights, raw)
         info = {
             "action_change": float(np.mean(np.abs(a - self.prev_action))),  # jitter metric
             "success": within_tolerance(err, target),
@@ -245,6 +265,25 @@ class ReachEnv(gym.Env):
         truncated = self.ticks >= EPISODE_TICKS  # time limit, not a failure: not "terminated"
 
         return self._observe(), r, False, truncated, info
+
+
+    def _executed_action(self, action: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
+        """The action the arm executes, and the raw (pre-tanh) one when squashing.
+
+        Args:
+            action: What the policy sent, shape (5,).
+
+        Returns:
+            ``(a, raw)``: a in [-1, 1], shape (5,); raw clipped to +/- RAW_ACTION_BOUND, or
+            None without squashing.
+        """
+        action = np.asarray(action, dtype=np.float32)
+
+        if not self.squash:
+            return np.clip(action, -1.0, 1.0), None
+
+        raw = np.clip(action, -RAW_ACTION_BOUND, RAW_ACTION_BOUND)
+        return np.tanh(raw), raw
 
 
     def _start_segment(self, previous: Target) -> None:

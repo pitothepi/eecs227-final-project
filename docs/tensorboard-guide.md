@@ -68,5 +68,11 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
   reward changes. The action means sit past ±1, where clipping makes every sample act the
   same, so neither σ nor the mean gets a learning signal. Confirm by probing raw (unclipped)
   outputs near the target; see the "Diagnosis after v4" entry in the training log.
+- **Log-prob blow-up with squashed actions** (v5a/v5b, gSDE + `squash_output`): healthy for
+  ~5M steps, then `approx_kl` climbs by orders of magnitude (0.2 → 7 → 1e3–1e9), `clip_fraction`
+  rises to 0.4+, and `ep_rew_mean` / `pos_err_mm` slide back toward random, while
+  `explained_variance` stays fine (the critic is OK; the actor's update maths broke). Cause:
+  pre-tanh means far past ~8, where atanh of a float32-saturated action is wrong. A KL in the
+  thousands is never real learning: stop the run.
 - **Early learning** looks like: `ep_rew` up fast, `explained_variance` past 0.5 within ~1M
   steps, `std` barely moving.

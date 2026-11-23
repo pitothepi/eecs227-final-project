@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from so101ik.controllers import (MAX_STEP, PolicyController, action_to_dq, make_controller,
-                                  step_limit)
+from so101ik.controllers import (MAX_STEP, RAW_ACTION_BOUND, PolicyController, action_to_dq,
+                                  make_controller, step_limit)
 from so101ik.env import ReachEnv
 from so101ik.kinematics import HOME_Q, Target
 from so101ik.obs import policy_obs
@@ -153,8 +153,9 @@ def test_absolute_action_is_fixed_radians_capped_by_speed():
 
 @pytest.fixture(scope="module")
 def tiny_sde(tmp_path_factory):
-    """Like tiny_trained, but with gSDE + tanh-squashed actions and "absolute" action units."""
-    venv = make_vec_env(n_workers=1, envs_per_worker=1, obs_layout="multi", action_mode="absolute")
+    """Like tiny_trained, but with gSDE, env-side tanh squashing and "absolute" action units."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1, obs_layout="multi", action_mode="absolute",
+                        squash=True)
     model = make_model(venv, sde=True, n_steps=512, batch_size=128, n_epochs=2)
     model.learn(total_timesteps=1024)
     path = tmp_path_factory.mktemp("policy") / "tiny_sde.npz"
@@ -162,31 +163,33 @@ def tiny_sde(tmp_path_factory):
     return model, venv, path
 
 
-def test_numpy_policy_matches_sb3_with_sde(tiny_sde):
-    """A gSDE export is tanh-squashed and "absolute", and still equals SB3's deterministic action."""
+def test_numpy_policy_matches_sb3_with_squash(tiny_sde):
+    """A squashing export runs tanh(SB3's deterministic raw action), i.e. what the env executed."""
     model, venv, path = tiny_sde
     policy = PolicyController(ReachEnv().sim.kin, path)
     assert policy.squash and policy.action_mode == "absolute"
 
-    env = ReachEnv(obs_layout="multi", action_mode="absolute")
+    env = ReachEnv(obs_layout="multi", action_mode="absolute", squash=True)
     obs, _ = env.reset(seed=0)
     rng = np.random.default_rng(0)
     for _ in range(50):
-        expected, _ = model.predict(venv.normalize_obs(obs), deterministic=True)
-        np.testing.assert_allclose(policy.act(obs), expected, atol=1e-5)
-        obs, *_ = env.step(rng.uniform(-1, 1, 5).astype(np.float32))
+        raw, _ = model.predict(venv.normalize_obs(obs), deterministic=True)  # clipped to +/-3 by SB3
+        np.testing.assert_allclose(policy.act(obs), np.tanh(raw), atol=1e-5)
+        obs, *_ = env.step(rng.uniform(-3, 3, 5).astype(np.float32))
 
 
-def test_env_and_controller_step_the_same_way(tiny_sde):
-    """In "absolute" mode the env moves q_cmd by exactly what PolicyController.step returns."""
-    _, _, path = tiny_sde
-    env = ReachEnv(obs_noise=0.0, obs_layout="multi", action_mode="absolute")
+def test_squashing_env_executes_tanh_of_raw_action():
+    """With squash=True the env bounds the raw action to +/-3, executes tanh of it (so q_cmd moves
+    by action_to_dq(tanh(raw))), and feeds tanh(raw) back as prev_action."""
+    env = ReachEnv(obs_noise=0.0, obs_layout="multi", action_mode="absolute", squash=True)
     env.reset(seed=3)
-    policy = PolicyController(env.sim.kin, path)
-    q, q_cmd, target = env.sim.read_q(), env.q_cmd.copy(), env.target
+    q_cmd, target = env.q_cmd.copy(), env.target
+    raw = np.array([2.0, -0.5, 0.1, 7.0, 0.0], dtype=np.float32)
 
-    dq = policy.step(q, q_cmd, target)
-    env.step(policy.prev_action)
+    env.step(raw)
 
-    np.testing.assert_allclose(env.q_cmd, np.clip(q_cmd + dq, env.sim.kin.q_lo, env.sim.kin.q_hi),
-                               atol=1e-7)
+    executed = np.tanh(np.clip(raw, -RAW_ACTION_BOUND, RAW_ACTION_BOUND))
+    expected = np.clip(q_cmd + action_to_dq(executed, target, "absolute"), env.sim.kin.q_lo,
+                       env.sim.kin.q_hi)
+    np.testing.assert_allclose(env.q_cmd, expected, atol=1e-6)
+    np.testing.assert_allclose(env.prev_action, executed, atol=1e-6)

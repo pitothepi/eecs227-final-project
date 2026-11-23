@@ -68,7 +68,10 @@ def parse_args() -> argparse.Namespace:
                    help="how actions become joint steps (see controllers.ACTION_MODES); "
                         "ignored when resuming")
     p.add_argument("--sde", action="store_true",
-                   help="gSDE exploration + tanh-squashed actions (see training.SDE_POLICY_KWARGS)")
+                   help="gSDE exploration (see training.SDE_POLICY_KWARGS)")
+    p.add_argument("--squash", action="store_true",
+                   help="env executes tanh(raw action), effort cost on raw (see controllers.RAW_ACTION_BOUND); "
+                        "ignored when resuming")
     p.add_argument("--resume", type=Path, default=None,
                    help="continue training a saved run (e.g. runs/v1); --steps are then *extra* steps")
 
@@ -86,13 +89,14 @@ def main() -> None:
     else:
         venv = make_vec_env(args.workers, args.envs_per_worker, seed=args.seed,
                             reward=args.reward or DEFAULT_REWARD, obs_layout=args.obs,
-                            action_mode=args.action_mode)
+                            action_mode=args.action_mode, squash=args.squash)
         model = make_model(venv, tensorboard_log=str(run_dir), device=args.device, sde=args.sde,
                            seed=args.seed)
 
     reward = venv.get_attr("reward_weights")[0]
     print(f"training on {model.device}, {venv.num_envs} envs, obs {venv.get_attr('obs_layout')[0]}, "
-          f"actions {venv.get_attr('action_mode')[0]}, gSDE {model.use_sde}, reward {reward}")
+          f"actions {venv.get_attr('action_mode')[0]}, squash {venv.get_attr('squash')[0]}, "
+          f"gSDE {model.use_sde}, reward {reward}", flush=True)
 
     # Callbacks: training-time averages every rollout, and a deterministic benchmark eval
     # every EVAL_EVERY steps (TensorBoard "eval/..." graphs).

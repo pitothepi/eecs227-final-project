@@ -80,14 +80,12 @@ PPO_KWARGS = {
 #: noise is theta @ features(state): the actor's last hidden layer (256 numbers) times a random
 #: matrix theta, redrawn once per rollout (n_steps ticks). So exploration is smooth in time and
 #: the arm can actually settle while exploring (white noise random-walks q_cmd).
-#:   squash_output: the action is tanh(mean + noise) instead of clip(mean + noise). A clipped
-#:       action is flat past +/-1 (every sample acts the same, so PPO gets no signal to shrink a
-#:       saturated mean); tanh keeps a slope. SB3 only allows it together with gSDE.
+#: SB3's own ``squash_output`` is deliberately *not* used: v5a/v5b diverged with it (see
+#: controllers.RAW_ACTION_BOUND). Squashing is done by the env instead (``squash=True``).
 #:   log_std_init: starting log of the std of theta's entries (SB3 zoo's usual -2). The action
 #:       noise is that std times the size of the feature vector, so it still starts sizeable.
 #:       Higher = more exploration at the start.
 SDE_POLICY_KWARGS = {
-    "squash_output": True,
     "log_std_init": -2.0,
 }
 
@@ -118,6 +116,7 @@ def make_vec_env(
     vecnorm_path: Path | None = None,
     obs_layout: str = "base",
     action_mode: str = "relative",
+    squash: bool = False,
 ) -> VecNormalize:
     """Create n_workers x envs_per_worker ReachEnvs, wrapped in VecMonitor and VecNormalize.
 
@@ -130,11 +129,13 @@ def make_vec_env(
         vecnorm_path: Saved normalization statistics to continue from (when resuming), or None.
         obs_layout: Observation layout for the environments (see obs.OBS_LAYOUTS).
         action_mode: How actions become joint steps (see controllers.ACTION_MODES).
+        squash: The env executes tanh(raw action) (see controllers.RAW_ACTION_BOUND).
 
     Returns:
         The normalized vectorized environment.
     """
-    env_fn = partial(ReachEnv, reward=reward, obs_layout=obs_layout, action_mode=action_mode)
+    env_fn = partial(ReachEnv, reward=reward, obs_layout=obs_layout, action_mode=action_mode,
+                     squash=squash)
     if n_workers == 1 and envs_per_worker == 1:
         venv = DummyVecEnv([env_fn])
     else:
@@ -165,8 +166,8 @@ def make_model(
         venv: The (normalized) training environment.
         tensorboard_log: Folder for TensorBoard logs, or None.
         device: Where the networks live and train: "cuda", "cpu", or "auto" (GPU if available).
-        sde: Use gSDE exploration with tanh-squashed actions (see SDE_POLICY_KWARGS) instead of
-            independent per-tick noise with clipped actions.
+        sde: Use gSDE exploration (see SDE_POLICY_KWARGS) instead of independent per-tick
+            noise.
         **overrides: Replace any of PPO_KWARGS (e.g. n_steps=512 for a quick test).
 
     Returns:
@@ -353,6 +354,7 @@ def save_run(model: PPO, venv: VecNormalize, run_dir: Path) -> None:
         "reward": reward,
         "obs_layout": venv.get_attr("obs_layout")[0],
         "action_mode": venv.get_attr("action_mode")[0],
+        "squash": bool(venv.get_attr("squash")[0]),
     }
     (run_dir / "config.json").write_text(json.dumps(config))
 
@@ -391,7 +393,8 @@ def resume_run(
     venv = make_vec_env(n_workers, envs_per_worker, seed=seed, reward=reward,
                         vecnorm_path=run_dir / "vecnorm.pkl",
                         obs_layout=config.get("obs_layout", "base"),
-                        action_mode=config.get("action_mode", "relative"))
+                        action_mode=config.get("action_mode", "relative"),
+                        squash=config.get("squash", False))
     model = PPO.load(run_dir / "model.zip", env=venv, device=device,
                      tensorboard_log=tensorboard_log)
 
@@ -403,7 +406,7 @@ def export_policy(model: PPO, venv: VecNormalize, path: Path) -> None:
 
     The actor is ``tanh(W0 x + b0) -> tanh(W1 . + b1) -> W2 . + b2`` (the action mean; at
     deployment we use the mean, not a random sample). Also saved: the observation layout, the
-    action mode, and whether the output is tanh-squashed (gSDE runs) or clipped.
+    action mode, and whether the env squashed actions (tanh of the raw action) or clipped them.
 
     Args:
         model: The trained PPO model.
@@ -429,6 +432,6 @@ def export_policy(model: PPO, venv: VecNormalize, path: Path) -> None:
         n_layers=np.array(len(layers)),
         obs_layout=np.array(venv.get_attr("obs_layout")[0]),
         action_mode=np.array(venv.get_attr("action_mode")[0]),
-        squash=np.array(bool(model.policy.squash_output)),
+        squash=np.array(bool(venv.get_attr("squash")[0])),
         **arrays,
     )

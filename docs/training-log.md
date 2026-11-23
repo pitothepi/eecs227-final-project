@@ -218,7 +218,21 @@ out-of-distribution):
 - **Reading the graphs:** with gSDE, `train/std` is the mean std of the noise *matrix* entries,
   not the action noise, so it isn't comparable with v1–v4. Use `env/action_change` (no longer
   ≈ 1.13σ when noise is smooth) and eval `flips_per_s` for jitter.
-- **Results:** (pending)
+- **Status:** **diverged**, stopped at ~11M.
+- **Results:** learned normally to ~5M (ep_rew −4500 → −1700, explained variance 0.75, KL
+  ~0.03), then from ~6M `approx_kl` exploded (0.2 → 7 → 5,000), clip fraction rose to 0.4 and
+  reward fell back to near-random (pos_err 140 → 310 mm). Eval never reached anything (0–2%).
+- **Diagnosis (shared with v5b):** the pre-tanh means ran away (median |μ| 2.3, 16% of steps
+  > 8, max 69): tanh is flat past ~3, so the ratchet from "Diagnosis after v4" came back.
+  Past ~8 it breaks SB3's maths: PPO stores only the squashed action and recovers the Gaussian
+  sample with atanh, but in float32 tanh(30) is exactly 1.0, clamped and inverted to ~8.3: a
+  point 20+ σ into the tail of N(30, σ). There a 0.1 nudge of the mean changes the
+  probability by ~e^8, so the PPO ratio and KL explode and those samples give garbage
+  gradients. A known weak spot of `squash_output` with PPO (the SB3 zoo uses gSDE with PPO
+  but without squashing).
+- **Next:** keep gSDE, but apply tanh in the environment (SB3 sees a plain Gaussian on a ±3
+  box and stores raw samples: exact log-probs), with the effort penalty on the pre-tanh value
+  so the mean is pulled back toward 0 (like SAC's original pre-tanh mean regularization).
 
 ## v5b: gSDE + tanh-squashed actions (speed-relative action units)
 
@@ -226,6 +240,34 @@ out-of-distribution):
 - **Goal:** ablation of v5a: how much of any improvement comes from gSDE + squashing alone?
 - **Changes vs v5a:** `--action-mode relative` (dq = a × speed × 0.1 rad, as v1–v4).
 - **Config:** as v5a.
+- **Status:** **diverged**, stopped at ~11M.
+- **Results:** same story as v5a, slightly later: best ~7.8M (ep_rew −1514, pos_err 140 mm),
+  then KL 0.08 → 0.8 → 33,000 → 1.4e9, reward collapsed. Pre-tanh means: median 2.0, 22% of
+  steps > 8, max 58. Same diagnosis as v5a. Neither run says anything about action units.
+
+## v6a: gSDE + env-side tanh (effort on the raw action) + fixed action units
+
+- **Date:** 2026-11-23.
+- **Goal:** v5's intent without its divergence: does a squashed action with a restoring
+  force against saturation stop the bang-bang?
+- **Changes vs v5a:** no SB3 `squash_output`. Instead `--squash`: SB3 samples a plain Gaussian
+  on a ±3 box (exact log-probs), the env executes tanh(raw), and the effort cost
+  (0.05 × Σ raw²) is charged on the *raw* action, so a saturated output costs more the further
+  out it sits (pulls the mean back unless being big pays). Rate penalty and `prev_action` use
+  the executed tanh action. `--sde` (gSDE, `log_std_init` −2), `--action-mode absolute`, reward
+  `v3_smooth`, observation `multi`.
+- **Config:** 8 workers × 16 envs, GPU, 40M steps, target_kl 0.02, side by side with v6b.
+- **Watch:** `approx_kl` must stay ~0.03 (v5 blew up from ~6M); eval `flips_per_s`, `held_pct`.
+- **Results:** (pending)
+
+## v6b: gSDE with the old clip (no squashing), fixed action units
+
+- **Date:** 2026-11-23.
+- **Goal:** ablation of v6a (user's question: gSDE without squashing?): is smooth exploration
+  alone enough, or is the tanh + raw-effort restoring force what matters? This is the SB3 zoo
+  setup (gSDE with PPO, actions clipped to ±1).
+- **Changes vs v6a:** no `--squash` (actions clipped to [−1, 1], effort on the clipped action).
+- **Config:** as v6a.
 - **Results:** (pending)
 
 ## Candidate ideas (not scheduled)
@@ -270,3 +312,10 @@ Things that cost time and are worth remembering.
   steps: 50 benchmark problems from home at full speed (`eval/reached_pct`, `held_pct`,
   `median_final_mm`, `flips_per_s`), plus one lap each of the level square and the overhead
   circle (`eval/*_rms_mm`, and pictures in TensorBoard's Images tab).
+
+- **Stopping a run: signal only the main process** (2026-11-23). `ps | grep "apps/train.py
+  ... --name v5a"` also matches the env worker processes: forked workers keep the parent's
+  command line. Sending SIGINT to all of them killed the workers, so the save's `get_attr`
+  failed (EOFError): `model.zip` and `vecnorm.pkl` were written, `config.json` and the
+  `policies/` export were not. Pick the process whose parent is `uv`, or signal only the
+  lowest PID.

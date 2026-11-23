@@ -133,6 +133,13 @@ ACTION_MODES = ("relative", "absolute")
 #: Largest joint step at full speed, radians per tick: the scale of an "absolute" action.
 MAX_STEP = MAX_JOINT_SPEED / CONTROL_HZ
 
+#: Bound on the raw (pre-tanh) action of a squashing policy (env ``squash=True``). SB3 samples a
+#: plain Gaussian, clips it to +/- this, and the env executes tanh(raw); tanh(3) = 0.995, so the
+#: full range stays reachable. Doing the tanh here instead of in SB3 (its ``squash_output``)
+#: keeps PPO's probabilities exact: SB3's version recovers the sample with atanh, which breaks
+#: once the mean saturates past ~8 (v5a/v5b diverged that way).
+RAW_ACTION_BOUND = 3.0
+
 
 def action_to_dq(action: np.ndarray, target: Target, mode: str) -> np.ndarray:
     """Turn a policy action into a joint step (training env and PolicyController share this).
@@ -314,8 +321,8 @@ class PolicyController:
         # Which observation layout it was trained with (older exports: the original "base").
         self.obs_layout = str(data["obs_layout"]) if "obs_layout" in data else "base"
 
-        # How actions become joint steps, and whether the output is tanh-squashed (gSDE runs)
-        # rather than clipped. Older exports: "relative" and clipped.
+        # How actions become joint steps, and whether the env squashed actions (tanh of the raw
+        # output) rather than clipping them. Older exports: "relative" and clipped.
         self.action_mode = str(data["action_mode"]) if "action_mode" in data else "relative"
         self.squash = bool(data["squash"]) if "squash" in data else False
 
@@ -345,10 +352,10 @@ class PolicyController:
         W, b = self.weights[-1]
         mean = W @ x + b
 
-        # Squashed policies (gSDE) were trained on tanh(mean + noise), so deploy tanh(mean);
-        # the others had their actions clipped to [-1, 1] by the environment.
+        # Do what the training env did with it: squash (tanh of the bounded raw output), or clip.
         if self.squash:
-            return np.tanh(mean).astype(np.float32)
+            raw = np.clip(mean, -RAW_ACTION_BOUND, RAW_ACTION_BOUND)
+            return np.tanh(raw).astype(np.float32)
 
         return np.clip(mean, -1.0, 1.0).astype(np.float32)
 
