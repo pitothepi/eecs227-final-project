@@ -302,3 +302,15 @@ def test_near_practice_adds_close_holds():
 
     assert close_holds(q_now) > 40          # ~30% of 200, plus the odd random one
     assert close_holds(None) < 15
+
+
+def test_near_target_falls_back_when_the_arm_is_somewhere_invalid():
+    """Regression (hung v7a): if the arm is far below the floor, no small nudge is valid; the
+    sampler must give up after MAX_NEAR_TRIES and return an ordinary valid target."""
+    sim = SimArm()
+    rng = np.random.default_rng(0)
+    below_floor = np.array([0.52, 1.52, 0.18, -0.01, -1.95])  # gripper ~20 cm under the floor
+
+    target = sample_near_target(sim, rng, below_floor)
+
+    assert target.pos[2] > 0.0

@@ -305,14 +305,19 @@ out-of-distribution):
   longer, from scratch, to be clean).
 - **Config:** 8 workers × 16 envs, GPU, 80M steps, target_kl 0.02, `--sde --squash
   --action-mode absolute`, reward `v3_smooth`, obs `multi`. Side by side with v7b.
+- **Relaunched** 2026-11-23 ~03:00 after the first launch hung for 55 min at 0 steps (see
+  Infrastructure notes: near-target sampler loop).
 - **Results:** (pending)
 
 ## v7b: v6a's exact setup, 80M (control)
 
 - **Date:** 2026-11-23 (overnight).
-- **Goal:** control for v7a, and for the user's question "is 40M just too short?": same as
-  v6a, trained from scratch for 80M.
-- **Changes vs v6a:** 80M steps instead of 40M.
+- **Goal:** control for v7a, and for the user's question "is 40M just too short?": v6a's
+  setup, 80M steps in total.
+- **Changes vs v6a:** none; trained further. First launched from scratch, but with the same
+  seed the simulation is deterministic and it reproduced v6a's numbers digit for digit, so
+  the first 40M were a pure replay. Relaunched as **v6a resumed for 40M more**
+  (`--resume runs/v6a --steps 40000000`, curves start at 40M): same result, ~50 min sooner.
 - **Config:** as v7a without `--near`.
 - **Results:** (pending)
 
@@ -365,3 +370,13 @@ Things that cost time and are worth remembering.
   failed (EOFError): `model.zip` and `vecnorm.pkl` were written, `config.json` and the
   `policies/` export were not. Pick the process whose parent is `uv`, or signal only the
   lowest PID.
+- **Near-target sampler hung a worker** (2026-11-23). `sample_near_target` re-drew nudges
+  until the pose was valid, with no limit. When the arm itself was somewhere invalid (pressed
+  into the floor under random early actions), no small nudge could ever pass, so one worker
+  spun at 100% CPU forever and the whole run waited on it: 55 min lost, 0 steps logged.
+  Symptom: no TensorBoard scalars, one worker at 100% and the rest idle. Fix: at most
+  `MAX_NEAR_TRIES` (50), then fall back to an ordinary target; regression test plus a
+  27k-step random-action stress test. Lesson: any rejection-sampling loop needs a cap.
+- **Same seed = same run.** Physics and sampling are deterministic per seed, so relaunching a
+  setup from scratch with the same seed replays it exactly. To extend a run, `--resume` it;
+  to get an independent repeat, change `--seed`.

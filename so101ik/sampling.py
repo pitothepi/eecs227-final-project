@@ -66,6 +66,11 @@ P_NEAR = 0.3
 #: scaled by a random fraction of this, so distances spread from ~0 to ~5 cm.
 NEAR_JOINT_NUDGE = 0.1
 
+#: Nudges tried before giving up on a near target. If the arm itself is in a bad spot (e.g.
+#: pressed into the floor), no small nudge is valid; without a limit the sampler looped forever
+#: (it hung v7a's first launch). More = fewer fallbacks to an ordinary far target.
+MAX_NEAR_TRIES = 50
+
 
 def sample_valid_q(sim: SimArm, rng: np.random.Generator) -> np.ndarray:
     """A random joint pose that is collision-free with the gripper above MIN_HEIGHT.
@@ -146,7 +151,9 @@ def sample_near_target(
 
     Nudges the current joints by a small random amount (re-drawing until the pose is valid)
     and takes that pose's gripper pose, so the target is always exactly reachable. Never
-    "mixed". Orientation weights are drawn as usual.
+    "mixed". Orientation weights are drawn as usual. If no nudge is valid within
+    MAX_NEAR_TRIES (the arm is somewhere awkward, e.g. against the floor), it returns an
+    ordinary random target instead.
 
     Args:
         sim: A scratch SimArm used for collision checking (it gets teleported).
@@ -159,13 +166,15 @@ def sample_near_target(
     """
     lo, hi = LIMIT_MARGIN * sim.kin.q_lo, LIMIT_MARGIN * sim.kin.q_hi
 
-    while True:
+    for _ in range(MAX_NEAR_TRIES):
         nudge = rng.uniform(-1.0, 1.0, size=5) * rng.uniform(0.0, NEAR_JOINT_NUDGE)
         q = np.clip(q_now + nudge, lo, hi)
         sim.reset(q)
 
         if not sim.in_collision() and sim.site_pos()[2] > MIN_HEIGHT:
             break
+    else:
+        q = sample_valid_q(sim, rng)  # nothing valid nearby: fall back to an ordinary target
 
     x = sim.kin.task(q)
     w_pitch, w_roll = rng.choice(WEIGHT_CHOICES, size=2, p=WEIGHT_PROBS)
