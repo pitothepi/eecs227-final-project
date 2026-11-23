@@ -35,9 +35,11 @@ from so101ik.controllers import RAW_ACTION_BOUND, PolicyController
 from so101ik.env import DEFAULT_REWARD, REWARDS, ReachEnv
 from so101ik.kinematics import HOME_Q
 from so101ik.loop import run_trace
+from so101ik.obs import error_indices
 from so101ik.plots import trace_figure
 from so101ik.sim import SimArm
 from so101ik.trajectories import DEFAULT_CENTER, DEFAULT_SIZE, SCENARIOS, circle, square
+from so101ik.zero_bias import ZeroBiasPolicy
 
 #: Parallel environments: N_WORKERS processes, each stepping ENVS_PER_WORKER environments per
 #: message (see batched_vec_env.py for why). Measured 2026-11-22 on this machine, end to end
@@ -162,6 +164,7 @@ def make_model(
     tensorboard_log: str | None = None,
     device: str = DEVICE,
     sde: bool = False,
+    zero_bias: bool = False,
     **overrides,
 ) -> PPO:
     """Create the PPO learner.
@@ -172,6 +175,8 @@ def make_model(
         device: Where the networks live and train: "cuda", "cpu", or "auto" (GPU if available).
         sde: Use gSDE exploration (see SDE_POLICY_KWARGS) instead of independent per-tick
             noise.
+        zero_bias: Use ``ZeroBiasPolicy`` (action mean exactly 0 at zero pose error; see
+            zero_bias.py). Train it with the ``ZeroErrorSync`` callback.
         **overrides: Replace any of PPO_KWARGS (e.g. n_steps=512 for a quick test).
 
     Returns:
@@ -179,13 +184,19 @@ def make_model(
     """
     kwargs = {**PPO_KWARGS, **overrides}
     policy_kwargs = {"net_arch": {"pi": NET_ARCH, "vf": NET_ARCH}}
+    policy = "MlpPolicy"
 
     if sde:
         kwargs["use_sde"] = True
         policy_kwargs.update(SDE_POLICY_KWARGS)
 
+    if zero_bias:
+        policy = ZeroBiasPolicy
+        layout = venv.get_attr("obs_layout")[0]
+        policy_kwargs["error_idx"] = error_indices(layout).tolist()
+
     return PPO(
-        "MlpPolicy",
+        policy,
         venv,
         policy_kwargs=policy_kwargs,
         tensorboard_log=tensorboard_log,
@@ -361,6 +372,7 @@ def save_run(model: PPO, venv: VecNormalize, run_dir: Path) -> None:
         "squash": bool(venv.get_attr("squash")[0]),
         "near": bool(venv.get_attr("near")[0]),
         "raw_bound": float(venv.get_attr("raw_bound")[0]),
+        "zero_bias": isinstance(model.policy, ZeroBiasPolicy),
     }
     (run_dir / "config.json").write_text(json.dumps(config))
 

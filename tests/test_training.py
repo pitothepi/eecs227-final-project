@@ -1,11 +1,14 @@
 """Tests for the training setup."""
 
+import json
+
 import numpy as np
 
 from so101ik.env import EPISODE_TICKS
 from so101ik.batched_vec_env import BatchedSubprocVecEnv
 from so101ik.env import REWARDS
 from so101ik.training import EvalLogger, make_model, make_vec_env, resume_run, save_run
+from so101ik.zero_bias import ZeroBiasPolicy, ZeroErrorSync
 
 
 def test_vec_env_reports_episode_returns():
@@ -104,5 +107,23 @@ def test_saved_run_remembers_action_mode(tmp_path):
     assert resumed_venv.get_attr("near") == [True]
     assert resumed_venv.get_attr("raw_bound") == [10.0]
     assert resumed.use_sde
+    venv.close()
+    resumed_venv.close()
+
+
+def test_saved_run_remembers_zero_bias(tmp_path):
+    """A zero-bias run's config says so, and resuming rebuilds a ZeroBiasPolicy with its buffers."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1, obs_layout="multi", squash=True)
+    model = make_model(venv, device="cpu", sde=True, zero_bias=True,
+                       n_steps=256, batch_size=64, n_epochs=1)
+    model.learn(total_timesteps=256, callback=ZeroErrorSync())
+    save_run(model, venv, tmp_path)
+
+    resumed, resumed_venv = resume_run(tmp_path, n_workers=1, envs_per_worker=1, device="cpu")
+
+    assert json.loads((tmp_path / "config.json").read_text())["zero_bias"] is True
+    assert isinstance(resumed.policy, ZeroBiasPolicy)
+    np.testing.assert_array_equal(resumed.policy.mlp_extractor.zero_error_obs.numpy(),
+                                  model.policy.mlp_extractor.zero_error_obs.numpy())
     venv.close()
     resumed_venv.close()

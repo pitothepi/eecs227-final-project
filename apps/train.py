@@ -45,6 +45,7 @@ from so101ik.training import (  # noqa: E402
     resume_run,
     save_run,
 )
+from so101ik.zero_bias import ZeroBiasPolicy, ZeroErrorSync  # noqa: E402
 
 #: Threads torch may use for the gradient updates. Measured: 4 -> 5,500 steps/s end to end,
 #: 12 -> 4,300 (our matrices are small, so coordinating more threads costs more than it saves).
@@ -78,6 +79,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--raw-bound", type=float, default=RAW_ACTION_BOUND,
                    help="bound on the raw (pre-tanh) action with --squash (see "
                         "controllers.RAW_ACTION_BOUND); ignored when resuming")
+    p.add_argument("--zero-bias", action="store_true",
+                   help="zero-bias policy: action exactly 0 at zero pose error (see "
+                        "so101ik/zero_bias.py); ignored when resuming")
     p.add_argument("--resume", type=Path, default=None,
                    help="continue training a saved run (e.g. runs/v1); --steps are then *extra* steps")
 
@@ -98,18 +102,20 @@ def main() -> None:
                             action_mode=args.action_mode, squash=args.squash, near=args.near,
                             raw_bound=args.raw_bound)
         model = make_model(venv, tensorboard_log=str(run_dir), device=args.device, sde=args.sde,
-                           seed=args.seed)
+                           zero_bias=args.zero_bias, seed=args.seed)
 
     reward = venv.get_attr("reward_weights")[0]
     print(f"training on {model.device}, {venv.num_envs} envs, obs {venv.get_attr('obs_layout')[0]}, "
           f"actions {venv.get_attr('action_mode')[0]}, squash {venv.get_attr('squash')[0]}, "
           f"near {venv.get_attr('near')[0]}, raw bound {venv.get_attr('raw_bound')[0]}, "
-          f"gSDE {model.use_sde}, reward {reward}", flush=True)
+          f"gSDE {model.use_sde}, zero-bias {isinstance(model.policy, ZeroBiasPolicy)}, "
+          f"reward {reward}", flush=True)
 
-    # Callbacks: training-time averages every rollout, and a deterministic benchmark eval
-    # every EVAL_EVERY steps (TensorBoard "eval/..." graphs).
+    # Callbacks: training-time averages every rollout, a deterministic benchmark eval every
+    # EVAL_EVERY steps (TensorBoard "eval/..." graphs), and, for a zero-bias policy, keeping its
+    # "zero error" input in step with the normalization (does nothing otherwise).
     run_dir.mkdir(parents=True, exist_ok=True)
-    callbacks = CallbackList([SuccessLogger(), EvalLogger(workdir=run_dir)])
+    callbacks = CallbackList([ZeroErrorSync(), SuccessLogger(), EvalLogger(workdir=run_dir)])
 
     try:
         model.learn(total_timesteps=args.steps, callback=callbacks, tb_log_name="ppo",
