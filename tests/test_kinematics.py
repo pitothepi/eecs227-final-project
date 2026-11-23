@@ -128,3 +128,12 @@ def test_limits_from_model(kin):
     assert kin.q_lo.shape == (5,) and kin.q_hi.shape == (5,)
     assert np.isclose(kin.q_hi[0], 1.9198621771937634)
     assert np.all(kin.q_lo < kin.q_hi)
+
+
+def test_target_rejects_speed_outside_range():
+    """Target.speed is a fraction of the max joint speed: 0 < speed <= 1, anything else is an error."""
+    Target(pos=np.zeros(3), speed=1.0)
+    Target(pos=np.zeros(3), speed=0.05)
+    for bad in (0.0, -0.5, 1.5, 2.0):
+        with pytest.raises(ValueError):
+            Target(pos=np.zeros(3), speed=bad)

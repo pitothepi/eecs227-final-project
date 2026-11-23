@@ -84,6 +84,11 @@ class Target:
     w_roll: float = 0.0
     speed: float = 1.0
 
+    def __post_init__(self):
+        """Reject a speed outside (0, 1]: it is a fraction of MAX_JOINT_SPEED, not a multiplier."""
+        if not 0.0 < self.speed <= 1.0:
+            raise ValueError(f"Target.speed must be in (0, 1], got {self.speed}")
+
 
 def wrap(angle):
     """Wrap an angle (or array of angles) into (-pi, pi].
