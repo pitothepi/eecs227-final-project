@@ -139,6 +139,11 @@ MAX_STEP = MAX_JOINT_SPEED / CONTROL_HZ
 #: keeps PPO's probabilities exact: SB3's version recovers the sample with atanh, which breaks
 #: once the mean saturates past ~8 (v5a/v5b diverged that way).
 RAW_ACTION_BOUND = 3.0
+#: (Default only; a run can choose its own with ``--raw-bound``, saved with the policy.) The
+#: bound is also where the raw-effort penalty stops seeing the output: SB3 clips before the env
+#: charges it, so a mean past the bound costs the same as one at it. v7a's pan and wrist roll
+#: means sat at 3-11 and flipped sign every tick. A wider bound (e.g. 10) keeps the penalty's
+#: slope over the range the means actually wander into.
 
 
 def action_to_dq(action: np.ndarray, target: Target, mode: str) -> np.ndarray:
@@ -325,6 +330,7 @@ class PolicyController:
         # output) rather than clipping them. Older exports: "relative" and clipped.
         self.action_mode = str(data["action_mode"]) if "action_mode" in data else "relative"
         self.squash = bool(data["squash"]) if "squash" in data else False
+        self.raw_bound = float(data["raw_bound"]) if "raw_bound" in data else RAW_ACTION_BOUND
 
         self.prev_action = np.zeros(5, dtype=np.float32)
         self.prev_q = None    # last measured joints (for the velocity input)
@@ -354,7 +360,7 @@ class PolicyController:
 
         # Do what the training env did with it: squash (tanh of the bounded raw output), or clip.
         if self.squash:
-            raw = np.clip(mean, -RAW_ACTION_BOUND, RAW_ACTION_BOUND)
+            raw = np.clip(mean, -self.raw_bound, self.raw_bound)
             return np.tanh(raw).astype(np.float32)
 
         return np.clip(mean, -1.0, 1.0).astype(np.float32)

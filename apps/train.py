@@ -30,7 +30,7 @@ from pathlib import Path  # noqa: E402
 import torch  # noqa: E402
 from stable_baselines3.common.callbacks import CallbackList  # noqa: E402
 
-from so101ik.controllers import ACTION_MODES  # noqa: E402
+from so101ik.controllers import ACTION_MODES, RAW_ACTION_BOUND  # noqa: E402
 from so101ik.env import DEFAULT_REWARD, REWARDS  # noqa: E402
 from so101ik.obs import OBS_LAYOUTS  # noqa: E402
 from so101ik.training import (  # noqa: E402
@@ -75,6 +75,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--near", action="store_true",
                    help="close-in practice: some hold targets a few cm from the arm (see "
                         "sampling.P_NEAR); ignored when resuming")
+    p.add_argument("--raw-bound", type=float, default=RAW_ACTION_BOUND,
+                   help="bound on the raw (pre-tanh) action with --squash (see "
+                        "controllers.RAW_ACTION_BOUND); ignored when resuming")
     p.add_argument("--resume", type=Path, default=None,
                    help="continue training a saved run (e.g. runs/v1); --steps are then *extra* steps")
 
@@ -92,14 +95,15 @@ def main() -> None:
     else:
         venv = make_vec_env(args.workers, args.envs_per_worker, seed=args.seed,
                             reward=args.reward or DEFAULT_REWARD, obs_layout=args.obs,
-                            action_mode=args.action_mode, squash=args.squash, near=args.near)
+                            action_mode=args.action_mode, squash=args.squash, near=args.near,
+                            raw_bound=args.raw_bound)
         model = make_model(venv, tensorboard_log=str(run_dir), device=args.device, sde=args.sde,
                            seed=args.seed)
 
     reward = venv.get_attr("reward_weights")[0]
     print(f"training on {model.device}, {venv.num_envs} envs, obs {venv.get_attr('obs_layout')[0]}, "
           f"actions {venv.get_attr('action_mode')[0]}, squash {venv.get_attr('squash')[0]}, "
-          f"near {venv.get_attr('near')[0]}, "
+          f"near {venv.get_attr('near')[0]}, raw bound {venv.get_attr('raw_bound')[0]}, "
           f"gSDE {model.use_sde}, reward {reward}", flush=True)
 
     # Callbacks: training-time averages every rollout, and a deterministic benchmark eval

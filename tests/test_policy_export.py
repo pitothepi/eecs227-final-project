@@ -193,3 +193,40 @@ def test_squashing_env_executes_tanh_of_raw_action():
                        env.sim.kin.q_hi)
     np.testing.assert_allclose(env.q_cmd, expected, atol=1e-6)
     np.testing.assert_allclose(env.prev_action, executed, atol=1e-6)
+
+
+def test_raw_bound_is_saved_and_used(tmp_path):
+    """A squashing run's raw bound is exported, and PolicyController clips to it (not to the
+    default), so the deployed action is exactly what the env executed."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1, obs_layout="multi", action_mode="absolute",
+                        squash=True, raw_bound=10.0)
+    assert venv.action_space.high[0] == 10.0
+    model = make_model(venv, sde=True, n_steps=256, batch_size=64, n_epochs=1)
+    model.learn(total_timesteps=256)
+    path = tmp_path / "wide.npz"
+    export_policy(model, venv, path)
+
+    policy = PolicyController(ReachEnv().sim.kin, path)
+    assert policy.raw_bound == 10.0
+
+    env = ReachEnv(obs_layout="multi", action_mode="absolute", squash=True, raw_bound=10.0)
+    obs, _ = env.reset(seed=0)
+    raw, _ = model.predict(venv.normalize_obs(obs), deterministic=True)
+    np.testing.assert_allclose(policy.act(obs), np.tanh(raw), atol=1e-5)
+    venv.close()
+
+
+def test_wider_raw_bound_keeps_effort_slope():
+    """With raw_bound 10, a raw output of 8 costs more effort than 3 (with bound 3 both clip to 3
+    and cost the same: the flat zone v7a's means wandered into)."""
+    rewards = {}
+    for bound in (3.0, 10.0):
+        for raw in (3.0, 8.0):
+            env = ReachEnv(obs_noise=0.0, obs_layout="multi", action_mode="absolute", squash=True,
+                           raw_bound=bound, reward="v3_smooth")
+            env.reset(seed=0)
+            _, r, *_ = env.step(np.array([raw, 0, 0, 0, 0], dtype=np.float32))
+            rewards[bound, raw] = r
+
+    assert np.isclose(rewards[3.0, 3.0], rewards[3.0, 8.0])
+    assert rewards[10.0, 8.0] < rewards[10.0, 3.0] - 2.0  # 0.05 * (64 - 9) = 2.75 more effort

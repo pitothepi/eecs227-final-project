@@ -92,7 +92,7 @@ def test_saved_run_remembers_action_mode(tmp_path):
     """save_run records action mode, squashing and near practice; resume_run rebuilds the envs
     with them."""
     venv = make_vec_env(n_workers=1, envs_per_worker=1, action_mode="absolute", squash=True,
-                        near=True)
+                        near=True, raw_bound=10.0)
     model = make_model(venv, device="cpu", sde=True, n_steps=256, batch_size=64, n_epochs=1)
     model.learn(total_timesteps=256)
     save_run(model, venv, tmp_path)
@@ -102,6 +102,7 @@ def test_saved_run_remembers_action_mode(tmp_path):
     assert resumed_venv.get_attr("action_mode") == ["absolute"]
     assert resumed_venv.get_attr("squash") == [True]
     assert resumed_venv.get_attr("near") == [True]
+    assert resumed_venv.get_attr("raw_bound") == [10.0]
     assert resumed.use_sde
     venv.close()
     resumed_venv.close()

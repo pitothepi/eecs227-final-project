@@ -13,7 +13,8 @@ reset between segments, so it learns to start from wherever it happens to be.
 **Each step:** the policy outputs an action ``a`` in [-1, 1]^5, turned into a joint step
 ``dq`` by ``controllers.action_to_dq`` (scaled by the speed limit, or in fixed radians capped by
 it, depending on ``action_mode``) and added to the commanded joints, exactly like the DLS
-controller. With ``squash=True`` the policy's raw output is first squashed: a = tanh(raw). The reward says how well it did on that tick (see ``reward``).
+controller. With ``squash=True`` the policy's raw output is first squashed: a = tanh(raw).
+The reward says how well it did on that tick (see ``reward``).
 
 Read next: ``apps/train.py``.
 """
@@ -176,6 +177,7 @@ class ReachEnv(gym.Env):
         action_mode: str = "relative",
         squash: bool = False,
         near: bool = False,
+        raw_bound: float = RAW_ACTION_BOUND,
     ):
         """Create the environment.
 
@@ -184,8 +186,8 @@ class ReachEnv(gym.Env):
             reward: Name of the reward version (a key of REWARDS).
             obs_layout: Observation layout (see obs.OBS_LAYOUTS).
             action_mode: "relative" or "absolute" (see controllers.ACTION_MODES).
-            squash: Execute tanh(raw action), raw in [-RAW_ACTION_BOUND, RAW_ACTION_BOUND],
-                instead of the action clipped to [-1, 1].
+            squash: Execute tanh(raw action), raw in [-raw_bound, raw_bound], instead of the
+                action clipped to [-1, 1].
             near: Make some hold segments "near" targets, a few cm from the arm (see
                 sampling.P_NEAR), for close-in practice.
         """
@@ -193,12 +195,13 @@ class ReachEnv(gym.Env):
         self.obs_layout = obs_layout
         self.action_mode = action_mode
         self.squash = squash
+        self.raw_bound = raw_bound  # only used when squashing (see controllers.RAW_ACTION_BOUND)
         self.near = near
         self._q_seen_before = None  # the joint reading the policy saw last tick (for velocity)
         self.sim = SimArm()
         self._scratch = SimArm()  # sampling teleports its arm; keep that away from self.sim
         self.obs_noise = obs_noise
-        bound = RAW_ACTION_BOUND if squash else 1.0
+        bound = raw_bound if squash else 1.0
         self.action_space = gym.spaces.Box(-bound, bound, shape=(5,), dtype=np.float32)
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(obs_dim(obs_layout),),
                                                 dtype=np.float32)
@@ -278,15 +281,15 @@ class ReachEnv(gym.Env):
             action: What the policy sent, shape (5,).
 
         Returns:
-            ``(a, raw)``: a in [-1, 1], shape (5,); raw clipped to +/- RAW_ACTION_BOUND, or
-            None without squashing.
+            ``(a, raw)``: a in [-1, 1], shape (5,); raw clipped to +/- raw_bound, or None
+            without squashing.
         """
         action = np.asarray(action, dtype=np.float32)
 
         if not self.squash:
             return np.clip(action, -1.0, 1.0), None
 
-        raw = np.clip(action, -RAW_ACTION_BOUND, RAW_ACTION_BOUND)
+        raw = np.clip(action, -self.raw_bound, self.raw_bound)
         return np.tanh(raw), raw
 
 

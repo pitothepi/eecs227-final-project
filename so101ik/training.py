@@ -31,7 +31,7 @@ from stable_baselines3.common.vec_env import DummyVecEnv, VecMonitor, VecNormali
 
 from so101ik.batched_vec_env import BatchedSubprocVecEnv
 from so101ik.benchmark import load_benchmark, run_episode
-from so101ik.controllers import PolicyController
+from so101ik.controllers import RAW_ACTION_BOUND, PolicyController
 from so101ik.env import DEFAULT_REWARD, REWARDS, ReachEnv
 from so101ik.kinematics import HOME_Q
 from so101ik.loop import run_trace
@@ -118,6 +118,7 @@ def make_vec_env(
     action_mode: str = "relative",
     squash: bool = False,
     near: bool = False,
+    raw_bound: float = RAW_ACTION_BOUND,
 ) -> VecNormalize:
     """Create n_workers x envs_per_worker ReachEnvs, wrapped in VecMonitor and VecNormalize.
 
@@ -132,12 +133,13 @@ def make_vec_env(
         action_mode: How actions become joint steps (see controllers.ACTION_MODES).
         squash: The env executes tanh(raw action) (see controllers.RAW_ACTION_BOUND).
         near: Some hold targets are placed a few cm from the arm (see sampling.P_NEAR).
+        raw_bound: Bound on the raw action when squashing (see controllers.RAW_ACTION_BOUND).
 
     Returns:
         The normalized vectorized environment.
     """
     env_fn = partial(ReachEnv, reward=reward, obs_layout=obs_layout, action_mode=action_mode,
-                     squash=squash, near=near)
+                     squash=squash, near=near, raw_bound=raw_bound)
     if n_workers == 1 and envs_per_worker == 1:
         venv = DummyVecEnv([env_fn])
     else:
@@ -358,6 +360,7 @@ def save_run(model: PPO, venv: VecNormalize, run_dir: Path) -> None:
         "action_mode": venv.get_attr("action_mode")[0],
         "squash": bool(venv.get_attr("squash")[0]),
         "near": bool(venv.get_attr("near")[0]),
+        "raw_bound": float(venv.get_attr("raw_bound")[0]),
     }
     (run_dir / "config.json").write_text(json.dumps(config))
 
@@ -398,7 +401,8 @@ def resume_run(
                         obs_layout=config.get("obs_layout", "base"),
                         action_mode=config.get("action_mode", "relative"),
                         squash=config.get("squash", False),
-                        near=config.get("near", False))
+                        near=config.get("near", False),
+                        raw_bound=config.get("raw_bound", RAW_ACTION_BOUND))
     model = PPO.load(run_dir / "model.zip", env=venv, device=device,
                      tensorboard_log=tensorboard_log)
 
@@ -437,5 +441,6 @@ def export_policy(model: PPO, venv: VecNormalize, path: Path) -> None:
         obs_layout=np.array(venv.get_attr("obs_layout")[0]),
         action_mode=np.array(venv.get_attr("action_mode")[0]),
         squash=np.array(bool(venv.get_attr("squash")[0])),
+        raw_bound=np.array(float(venv.get_attr("raw_bound")[0])),
         **arrays,
     )

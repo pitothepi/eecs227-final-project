@@ -319,6 +319,29 @@ out-of-distribution):
   the first 40M were a pure replay. Relaunched as **v6a resumed for 40M more**
   (`--resume runs/v6a --steps 40000000`, curves start at 40M): same result, ~50 min sooner.
 - **Config:** as v7a without `--near`.
+- **Status:** stopped at 66M (question answered).
+- **Results (40M → 66M):** no improvement. Eval reached 4–22% (noisy, no trend), held 0%,
+  median final 34–49 mm, flips 10–15/s; approach curve at 64M: 59 mm at 0.5 s, 37 at 1 s,
+  then 38–44 mm to the end. gSDE std 0.034 → 0.021, action_change ~0.21 flat.
+- **Observations:** v6a's setup has plateaued; **training longer is not the fix.** The output
+  bias at the target is still ~14 mm/tick (sideways 13.9 × 1 mm).
+
+## v8: v7a + wider raw bound (10) — branch `experiments`
+
+- **Date:** 2026-11-23 (overnight, run autonomously).
+- **Goal:** restore the restoring force. Mid-run probe of v7a (26M) on a simple 1 cm hold:
+  the raw pan output flips sign every tick at magnitude 3–11, wrist roll at ±5, from the very
+  first tick; at episode ends pan and roll are pinned at ±99.5 mrad (tanh(3) × 0.1) with ~100%
+  sign flips, and the bias at the target is ~25 mm/tick. Cause: SB3 clips the raw action to
+  the ±3 action-space bound *before* the env charges the raw-effort penalty, so any mean past
+  3 costs the same as 3: the flat zone is back, just moved out to ±3.
+- **Changes vs v7a:** `--raw-bound 10`: the action space is ±10, so the effort penalty
+  0.05 × raw² keeps rising up to 5/tick per joint (raw 8 costs 2.75 more than raw 3; with
+  bound 3 they cost the same). Exported policies now save their bound (older ones default
+  to 3).
+- **Config:** as v7a (`--sde --squash --near --action-mode absolute`, reward `v3_smooth`,
+  obs `multi`), 8 × 16 envs, up to 80M, side by side with v7a (clean A/B: only the bound
+  differs).
 - **Results:** (pending)
 
 ## Candidate ideas (not scheduled)
