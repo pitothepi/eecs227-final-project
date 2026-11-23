@@ -36,6 +36,7 @@ The joint angles the policy sees carry ±0.005 rad uniform noise (`env.OBS_NOISE
 | `fine` | 28 | `base` + `tanh(pos error / 1 cm)` (3) + `tanh(angle error / 0.05 rad)` (2) |
 | `fine_vel` | 33 | `fine` + joint velocity `(q − q_prev) × 30` (5, rad/s) |
 | `multi` | 33 | `fine` + `tanh(pos error / 8 cm)` (3) + `tanh(angle error / 0.25 rad)` (2) |
+| `multi_w` | 33 | `multi`, but the pitch/roll errors (raw and both tanh views) are multiplied by w_pitch / w_roll, so an angle the target doesn't care about reads 0 (v12 on) |
 
 ### Reward versions (`env.py`)
 
@@ -106,6 +107,7 @@ per-tick noise; "gSDE" = state-dependent noise redrawn once per rollout (log_std
 | v10 | MLP | v3_smooth | multi | expo | gSDE | env tanh | yes | 10 | 0.02 | 80M |
 | v7a_rerun | MLP | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M |
 | v11 | zero-bias | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | (running) |
+| v12 | zero-bias | v3_smooth | multi_w | absolute | gSDE | env tanh | yes | 3 | 0.02 | (queued after v11) |
 
 ---
 
@@ -546,6 +548,27 @@ out-of-distribution):
   difference of two forward passes may start out tiny, so early actions are small), tracking
   lag on the moving shapes (no error, no motion, as with DLS), or instability if the learned
   gain gets too high for the servo lag (oscillation around the target rather than parking).
+- **Results:** (pending)
+
+## v12: v11 + weighted angle errors in the observation (`multi_w`) — branch `experiments`
+
+- **Date:** 2026-11-23 (queued to start when v11 ends; not enough memory to run both).
+- **Goal:** make v11's guarantee cover the targets it currently misses. v11 is exactly still
+  only when *all five* error entries are zero, but the tilt errors are fed unweighted. On a
+  target with tilt weight 0 or 0.1 the arm can be on the position at another tilt; those
+  entries then aren't zero and the network has to *learn* to ignore them, the same kind of
+  learned cancellation that failed before. That's ~3 in 4 benchmark targets (only 52 of 240
+  have both weights 1). Spotted by a side agent's review.
+- **Check before launching (v11 @ 10M, 240 problems from home):** no gap yet between
+  full-weight (40 mm) and position-only (39 mm) targets; v11 doesn't get close enough
+  anywhere for the guarantee to bind. So the test is whether `held` > 0 appears only on
+  full-weight targets in v11 but on all kinds in v12.
+- **Changes vs v11:** `--obs multi_w`: pitch/roll errors (raw, 5 cm and 8 cm tanh views)
+  multiplied by their weights. Weight 0 → tilt invisible, exactly still once the position
+  matches; weight 0.1 → still only at the exact tilt, so it keeps easing toward it (as DLS
+  does). Mixed targets still can't reach zero error (also true of DLS).
+- **Config:** as v11 (`--reward v3_smooth --sde --squash --near --action-mode absolute
+  --zero-bias`, raw bound 3, 8 × 16 envs, GPU, 80M, seed 0) with `--obs multi_w`.
 - **Results:** (pending)
 
 ## Candidate ideas (not scheduled)
