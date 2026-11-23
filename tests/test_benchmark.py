@@ -5,6 +5,7 @@ import numpy as np
 from so101ik.benchmark import (
     BENCHMARK_PATH,
     EPISODE_TICKS,
+    flips_per_second,
     load_benchmark,
     make_benchmark,
     run_episode,
@@ -16,7 +17,7 @@ from so101ik.sim import SimArm
 
 ROW_FIELDS = (
     "id", "controller", "speed", "preset", "mixed", "reached", "held", "time_to_reach_s",
-    "final_pos_mm", "final_pitch_deg", "final_roll_deg", "path_len_rad", "step_us",
+    "final_pos_mm", "final_pitch_deg", "final_roll_deg", "path_len_rad", "step_us", "flips_per_s",
 )
 
 
@@ -106,3 +107,24 @@ def test_row_records_start_kind():
     for start in ("random", "home"):
         row = run_episode(sim, DLSController(sim.kin), problem, speed=1.0, problem_id=0, start=start)
         assert row["start"] == start
+
+
+def test_flips_per_second_counts_direction_changes():
+    """A command that reverses every tick flips ~30 times/s; a steady or still command doesn't."""
+    ticks = 31  # 30 steps = 1 s at 30 Hz
+    zigzag = np.zeros((ticks, 5))
+    zigzag[:, 0] = 0.01 * (np.arange(ticks) % 2)          # joint 0 goes up, down, up, ...
+    steady = np.outer(np.arange(ticks), np.full(5, 0.01))  # every joint moves one way
+    still = np.zeros((ticks, 5))
+
+    assert np.isclose(flips_per_second(zigzag), 29 / 5)    # 29 reversals on 1 of 5 joints, per s
+    assert flips_per_second(steady) == 0.0
+    assert flips_per_second(still) == 0.0
+
+
+def test_dls_barely_flips_when_holding():
+    """Tuned DLS holding a reachable target from home settles: well under 1 flip per second."""
+    sim = SimArm()
+    problem = make_benchmark(1, seed=8)[0]
+    row = run_episode(sim, DLSController(sim.kin), problem, speed=1.0, problem_id=0, start="home")
+    assert row["held"] and row["flips_per_s"] < 1.0

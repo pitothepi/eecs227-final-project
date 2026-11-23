@@ -5,7 +5,7 @@ import numpy as np
 from so101ik.env import EPISODE_TICKS
 from so101ik.batched_vec_env import BatchedSubprocVecEnv
 from so101ik.env import REWARDS
-from so101ik.training import make_model, make_vec_env, resume_run, save_run
+from so101ik.training import EvalLogger, make_model, make_vec_env, resume_run, save_run
 
 
 def test_vec_env_reports_episode_returns():
@@ -60,3 +60,17 @@ def test_resume_continues_where_it_left_off(tmp_path):
         np.testing.assert_array_equal(p_old.detach().numpy(), p_new.detach().numpy())
     venv.close()
     resumed_venv.close()
+
+
+def test_eval_logger_evaluates_periodically(tmp_path):
+    """EvalLogger runs the deterministic benchmark subset during training and keeps its results."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1)
+    model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=1)
+    evaluator = EvalLogger(every_steps=256, n_problems=2, workdir=tmp_path)
+
+    model.learn(total_timesteps=768, callback=evaluator)
+
+    assert evaluator.n_evals >= 2
+    for key in ("reached_pct", "held_pct", "median_final_mm", "flips_per_s"):
+        assert key in evaluator.last_results
+    venv.close()

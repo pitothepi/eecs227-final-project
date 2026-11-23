@@ -29,7 +29,10 @@ from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.vec_env import DummyVecEnv, VecMonitor, VecNormalize
 
 from so101ik.batched_vec_env import BatchedSubprocVecEnv
+from so101ik.benchmark import load_benchmark, run_episode
+from so101ik.controllers import PolicyController
 from so101ik.env import DEFAULT_REWARD, REWARDS, ReachEnv
+from so101ik.sim import SimArm
 
 #: Parallel environments: N_WORKERS processes, each stepping ENVS_PER_WORKER environments per
 #: message (see batched_vec_env.py for why). Measured 2026-11-22 on this machine, end to end
@@ -66,6 +69,17 @@ PPO_KWARGS = {
 #: Where the networks train. "auto" = the GPU if torch can see one, else the CPU. Only the
 #: gradient updates benefit: the physics always runs on the CPU workers.
 DEVICE = "auto"
+
+# SB3 warns that PPO with a small MLP is usually faster on the CPU. Not here: with 256 batched
+# envs we measured 12,400 steps/s with GPU updates vs 5,300 on the CPU.
+warnings.filterwarnings("ignore", message="You are trying to run PPO on the GPU")
+
+#: How often to evaluate the policy during training (EvalLogger), environment steps.
+EVAL_EVERY = 2_000_000
+
+#: Benchmark problems per evaluation (the first N of the committed reach benchmark). More = less
+#: noisy eval curves, but each evaluation takes longer (~0.1 s per problem).
+EVAL_PROBLEMS = 50
 
 #: Observations are clipped to +/- this many standard deviations after normalizing.
 CLIP_OBS = 10.0
@@ -125,10 +139,6 @@ def make_model(
     """
     kwargs = {**PPO_KWARGS, **overrides}
 
-    # SB3 warns that PPO with a small MLP is usually faster on the CPU. Not here: with 256
-    # batched envs we measured 12,400 steps/s on the GPU vs 5,300 on the CPU.
-    warnings.filterwarnings("ignore", message="You are trying to run PPO on the GPU")
-
     return PPO(
         "MlpPolicy",
         venv,
@@ -162,6 +172,92 @@ class SuccessLogger(BaseCallback):
         self.logger.record("env/pos_err_mm", 1000 * float(np.mean(self._pos_err)))
         self.logger.record("env/action_change", float(np.mean(self._action_change)))
 
+
+
+class EvalLogger(BaseCallback):
+    """Every so often, test the current policy the way it will be deployed, and log the results.
+
+    The training curves average over noisy, partly impossible training targets, with
+    exploration noise switched on. This evaluation instead runs the *deterministic* policy
+    (through the same numpy PolicyController the real arm uses) on the first few problems of
+    the fixed reach benchmark, from the home pose. TensorBoard gets ``eval/reached_pct``,
+    ``eval/held_pct``, ``eval/median_final_mm`` and ``eval/flips_per_s`` (thrashing).
+    """
+
+    def __init__(
+        self,
+        every_steps: int = EVAL_EVERY,
+        n_problems: int = EVAL_PROBLEMS,
+        workdir: Path = Path("runs"),
+        start: str = "home",
+        speed: float = 1.0,
+    ):
+        """Set up the evaluator.
+
+        Args:
+            every_steps: Evaluate whenever this many more environment steps have passed.
+            n_problems: How many benchmark problems to run each time.
+            workdir: Folder for the temporary exported policy (eval_policy.npz).
+            start: "home" or "random" start poses (see benchmark.START_POSES).
+            speed: Target.speed for the episodes.
+        """
+        super().__init__()
+        self.every_steps = every_steps
+        self.problems = load_benchmark()[:n_problems]
+        self.policy_path = Path(workdir) / "eval_policy.npz"
+        self.start = start
+        self.speed = speed
+
+        self.n_evals = 0
+        self.last_results: dict = {}
+        self._next_eval = every_steps
+        self._sim = None
+
+
+    def _on_step(self) -> bool:
+        if self.num_timesteps >= self._next_eval:
+            self._next_eval += self.every_steps
+            self.evaluate()
+
+        return True
+
+
+    def _on_training_end(self) -> None:
+        self.evaluate()
+        self.logger.dump(self.num_timesteps)  # nothing else will write these final values
+
+
+    def evaluate(self) -> dict:
+        """Run the benchmark subset with the current policy and log the summary.
+
+        Returns:
+            The summary: reached_pct, held_pct, median_final_mm, flips_per_s.
+        """
+        if self._sim is None:
+            self._sim = SimArm()
+
+        # Export exactly what deployment would use, and run it through the numpy controller.
+        export_policy(self.model, self.model.get_env(), self.policy_path)
+        policy = PolicyController(self._sim.kin, self.policy_path)
+
+        rows = [run_episode(self._sim, policy, problem, self.speed, i, self.start)
+                for i, problem in enumerate(self.problems)]
+
+        results = {
+            "reached_pct": 100 * float(np.mean([row["reached"] for row in rows])),
+            "held_pct": 100 * float(np.mean([row["held"] for row in rows])),
+            "median_final_mm": float(np.median([row["final_pos_mm"] for row in rows])),
+            "flips_per_s": float(np.median([row["flips_per_s"] for row in rows])),
+        }
+        for key, value in results.items():
+            self.logger.record(f"eval/{key}", value)
+
+        self.n_evals += 1
+        self.last_results = results
+        print(f"[eval @ {self.num_timesteps:,} steps] " +
+              ", ".join(f"{k} {v:.1f}" for k, v in results.items()))
+
+        return results
 
 def save_run(model: PPO, venv: VecNormalize, run_dir: Path) -> None:
     """Save everything needed to resume or deploy a run: model, normalization, reward version.

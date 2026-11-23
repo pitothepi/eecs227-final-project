@@ -11,6 +11,8 @@ for EPISODE_TICKS, and scores it:
 * **held**: within tolerance for every one of the last HOLD_TICKS ticks.
 * **final errors**: mean over the last HOLD_TICKS ticks.
 * **time to reach**, **joint path length** (total joint travel), **compute time per step**.
+* **flips per second**: how often the commanded joints reverse direction in the last second,
+  averaged over joints. A controller that settles scores ~0; one that thrashes scores high.
 
 Each problem can start from its own random pose (``start="random"``, sometimes awkward) or from
 HOME_Q (``start="home"``). Random starts expose joint-limit traps; home starts measure precision.
@@ -39,6 +41,10 @@ EPISODE_TICKS = 8 * CONTROL_HZ
 
 #: Ticks at the end of an episode used for "held" and the final errors (1 s).
 HOLD_TICKS = CONTROL_HZ
+
+#: Joint steps smaller than this (radians) count as "not moving" when counting direction flips,
+#: so numerical dust doesn't register as jitter.
+FLIP_DEADBAND = 1e-5
 
 
 @dataclass
@@ -124,6 +130,31 @@ def weight_preset(target: Target) -> str:
     return "partial"
 
 
+def flips_per_second(q_cmd: np.ndarray) -> float:
+    """How often the commanded joints reverse direction: the jitter metric.
+
+    A reversal is a joint step whose sign is opposite to the previous step's (steps smaller
+    than FLIP_DEADBAND count as no motion and never form a reversal).
+
+    Args:
+        q_cmd: Commanded joint angles over time, shape (T, 5), radians, one row per tick.
+
+    Returns:
+        Reversals per joint per second (averaged over the 5 joints).
+    """
+    steps = np.diff(q_cmd, axis=0)                          # (T-1, 5)
+    direction = np.sign(steps) * (np.abs(steps) > FLIP_DEADBAND)
+
+    # A flip: both steps moving, in opposite directions.
+    moving_both = (direction[1:] != 0) & (direction[:-1] != 0)
+    flips = moving_both & (direction[1:] != direction[:-1])
+
+    duration_s = len(steps) / CONTROL_HZ
+    flips_per_joint = flips.sum(axis=0)                     # (5,)
+
+    return float(flips_per_joint.mean() / duration_s)
+
+
 def run_episode(
     sim: SimArm,
     controller: Controller,
@@ -159,6 +190,7 @@ def run_episode(
     err = np.array([row["err"] for row in rows])
     ok = np.array([within_tolerance(e, target) for e in err])
     q = np.array([q_start] + [row["q"] for row in rows])
+    q_cmd = np.array([row["q_cmd"] for row in rows])
     final = np.abs(err[-HOLD_TICKS:]).mean(axis=0)
 
     return {
@@ -176,4 +208,5 @@ def run_episode(
         "final_roll_deg": float(np.rad2deg(final[4])),
         "path_len_rad": float(np.abs(np.diff(q, axis=0)).sum()),
         "step_us": float(np.mean([row["step_us"] for row in rows])),
+        "flips_per_s": flips_per_second(q_cmd[-(HOLD_TICKS + 1):]),
     }

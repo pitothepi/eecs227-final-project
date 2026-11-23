@@ -28,11 +28,13 @@ import argparse  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 import torch  # noqa: E402
+from stable_baselines3.common.callbacks import CallbackList  # noqa: E402
 
 from so101ik.env import DEFAULT_REWARD, REWARDS  # noqa: E402
 from so101ik.training import (  # noqa: E402
     DEVICE,
     ENVS_PER_WORKER,
+    EvalLogger,
     N_WORKERS,
     SuccessLogger,
     export_policy,
@@ -80,8 +82,13 @@ def main() -> None:
     reward = venv.get_attr("reward_weights")[0]
     print(f"training on {model.device}, {venv.num_envs} envs, reward {reward}")
 
+    # Callbacks: training-time averages every rollout, and a deterministic benchmark eval
+    # every EVAL_EVERY steps (TensorBoard "eval/..." graphs).
+    run_dir.mkdir(parents=True, exist_ok=True)
+    callbacks = CallbackList([SuccessLogger(), EvalLogger(workdir=run_dir)])
+
     try:
-        model.learn(total_timesteps=args.steps, callback=SuccessLogger(), tb_log_name="ppo",
+        model.learn(total_timesteps=args.steps, callback=callbacks, tb_log_name="ppo",
                     reset_num_timesteps=args.resume is None)
     except KeyboardInterrupt:
         print("\nstopped early; saving what we have")

@@ -129,7 +129,8 @@ def write_csv(rows: list[dict], path: Path) -> None:
 
 def print_summary(rows: list[dict]) -> None:
     """Success rates and median errors, split by weighting and by mixed/unmixed targets."""
-    print(f"{'group':22s} {'n':>4s} {'reached':>8s} {'held':>6s} {'pos mm':>7s} {'t_reach s':>9s}")
+    print(f"{'group':22s} {'n':>4s} {'reached':>8s} {'held':>6s} {'pos mm':>7s} {'t_reach s':>9s} "
+          f"{'flips/s':>7s}")
     groups = [("all", lambda r: True)]
 
     for preset in ("position", "partial", "full"):
@@ -147,7 +148,8 @@ def print_summary(rows: list[dict]) -> None:
         print(f"{name:22s} {len(sel):4d} {100 * np.mean([r['reached'] for r in sel]):7.1f}% "
               f"{100 * np.mean([r['held'] for r in sel]):5.1f}% "
               f"{np.median([r['final_pos_mm'] for r in sel]):7.1f} "
-              f"{np.median(times) if times else float('nan'):9.2f}")
+              f"{np.median(times) if times else float('nan'):9.2f} "
+              f"{np.median([r['flips_per_s'] for r in sel]):7.2f}")
 
 
 def main() -> None:
