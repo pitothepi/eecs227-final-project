@@ -310,3 +310,24 @@ def test_older_exports_are_not_zero_bias(tiny_sde):
     """Exports without the zero_bias key load as plain policies."""
     _, _, path = tiny_sde
     assert PolicyController(ReachEnv().sim.kin, path).zero_bias is False
+
+
+def test_zero_bias_multi_w_holds_still_at_any_tilt_on_position_only_targets(tmp_path):
+    """With weighted angle errors, a zero-bias policy is exactly still once the position matches,
+    whatever the tilt, when the target doesn't weight the tilt (v12's reason to exist)."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1, obs_layout="multi_w",
+                        action_mode="absolute", squash=True)
+    model = make_model(venv, device="cpu", sde=True, zero_bias=True,
+                       n_steps=256, batch_size=64, n_epochs=1)
+    model.learn(total_timesteps=256, callback=ZeroErrorSync())
+    export_policy(model, venv, tmp_path / "w.npz")
+    venv.close()
+
+    policy = PolicyController(ReachEnv().sim.kin, tmp_path / "w.npz")
+    pos, _ = policy.kin.fk(HOME_Q)
+    position_only = Target(pos=pos, pitch=1.0, roll=1.0, w_pitch=0.0, w_roll=0.0)
+    tilt_matters = Target(pos=pos, pitch=1.0, roll=1.0, w_pitch=1.0, w_roll=0.0)
+
+    policy.reset()
+    np.testing.assert_array_equal(policy.step(HOME_Q, HOME_Q, position_only), np.zeros(5))
+    assert np.max(np.abs(policy.step(HOME_Q, HOME_Q, tilt_matters))) > 0

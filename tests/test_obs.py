@@ -4,7 +4,8 @@ import numpy as np
 
 from so101ik.arm import CONTROL_HZ
 from so101ik.kinematics import HOME_Q, Kinematics, Target
-from so101ik.obs import FINE_POS_SCALE, MID_POS_SCALE, OBS_LAYOUTS, error_indices, obs_dim, policy_obs
+from so101ik.obs import (FINE_ANGLE_SCALE, FINE_POS_SCALE, MID_POS_SCALE, OBS_LAYOUTS, error_indices,
+                         obs_dim, policy_obs)
 
 KIN = Kinematics()
 ZERO = np.zeros(5)
@@ -90,3 +91,34 @@ def test_error_entries_are_zero_at_the_target():
 
         np.testing.assert_allclose(at_target[idx], 0.0, atol=1e-6)
         assert np.all(np.abs(elsewhere[idx]) > 0)
+
+
+def test_multi_w_weights_the_angle_errors():
+    """multi_w feeds weight x angle error (raw and tanh views); position entries match multi."""
+    target = Target(pos=np.array([0.2, 0.05, 0.2]), pitch=0.3, roll=-0.4, w_pitch=0.0, w_roll=0.1)
+    multi = policy_obs(KIN, HOME_Q, HOME_Q, target, ZERO, HOME_Q, "multi")
+    weighted = policy_obs(KIN, HOME_Q, HOME_Q, target, ZERO, HOME_Q, "multi_w")
+    roll_error = KIN.pose_error(HOME_Q, target)[4]
+
+    position = [10, 11, 12, 23, 24, 25, 28, 29, 30]
+    np.testing.assert_allclose(weighted[position], multi[position])
+    np.testing.assert_allclose(weighted[[13, 26, 31]], 0.0)          # pitch: weight 0
+    assert np.isclose(weighted[14], 0.1 * roll_error)                # roll: weight 0.1
+    assert np.isclose(weighted[27], np.tanh(0.1 * roll_error / FINE_ANGLE_SCALE))
+
+
+def test_multi_w_equals_multi_at_full_weight():
+    """With both weights 1, multi_w is exactly multi."""
+    target = Target(pos=np.array([0.2, 0.05, 0.2]), pitch=0.3, roll=-0.4, w_pitch=1.0, w_roll=1.0)
+
+    np.testing.assert_array_equal(policy_obs(KIN, HOME_Q, HOME_Q, target, ZERO, HOME_Q, "multi_w"),
+                                  policy_obs(KIN, HOME_Q, HOME_Q, target, ZERO, HOME_Q, "multi"))
+
+
+def test_multi_w_error_is_zero_on_a_position_only_target():
+    """On a position-only target, the error entries read zero once the position matches, at any tilt."""
+    pos, _ = KIN.fk(HOME_Q)
+    target = Target(pos=pos, pitch=1.0, roll=1.0, w_pitch=0.0, w_roll=0.0)  # tilt far off, unweighted
+    obs = policy_obs(KIN, HOME_Q, HOME_Q, target, ZERO, HOME_Q, "multi_w")
+
+    np.testing.assert_allclose(obs[error_indices("multi_w")], 0.0, atol=1e-6)

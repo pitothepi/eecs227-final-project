@@ -5,13 +5,17 @@ This one function is used both during training (``env.py``) and at runtime on th
 inputs, in the same order, in both places. A mismatch here is the classic silent sim-to-real
 bug.
 
-There are four named layouts (the one a policy was trained with is saved alongside it):
+There are five named layouts (the one a policy was trained with is saved alongside it):
 
 * ``base`` (23 numbers): joints, command gap, pose error, weights/speed, previous action.
 * ``fine`` (28): base + a magnified view of the pose error near the target (as in PolicyIK).
 * ``fine_vel`` (33): fine + joint velocity.
 * ``multi`` (33): fine + a second, wider magnified view (8 cm), so the 2–6 cm band where v3
   oscillated is visible too (the 1 cm channel is saturated there).
+* ``multi_w`` (33): multi, but the pitch and roll errors (raw and both tanh views) are
+  multiplied by their weights. So an angle the target doesn't care about reads 0, and "every
+  error entry is zero" means "the task is done". The zero-bias policy (v12 on) needs that: it
+  outputs exactly 0 when the error entries are zero.
 
 Numpy only (runtime-safe).
 
@@ -24,7 +28,7 @@ from so101ik.arm import CONTROL_HZ
 from so101ik.kinematics import Kinematics, Target
 
 #: Observation layouts, in order of how much they add (see the module docstring).
-OBS_LAYOUTS = ("base", "fine", "fine_vel", "multi")
+OBS_LAYOUTS = ("base", "fine", "fine_vel", "multi", "multi_w")
 
 #: Position error at which the fine channel reaches tanh(1) ~ 0.76, metres. The fine channel is
 #: steep inside ~1 cm and saturates beyond. Smaller = sharper close in, blind sooner.
@@ -40,8 +44,8 @@ MID_ANGLE_SCALE = 0.25
 
 
 def obs_dim(layout: str) -> int:
-    """Length of the observation vector for a layout ("base", "fine", "fine_vel" or "multi")."""
-    return {"base": 23, "fine": 28, "fine_vel": 33, "multi": 33}[layout]
+    """Length of the observation vector for a layout (see OBS_LAYOUTS)."""
+    return {"base": 23, "fine": 28, "fine_vel": 33, "multi": 33, "multi_w": 33}[layout]
 
 
 def error_indices(layout: str) -> np.ndarray:
@@ -53,7 +57,7 @@ def error_indices(layout: str) -> np.ndarray:
     joint velocity are not error entries.
 
     Args:
-        layout: "base", "fine", "fine_vel" or "multi".
+        layout: One of OBS_LAYOUTS.
 
     Returns:
         Indices into the observation, ascending, int array.
@@ -67,6 +71,7 @@ def error_indices(layout: str) -> np.ndarray:
         "fine": raw_error + fine,
         "fine_vel": raw_error + fine,  # its 28-32 is joint velocity
         "multi": raw_error + fine + mid,
+        "multi_w": raw_error + fine + mid,
     }
 
     return np.array(indices[layout])
@@ -111,12 +116,18 @@ def policy_obs(
         prev_action: Previous policy action, shape (5,), in [-1, 1] (dq / step_limit).
         q_prev: Measured joint angles one tick earlier, shape (5,), radians (None = same as q,
             i.e. zero velocity; only used by "fine_vel").
-        layout: "base", "fine", "fine_vel" or "multi".
+        layout: One of OBS_LAYOUTS.
 
     Returns:
         Observation, shape (obs_dim(layout),), float32.
     """
     error = kin.pose_error(q, target)
+
+    # multi_w: weight the angle errors, so an angle the target doesn't care about reads 0.
+    if layout == "multi_w":
+        error[3] *= target.w_pitch
+        error[4] *= target.w_roll
+
     parts = [
         q,
         q_cmd - q,
@@ -125,11 +136,11 @@ def policy_obs(
         prev_action,
     ]
 
-    if layout in ("fine", "fine_vel", "multi"):
+    if layout in ("fine", "fine_vel", "multi", "multi_w"):
         parts.append(np.tanh(error[:3] / FINE_POS_SCALE))
         parts.append(np.tanh(error[3:] / FINE_ANGLE_SCALE))
 
-    if layout == "multi":
+    if layout in ("multi", "multi_w"):
         parts.append(np.tanh(error[:3] / MID_POS_SCALE))
         parts.append(np.tanh(error[3:] / MID_ANGLE_SCALE))
 
