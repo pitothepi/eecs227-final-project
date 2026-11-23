@@ -20,6 +20,8 @@ import argparse
 import csv
 from pathlib import Path
 
+import so101ik  # noqa: F401  (first: sets one BLAS thread before numpy loads)
+
 import numpy as np
 
 from so101ik.controllers import CONTROLLER_NAMES, make_controller

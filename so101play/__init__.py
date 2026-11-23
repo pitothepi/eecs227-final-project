@@ -16,3 +16,7 @@ The package has four small layers, each testable without a browser:
 
 ``gui`` wires those to viser widgets. Start reading at ``session.py``.
 """
+
+# Import so101ik first: it limits numpy's matrix library to one thread, which only works before
+# numpy is loaded (see so101ik/__init__.py). Without it the playground used ~7 cores.
+import so101ik  # noqa: E402, F401

@@ -4,6 +4,7 @@ Native Windows on ARM has no MuJoCo wheel, so anything the real arm or teleop ne
 with numpy alone. Each task adds its runtime modules to RUNTIME_MODULES.
 """
 
+import os
 import subprocess
 import sys
 
@@ -23,3 +24,29 @@ def test_runtime_imports_are_light():
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "", f"heavy modules imported: {out.stdout.strip()}"
+
+
+def run_python(code: str, **env_overrides: str) -> str:
+    """Run code in a fresh interpreter (OPENBLAS_NUM_THREADS unset unless given); return stdout."""
+    env = {key: value for key, value in os.environ.items() if key != "OPENBLAS_NUM_THREADS"}
+    env.update(env_overrides)
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
+                         env=env)
+
+    return out.stdout.strip()
+
+
+def test_so101ik_asks_for_one_blas_thread():
+    """Importing so101ik sets OPENBLAS_NUM_THREADS=1, unless the user already chose a value."""
+    code = "import os, so101ik; print(os.environ['OPENBLAS_NUM_THREADS'])"
+
+    assert run_python(code) == "1"
+    assert run_python(code, OPENBLAS_NUM_THREADS="3") == "3"
+
+
+def test_so101play_sets_it_before_numpy_loads():
+    """Importing so101play sets the variable before numpy (and so OpenBLAS) is loaded."""
+    code = ("import os, sys, so101play; "
+            "print('numpy' in sys.modules, os.environ['OPENBLAS_NUM_THREADS'])")
+
+    assert run_python(code) == "False 1"
