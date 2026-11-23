@@ -30,6 +30,14 @@ def run_ticks(session: Session, n: int) -> None:
         session.tick()
 
 
+def write_broken_policy(policies_dir) -> None:
+    """Copy a.npz to broken.npz with normalization stats of the wrong length (7 instead of 23)."""
+    arrays = dict(np.load(policies_dir / "a.npz"))
+    arrays["obs_mean"] = np.zeros(7)
+    arrays["obs_var"] = np.ones(7)
+    np.savez(policies_dir / "broken.npz", **arrays)
+
+
 def test_find_policies_lists_npz_files_sorted(tiny_policy_dir):
     """Only *.npz files are offered, sorted by name."""
     (tiny_policy_dir / "notes.txt").write_text("not a policy")
@@ -55,6 +63,27 @@ def test_build_controller_makes_each_kind(tiny_policy_dir):
 
     with pytest.raises(FileNotFoundError):
         build_controller("missing.npz", kin, tiny_policy_dir)
+
+
+def test_build_controller_rejects_a_policy_that_does_not_fit(tiny_policy_dir):
+    """A policy file whose network doesn't match its observation layout fails at load, not mid-run."""
+    write_broken_policy(tiny_policy_dir)
+    kin = Session(tiny_policy_dir).kin
+
+    with pytest.raises(ValueError, match="broken.npz"):
+        build_controller("broken.npz", kin, tiny_policy_dir)
+
+
+def test_failed_switch_keeps_the_old_controller(tiny_policy_dir):
+    """If the chosen policy can't be used, the session carries on with the controller it had."""
+    write_broken_policy(tiny_policy_dir)
+    session = Session(tiny_policy_dir)
+
+    with pytest.raises(ValueError):
+        session.set_controller("broken.npz")
+
+    assert session.controller_name == "tuned"
+    assert session.tick()
 
 
 def test_session_starts_at_rest_holding_still(tiny_policy_dir):

@@ -87,6 +87,8 @@ def build_controller(choice: str, kin: Kinematics, policies_dir: Path) -> Contro
 
     Raises:
         FileNotFoundError: If choice is a policy file that doesn't exist.
+        ValueError: If the policy can't run with this code (e.g. an export from an older
+            observation layout whose sizes don't match).
     """
     if choice in DLS_PRESETS:
         return DLSController(kin, preset=choice)
@@ -96,7 +98,20 @@ def build_controller(choice: str, kin: Kinematics, policies_dir: Path) -> Contro
     if not path.is_file():
         raise FileNotFoundError(f"no policy file {path}")
 
-    return PolicyController(kin, path)
+    controller = PolicyController(kin, path)
+
+    # Try one step now, so a mismatched file fails here (where the GUI can say so) instead of
+    # crashing the running simulation on its next tick.
+    rest_pos, _ = kin.fk(REST_Q)
+
+    try:
+        controller.step(REST_Q, REST_Q, Target(pos=rest_pos))
+    except (ValueError, KeyError) as error:
+        raise ValueError(f"policy {choice} doesn't fit this code: {error}") from error
+
+    controller.reset()
+
+    return controller
 
 
 def count_sign_flips(prev_dq: np.ndarray, dq: np.ndarray, min_step: float = FLIP_MIN_STEP) -> int:

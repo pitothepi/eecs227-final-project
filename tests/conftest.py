@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from so101ik.obs import OBS_DIM
+from so101ik.obs import obs_dim
 from so101ik.sampling import sample_valid_q
 from so101ik.sim import SimArm
 
@@ -18,7 +18,13 @@ def valid_q(arm: SimArm, rng: np.random.Generator) -> np.ndarray:
     return sample_valid_q(arm, rng)
 
 
-def write_tiny_policy(path: Path, seed: int = 0) -> Path:
+def write_tiny_policy(
+    path: Path,
+    seed: int = 0,
+    obs_layout: str = "base",
+    action_mode: str = "relative",
+    squash: bool = False,
+) -> Path:
     """Write an untrained policy .npz in the exact format of ``training.export_policy``.
 
     Random small weights, identity normalization. It acts nonsensically but exercises the whole
@@ -27,12 +33,16 @@ def write_tiny_policy(path: Path, seed: int = 0) -> Path:
     Args:
         path: Where to write the .npz.
         seed: Random seed for the weights.
+        obs_layout: Observation layout it claims to be trained with (see ``obs.OBS_LAYOUTS``).
+        action_mode: "relative" or "absolute" (see ``controllers.ACTION_MODES``).
+        squash: Whether actions are tanh-squashed rather than clipped.
 
     Returns:
         The path written.
     """
     rng = np.random.default_rng(seed)
-    sizes = [OBS_DIM, TINY_HIDDEN, TINY_HIDDEN, 5]
+    n_obs = obs_dim(obs_layout)
+    sizes = [n_obs, TINY_HIDDEN, TINY_HIDDEN, 5]
     arrays = {}
 
     for i in range(len(sizes) - 1):
@@ -41,11 +51,14 @@ def write_tiny_policy(path: Path, seed: int = 0) -> Path:
 
     np.savez(
         path,
-        obs_mean=np.zeros(OBS_DIM),
-        obs_var=np.ones(OBS_DIM),
+        obs_mean=np.zeros(n_obs),
+        obs_var=np.ones(n_obs),
         epsilon=np.array(1e-8),
         clip_obs=np.array(10.0),
         n_layers=np.array(len(sizes) - 1),
+        obs_layout=np.array(obs_layout),
+        action_mode=np.array(action_mode),
+        squash=np.array(squash),
         **arrays,
     )
 
@@ -54,8 +67,8 @@ def write_tiny_policy(path: Path, seed: int = 0) -> Path:
 
 @pytest.fixture
 def tiny_policy_dir(tmp_path: Path) -> Path:
-    """A policies folder holding two tiny stand-in policies, ``a.npz`` and ``b.npz``."""
+    """A policies folder with two tiny stand-in policies: ``a.npz`` (oldest format) and ``b.npz`` (newest)."""
     write_tiny_policy(tmp_path / "a.npz", seed=0)
-    write_tiny_policy(tmp_path / "b.npz", seed=1)
+    write_tiny_policy(tmp_path / "b.npz", seed=1, obs_layout="multi", action_mode="absolute", squash=True)
 
     return tmp_path
