@@ -624,3 +624,9 @@ Things that cost time and are worth remembering.
   17 MB available. The kernel OOM killer SIGKILLed v7a's main process at ~53M before the
   watchdog (5 s poll) could stop it gracefully: no model.zip, 8 orphaned workers. Run tests
   only with ≤ 1 training run active.
+- **Policy tools burned ~7 cores (2026-11-23).** numpy's OpenBLAS keeps one worker thread per
+  core, and idle workers spin rather than sleep. A policy stepping at 30 Hz never lets them
+  sleep: the playground with one policy arm ran at ~500–700% CPU (measured 706% vs 3% with
+  `OPENBLAS_NUM_THREADS=1`), stealing CPU from training runs alongside. `apps/train.py` and
+  `apps/eval_reach.py` already set it; now `import so101ik` sets it (if unset), and
+  `so101play` / `apps/trace.py` import `so101ik` before numpy so it takes effect.
