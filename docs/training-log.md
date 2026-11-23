@@ -559,6 +559,13 @@ out-of-distribution):
   pushes away. Likely untrained there: near practice spans 0–5 cm, and the ±0.005 rad joint
   noise in training (~1–2 mm at the hand) means it never saw clean sub-mm errors. Left
   running: still improving fast.
+- **Interim (24–56M):** plateau, reached 18–54%, median 21–35 mm, flips 13–15/s, square RMS
+  down to 17–20 mm (best of any run). `std` shrinking ~2× faster than v7a_rerun's (0.020 vs
+  0.049 at 36M). First holds: 2% at 32M and 48M, then **10% at 56M** (5 of 50). Two of those
+  are DLS-like: 0.0–0.1 mm with 0–3 flips/s (first policy ever to *settle* on a target); the
+  others sit on target but dither (21–29 flips/s). **4 of the 5 held targets have full tilt
+  weight** (~22% of the benchmark): fits the v12 hypothesis that the guarantee only bites
+  where every error entry can actually reach zero.
 - **Results:** (pending)
 
 ## v12: v11 + weighted angle errors in the observation (`multi_w`) — branch `experiments`
