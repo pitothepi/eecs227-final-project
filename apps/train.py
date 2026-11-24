@@ -92,6 +92,9 @@ def parse_args() -> argparse.Namespace:
                    help="fraction of each joint's range that training start poses and targets "
                         "come from (see sampling.LIMIT_MARGIN; the benchmark always uses the "
                         "default); ignored when resuming")
+    p.add_argument("--behind-practice", type=float, default=0.0,
+                   help="probability that an episode starts with the arm leaning back past the "
+                        "base axis, holding a near target (see env.ReachEnv); ignored when resuming")
     p.add_argument("--resume", type=Path, default=None,
                    help="continue training a saved run (e.g. runs/v1); --steps are then *extra* steps")
 
@@ -110,7 +113,8 @@ def main() -> None:
         venv = make_vec_env(args.workers, args.envs_per_worker, seed=args.seed,
                             reward=args.reward or DEFAULT_REWARD, obs_layout=args.obs,
                             action_mode=args.action_mode, squash=args.squash, near=args.near,
-                            raw_bound=args.raw_bound, limit_margin=args.limit_margin)
+                            raw_bound=args.raw_bound, limit_margin=args.limit_margin,
+                            behind_practice=args.behind_practice)
         model = make_model(venv, tensorboard_log=str(run_dir), device=args.device, sde=args.sde,
                            zero_bias=args.zero_bias, seed=args.seed, batch_size=args.batch_size)
 
@@ -120,6 +124,7 @@ def main() -> None:
           f"near {venv.get_attr('near')[0]}, raw bound {venv.get_attr('raw_bound')[0]}, "
           f"gSDE {model.use_sde}, zero-bias {isinstance(model.policy, ZeroBiasPolicy)}, "
           f"minibatch {model.batch_size}, joint margin {venv.get_attr('limit_margin')[0]}, "
+          f"behind practice {venv.get_attr('behind_practice')[0]}, "
           f"reward {reward}", flush=True)
 
     # Callbacks: training-time averages every rollout, a deterministic benchmark eval every

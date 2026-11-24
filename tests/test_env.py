@@ -7,10 +7,11 @@ from gymnasium.utils.env_checker import check_env
 from so101ik.arm import CONTROL_HZ
 from so101ik.controllers import DLSController, step_limit
 from so101ik.env import EPISODE_TICKS, REWARDS, ReachEnv, reward
-from so101ik.kinematics import Target
+from so101ik.kinematics import HOME_Q, Kinematics, Target
 from so101ik.obs import obs_dim, policy_obs
-from so101ik.sampling import (GLIDE_SPEED_RANGE, LIMIT_MARGIN, Segment, sample_near_target,
-                               sample_segment, sample_valid_q, segment_target)
+from so101ik.sampling import (GLIDE_SPEED_RANGE, LIMIT_MARGIN, Segment, is_leaning_back,
+                               sample_leaning_back_q, sample_near_target, sample_segment,
+                               sample_valid_q, segment_target)
 from so101ik.sim import SimArm
 
 ZERO = np.zeros(5)
@@ -339,3 +340,62 @@ def test_env_keeps_its_limit_margin():
 
     assert env.limit_margin == 1.0
     assert ReachEnv().limit_margin == LIMIT_MARGIN
+
+
+def test_turning_the_pan_past_90_degrees_is_not_leaning_back():
+    """A target behind the base reached by turning the pan around is ordinary front geometry."""
+    kin = Kinematics()
+    turned = HOME_Q.copy()
+    turned[0] = kin.q_hi[0]
+
+    assert kin.task(turned)[0] < 0  # the gripper is behind the base (x < 0) ...
+    assert not is_leaning_back(kin, turned)  # ... but the arm still faces it
+    assert not is_leaning_back(kin, HOME_Q)
+
+
+def test_arm_tipped_back_over_the_base_is_leaning_back():
+    """Folding the arm back past the base's vertical axis counts as leaning back."""
+    kin = Kinematics()
+    tipped = np.array([0.0, -1.35, -0.5, 0.0, 0.0])
+
+    assert kin.task(tipped)[0] < -0.05
+    assert is_leaning_back(kin, tipped)
+
+
+def test_sample_leaning_back_q_gives_valid_leaning_back_poses():
+    """The leaning-back sampler returns collision-free poses on the far side of the axis."""
+    sim = SimArm()
+    rng = np.random.default_rng(0)
+
+    for _ in range(10):
+        q = sample_leaning_back_q(sim, rng, margin=1.0)
+        sim.reset(q)
+
+        assert is_leaning_back(sim.kin, q)
+        assert not sim.in_collision()
+
+
+def test_behind_practice_starts_leaning_back_with_a_near_hold():
+    """With behind practice on, an episode starts leaning back, holding a target a few cm away."""
+    env = ReachEnv(limit_margin=1.0, behind_practice=1.0)
+
+    for seed in range(5):
+        env.reset(seed=seed)
+        q = env.sim.read_q()
+        gap = np.linalg.norm(env.target.pos - env.sim.kin.task(q)[:3])
+
+        assert is_leaning_back(env.sim.kin, q)
+        assert not env.segment.moving
+        assert gap < 0.10
+
+
+def test_behind_practice_off_leaves_episodes_unchanged():
+    """behind_practice=0 (the default) resets exactly as before: same start pose, same target."""
+    plain = ReachEnv()
+    explicit = ReachEnv(behind_practice=0.0)
+
+    plain.reset(seed=3)
+    explicit.reset(seed=3)
+
+    np.testing.assert_array_equal(plain.sim.read_q(), explicit.sim.read_q())
+    np.testing.assert_array_equal(plain.target.pos, explicit.target.pos)

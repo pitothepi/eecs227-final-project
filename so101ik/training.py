@@ -124,6 +124,7 @@ def make_vec_env(
     near: bool = False,
     raw_bound: float = RAW_ACTION_BOUND,
     limit_margin: float = LIMIT_MARGIN,
+    behind_practice: float = 0.0,
 ) -> VecNormalize:
     """Create n_workers x envs_per_worker ReachEnvs, wrapped in VecMonitor and VecNormalize.
 
@@ -141,12 +142,15 @@ def make_vec_env(
         raw_bound: Bound on the raw action when squashing (see controllers.RAW_ACTION_BOUND).
         limit_margin: Fraction of each joint's range that start poses and targets are drawn
             from (see sampling.LIMIT_MARGIN). Training only: the benchmark keeps the default.
+        behind_practice: Probability that an episode starts leaning back past the base axis,
+            holding a near target (see env.ReachEnv).
 
     Returns:
         The normalized vectorized environment.
     """
     env_fn = partial(ReachEnv, reward=reward, obs_layout=obs_layout, action_mode=action_mode,
-                     squash=squash, near=near, raw_bound=raw_bound, limit_margin=limit_margin)
+                     squash=squash, near=near, raw_bound=raw_bound, limit_margin=limit_margin,
+                     behind_practice=behind_practice)
     if n_workers == 1 and envs_per_worker == 1:
         venv = DummyVecEnv([env_fn])
     else:
@@ -387,6 +391,7 @@ def save_run(model: PPO, venv: VecNormalize, run_dir: Path) -> None:
         "zero_bias": isinstance(model.policy, ZeroBiasPolicy),
         "limit_margin": float(venv.get_attr("limit_margin")[0]),
         "batch_size": int(model.batch_size),
+        "behind_practice": float(venv.get_attr("behind_practice")[0]),
     }
     (run_dir / "config.json").write_text(json.dumps(config))
 
@@ -429,7 +434,8 @@ def resume_run(
                         squash=config.get("squash", False),
                         near=config.get("near", False),
                         raw_bound=config.get("raw_bound", RAW_ACTION_BOUND),
-                        limit_margin=config.get("limit_margin", LIMIT_MARGIN))
+                        limit_margin=config.get("limit_margin", LIMIT_MARGIN),
+                        behind_practice=config.get("behind_practice", 0.0))
     model = PPO.load(run_dir / "model.zip", env=venv, device=device,
                      tensorboard_log=tensorboard_log)
 

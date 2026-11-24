@@ -33,7 +33,9 @@ from so101ik.controllers import (
 )
 from so101ik.kinematics import Target
 from so101ik.obs import obs_dim, policy_obs
-from so101ik.sampling import LIMIT_MARGIN, Segment, sample_segment, sample_valid_q, segment_target
+from so101ik.sampling import (LIMIT_MARGIN, SPEED_RANGE, Segment, near_segment,
+                              sample_leaning_back_q, sample_segment, sample_valid_q,
+                              segment_target)
 from so101ik.sim import SimArm
 
 #: Episode length, ticks (15 s at 30 Hz).
@@ -179,6 +181,7 @@ class ReachEnv(gym.Env):
         near: bool = False,
         raw_bound: float = RAW_ACTION_BOUND,
         limit_margin: float = LIMIT_MARGIN,
+        behind_practice: float = 0.0,
     ):
         """Create the environment.
 
@@ -194,6 +197,10 @@ class ReachEnv(gym.Env):
             raw_bound: Bound on the raw action when squashing (see controllers.RAW_ACTION_BOUND).
             limit_margin: Fraction of each joint's range that start poses and targets are drawn
                 from (see sampling.LIMIT_MARGIN). 1.0 = the full range, up to the hard stops.
+            behind_practice: Probability that an episode starts with the arm leaning back past
+                the base axis, holding a target a few cm away (see sampling.is_leaning_back).
+                The v15 gain probe found the policy corrects sideways errors the wrong way there,
+                and it rarely practises there. Higher = more of that practice, less of the rest.
         """
         self.reward_weights = REWARDS[reward]
         self.obs_layout = obs_layout
@@ -202,6 +209,7 @@ class ReachEnv(gym.Env):
         self.raw_bound = raw_bound  # only used when squashing (see controllers.RAW_ACTION_BOUND)
         self.near = near
         self.limit_margin = limit_margin
+        self.behind_practice = behind_practice
         self._q_seen_before = None  # the joint reading the policy saw last tick (for velocity)
         self.sim = SimArm()
         self._scratch = SimArm()  # sampling teleports its arm; keep that away from self.sim
@@ -221,17 +229,30 @@ class ReachEnv(gym.Env):
         super().reset(seed=seed)  # seeds self.np_random
 
         # Random collision-free start pose, with the command starting where the arm is.
-        q = sample_valid_q(self._scratch, self.np_random, self.limit_margin)
+        # Behind practice: sometimes the arm starts leaning back past the base axis instead.
+        # (The "> 0" check keeps the random stream, and so earlier runs, unchanged when it's off.)
+        leaning_start = self.behind_practice > 0 and self.np_random.random() < self.behind_practice
+        if leaning_start:
+            q = sample_leaning_back_q(self._scratch, self.np_random, self.limit_margin)
+        else:
+            q = sample_valid_q(self._scratch, self.np_random, self.limit_margin)
         self.sim.reset(q)
         self.q_cmd = q.copy()
         self.prev_action = np.zeros(5, dtype=np.float32)
         self._q_seen_before = None  # new episode: no previous reading yet (velocity = 0)
         self.ticks = 0
 
-        # The first path segment starts from the gripper's current pose.
-        x = self.sim.kin.task(q)
-        here = Target(pos=x[:3], pitch=float(x[3]), roll=float(x[4]))
-        self._start_segment(here)
+        # The first path segment: with a leaning-back start, hold a target a few cm away (so the
+        # practice happens right there); otherwise a random segment from the current pose.
+        if leaning_start:
+            speed = float(self.np_random.uniform(*SPEED_RANGE))
+            self.segment = near_segment(self._scratch, self.np_random, q, speed, self.limit_margin)
+            self.segment_tick = 0
+            self.target = segment_target(self.segment, 0)
+        else:
+            x = self.sim.kin.task(q)
+            here = Target(pos=x[:3], pitch=float(x[3]), roll=float(x[4]))
+            self._start_segment(here)
 
         return self._observe(), {}
 

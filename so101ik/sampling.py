@@ -14,7 +14,9 @@ Needs MuJoCo (collision checks), so it's sim-side only.
 The RL environment strings targets into random *paths* (``sample_segment``): some segments
 jump to a new target and hold it (reaching), others glide there in a straight line (tracking).
 Optionally some holds are "near" targets, a few centimetres from where the arm already is, so
-the policy gets plenty of practice at the last centimetre (``sample_near_target``).
+the policy gets plenty of practice at the last centimetre (``sample_near_target``). Optionally
+some episodes start with the arm leaning back past the base axis (``sample_leaning_back_q``),
+where the policy otherwise gets little practice.
 
 Read next: ``benchmark.py`` or ``env.py``.
 """
@@ -24,7 +26,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from so101ik.arm import CONTROL_HZ
-from so101ik.kinematics import Target, wrap
+from so101ik.kinematics import HOME_Q, Kinematics, Target, wrap
 from so101ik.sim import SimArm
 
 #: Fraction of each joint's range used for random poses. <1 keeps poses away from hard stops.
@@ -72,6 +74,11 @@ NEAR_JOINT_NUDGE = 0.1
 #: pressed into the floor), no small nudge is valid; without a limit the sampler looped forever
 #: (it hung v7a's first launch). More = fewer fallbacks to an ordinary far target.
 MAX_NEAR_TRIES = 50
+
+#: Valid poses tried before giving up on a leaning-back one (about a quarter of valid poses lean
+#: back at the full joint range, so 200 tries practically never run out). On giving up, the
+#: last valid pose is used as is.
+MAX_LEAN_TRIES = 200
 
 
 def sample_valid_q(
@@ -222,9 +229,7 @@ def sample_segment(
     speed = float(rng.uniform(*SPEED_RANGE))
 
     if q_now is not None and rng.random() < P_NEAR:
-        near = sample_near_target(sim, rng, q_now, speed, margin)
-        ticks = int(rng.uniform(*HOLD_S) * CONTROL_HZ)
-        return Segment(start=near, end=near, ticks=ticks, moving=False, mixed=False)
+        return near_segment(sim, rng, q_now, speed, margin)
 
     end, mixed, _ = sample_target(sim, rng, speed=speed, margin=margin)
 
@@ -239,6 +244,81 @@ def sample_segment(
     ticks = max(1, int(np.ceil(glide_s * CONTROL_HZ)))
 
     return Segment(start=start, end=end, ticks=ticks, moving=True, mixed=mixed)
+
+
+def is_leaning_back(kin: Kinematics, q: np.ndarray) -> bool:
+    """Whether the gripper is on the far side of the base axis from where the arm faces.
+
+    "Where the arm faces" is the direction the gripper points out to in the comfortable
+    HOME_Q pose at the same pan angle. Leaning back means the arm is folded back over the top
+    of the base. There a pan step moves the gripper sideways the *opposite* way to the usual
+    (the sideways motion is pan step x signed distance from the axis), so the policy has to
+    flip how it corrects sideways errors. A target behind the base reached by turning the pan
+    around is *not* leaning back: the geometry is the same as in front.
+
+    Args:
+        kin: Robot kinematics.
+        q: Joint angles, shape (5,), radians.
+
+    Returns:
+        True if the gripper's horizontal position points against the arm's facing direction.
+    """
+    facing_q = HOME_Q.copy()
+    facing_q[0] = q[0]
+
+    facing = kin.task(facing_q)[:2]   # (x, y) of the gripper in the facing pose
+    gripper = kin.task(q)[:2]         # (x, y) of the gripper now
+
+    return float(gripper @ facing) < 0.0
+
+
+def sample_leaning_back_q(
+    sim: SimArm, rng: np.random.Generator, margin: float = LIMIT_MARGIN
+) -> np.ndarray:
+    """A random valid joint pose with the arm leaning back past the base axis.
+
+    Rejection sampling on top of ``sample_valid_q``. Teleports ``sim``, like it.
+
+    Args:
+        sim: A scratch SimArm used for collision checking.
+        rng: Random number generator.
+        margin: Fraction of each joint's range to draw from (see LIMIT_MARGIN).
+
+    Returns:
+        Joint angles, shape (5,), radians (leaning back, unless MAX_LEAN_TRIES ran out).
+    """
+    for _ in range(MAX_LEAN_TRIES):
+        q = sample_valid_q(sim, rng, margin)
+
+        if is_leaning_back(sim.kin, q):
+            return q
+
+    return q
+
+
+def near_segment(
+    sim: SimArm,
+    rng: np.random.Generator,
+    q_now: np.ndarray,
+    speed: float,
+    margin: float = LIMIT_MARGIN,
+) -> Segment:
+    """A hold segment at a target a few centimetres from the arm (see sample_near_target).
+
+    Args:
+        sim: A scratch SimArm used for collision checking (it gets teleported).
+        rng: Random number generator.
+        q_now: The arm's current joint angles, shape (5,), radians.
+        speed: Target.speed for the target.
+        margin: Fraction of each joint's range the target's pose must stay in.
+
+    Returns:
+        The segment (never moving, never mixed), lasting a random HOLD_S.
+    """
+    near = sample_near_target(sim, rng, q_now, speed, margin)
+    ticks = int(rng.uniform(*HOLD_S) * CONTROL_HZ)
+
+    return Segment(start=near, end=near, ticks=ticks, moving=False, mixed=False)
 
 
 def segment_target(segment: Segment, tick: float) -> Target:

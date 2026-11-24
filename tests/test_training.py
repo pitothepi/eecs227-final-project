@@ -144,6 +144,21 @@ def test_saved_run_remembers_limit_margin(tmp_path):
     resumed_venv.close()
 
 
+def test_saved_run_remembers_behind_practice(tmp_path):
+    """A run trained with behind-the-base practice records it, and resuming keeps it."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1, behind_practice=0.3)
+    model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=1)
+    model.learn(total_timesteps=256)
+    save_run(model, venv, tmp_path)
+
+    resumed, resumed_venv = resume_run(tmp_path, n_workers=1, envs_per_worker=1, device="cpu")
+
+    assert json.loads((tmp_path / "config.json").read_text())["behind_practice"] == 0.3
+    assert resumed_venv.get_attr("behind_practice")[0] == 0.3
+    venv.close()
+    resumed_venv.close()
+
+
 def test_eval_logger_keeps_a_policy_per_evaluation(tmp_path):
     """Every evaluation leaves a deployable checkpoint, named by its step count."""
     venv = make_vec_env(n_workers=1, envs_per_worker=1)
