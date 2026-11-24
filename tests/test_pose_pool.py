@@ -4,7 +4,8 @@ import numpy as np
 
 from so101ik import sampling
 from so101ik.sampling import (MIN_HEIGHT, PosePool, build_pose_qs, load_pose_pool,
-                               make_pool, sample_target, voxel_probabilities)
+                               make_pool, sample_target, top_up_voxels, voxel_cells,
+                               voxel_probabilities)
 from so101ik.sim import SimArm
 
 
@@ -89,3 +90,27 @@ def test_sample_target_with_a_pool_takes_its_position_from_a_pool_pose():
 
         assert gaps.min() < 1e-12
         assert any(np.array_equal(q_goal, q) for q in pool.q)
+
+
+def test_top_up_fills_sparse_voxels_with_valid_poses_in_the_same_voxels():
+    """Topping up adds valid poses only inside voxels that had poses, keeping the originals."""
+    sim = SimArm()
+    q = build_pose_qs(sim, 100, margin=1.0, seed=3)
+    positions = np.array([sim.kin.task(qi)[:3] for qi in q])
+
+    q2, positions2 = top_up_voxels(sim, q, positions, margin=1.0, seed=0, min_per_voxel=3)
+
+    # The originals come first, unchanged.
+    np.testing.assert_array_equal(q2[:100], q)
+
+    # New poses are valid, their positions are right, and they sit in voxels that had poses.
+    old_cells = {tuple(c) for c in voxel_cells(positions)}
+    for qi, pi in zip(q2[100:], positions2[100:]):
+        sim.reset(qi)
+        assert not sim.in_collision() and sim.site_pos()[2] > MIN_HEIGHT
+        np.testing.assert_allclose(sim.kin.task(qi)[:3], pi)
+        assert tuple(voxel_cells(pi[None])[0]) in old_cells
+
+    # Nearly every voxel now has at least 3 poses (thin slivers may stay short).
+    _, counts = np.unique(voxel_cells(positions2), axis=0, return_counts=True)
+    assert (counts >= 3).mean() > 0.9

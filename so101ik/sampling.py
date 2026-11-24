@@ -94,10 +94,26 @@ MAX_LEAN_TRIES = 200
 VOXEL_SIZE = 0.04
 
 #: How flat voxel sampling makes the target density. Each voxel is drawn in proportion to
-#: count^(1 - VOXEL_FLATTEN), where count = pool poses in it. 0 = same as uniform joint sampling;
-#: 1 = every reachable voxel equally often (the rarest edge voxels then come up as often as the
-#: densest); 0.5 = in proportion to sqrt(count), half way.
-VOXEL_FLATTEN = 0.5
+#: count^(1 - VOXEL_FLATTEN), where count = pool poses in it. 1 = every reachable voxel equally
+#: often (even per litre). Below 1 weights voxels by their counts, which after the top-up
+#: (MIN_POSES_PER_VOXEL) are partly made up, so 1 is the setting that means something here.
+#: 0 would be like uniform joint sampling without the top-up.
+VOXEL_FLATTEN = 1.0
+
+#: Every voxel is topped up to at least this many distinct poses (by nudging the poses already
+#: in it), so drawing every voxel equally often doesn't mean repeating the same few poses at
+#: the edges of reach. ~100 is the median voxel's natural count with POOL_SIZE poses. Higher =
+#: more variety in sparse voxels, slower build. Changing it rebuilds the pool.
+MIN_POSES_PER_VOXEL = 100
+
+#: Largest joint nudge per joint when topping up a voxel, radians (~1-2 cm at the gripper, under
+#: half a 4 cm voxel). Bigger = more nudges leave the voxel and are thrown away; smaller = new
+#: poses stay closer to the ones they came from.
+TOP_UP_NUDGE = 0.05
+
+#: Nudges tried per missing pose before a voxel is left short. Voxels that are only a thin
+#: sliver of reachable space accept few nudges; this keeps their search from running long.
+MAX_TOP_UP_TRIES = 20
 
 #: Valid poses in the pool. Building takes about a minute, once; then it's cached on disk.
 #: More = more distinct poses in sparse voxels.
@@ -181,6 +197,117 @@ def build_pose_qs(sim: SimArm, n: int, margin: float, seed: int) -> np.ndarray:
     return np.array([sample_valid_q(sim, rng, margin) for _ in range(n)])
 
 
+def voxel_cells(positions: np.ndarray, voxel_size: float = VOXEL_SIZE) -> np.ndarray:
+    """Integer voxel coordinates of gripper positions.
+
+    Args:
+        positions: Gripper positions, shape (N, 3), metres.
+        voxel_size: Voxel edge, metres.
+
+    Returns:
+        Voxel coordinates, shape (N, 3), integers.
+    """
+    return np.floor(positions / voxel_size).astype(np.int64)
+
+
+def fill_voxel(
+    sim: SimArm,
+    rng: np.random.Generator,
+    seeds: list[np.ndarray],
+    cell: np.ndarray,
+    need: int,
+    margin: float,
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Find up to ``need`` new valid poses whose gripper lands in one voxel, by nudging.
+
+    Each try nudges a random pose already in the voxel (the originals plus any found so far, so
+    the new poses spread out like a random walk) and keeps it if it is valid and still in the
+    voxel.
+
+    Args:
+        sim: A scratch SimArm used for collision checking (it gets teleported).
+        rng: Random number generator.
+        seeds: Joint poses already in the voxel, each shape (5,), radians. Found poses are
+            appended to it.
+        cell: The voxel's integer coordinates, shape (3,).
+        need: How many new poses to find.
+        margin: Fraction of each joint's range the new poses must stay in.
+
+    Returns:
+        ``(q, position)`` pairs, at most ``need`` of them (fewer if MAX_TOP_UP_TRIES ran out).
+    """
+    lo, hi = margin * sim.kin.q_lo, margin * sim.kin.q_hi
+    found = []
+
+    for _ in range(need * MAX_TOP_UP_TRIES):
+        if len(found) == need:
+            break
+
+        base = seeds[rng.integers(len(seeds))]
+        q = np.clip(base + rng.uniform(-TOP_UP_NUDGE, TOP_UP_NUDGE, size=5), lo, hi)
+        sim.reset(q)
+
+        if sim.in_collision() or sim.site_pos()[2] <= MIN_HEIGHT:
+            continue
+
+        position = sim.kin.task(q)[:3]
+        if not np.array_equal(voxel_cells(position[None])[0], cell):
+            continue
+
+        seeds.append(q)
+        found.append((q, position))
+
+    return found
+
+
+def top_up_voxels(
+    sim: SimArm,
+    q: np.ndarray,
+    positions: np.ndarray,
+    margin: float,
+    seed: int,
+    min_per_voxel: int = MIN_POSES_PER_VOXEL,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Add poses to every voxel holding fewer than ``min_per_voxel``, by nudging its poses.
+
+    Only voxels that already hold a pose can be filled (an empty voxel has nothing to nudge,
+    and is most likely unreachable).
+
+    Args:
+        sim: A scratch SimArm used for collision checking (it gets teleported).
+        q: Valid joint poses, shape (N, 5), radians.
+        positions: Their gripper positions, shape (N, 3), metres.
+        margin: Fraction of each joint's range the new poses must stay in.
+        seed: Random seed for the nudges.
+        min_per_voxel: Target number of poses per voxel.
+
+    Returns:
+        ``(q, positions)``: the original poses first, unchanged, then the new ones. Shapes
+        (M, 5) and (M, 3), M >= N.
+    """
+    rng = np.random.default_rng(seed)
+    cells = voxel_cells(positions)
+
+    # Group pose indices by voxel: sort by voxel label, then each voxel is one contiguous run.
+    _, label, counts = np.unique(cells, axis=0, return_inverse=True, return_counts=True)
+    order = np.argsort(label.reshape(-1), kind="stable")
+    starts = np.cumsum(counts) - counts
+    new = []
+
+    for v in np.flatnonzero(counts < min_per_voxel):
+        members = order[starts[v]:starts[v] + counts[v]]
+        seeds = [q[i] for i in members]
+        new += fill_voxel(sim, rng, seeds, cells[members[0]], min_per_voxel - counts[v], margin)
+
+    if not new:
+        return q, positions
+
+    new_q = np.array([pair[0] for pair in new])
+    new_positions = np.array([pair[1] for pair in new])
+
+    return np.concatenate([q, new_q]), np.concatenate([positions, new_positions])
+
+
 def voxel_probabilities(
     positions: np.ndarray, voxel_size: float = VOXEL_SIZE, flatten: float = VOXEL_FLATTEN
 ) -> np.ndarray:
@@ -199,7 +326,7 @@ def voxel_probabilities(
         Probabilities, shape (N,), summing to 1.
     """
     # Label each pose with its voxel, and count the poses per voxel.
-    cells = np.floor(positions / voxel_size).astype(np.int64)    # (N, 3) integer voxel coords
+    cells = voxel_cells(positions, voxel_size)                   # (N, 3) integer voxel coords
     _, label, counts = np.unique(cells, axis=0, return_inverse=True, return_counts=True)
     count_of_pose = counts[label.reshape(-1)]                    # (N,)
 
@@ -225,7 +352,7 @@ def make_pool(q: np.ndarray, positions: np.ndarray) -> PosePool:
 
 def pool_path(margin: float, n: int) -> Path:
     """Where the pool for a joint margin and size is cached."""
-    return POOL_DIR / f"pose_pool_margin{margin:.2f}_n{n}_seed{POOL_SEED}.npz"
+    return POOL_DIR / f"pose_pool_margin{margin:.2f}_n{n}_min{MIN_POSES_PER_VOXEL}_seed{POOL_SEED}.npz"
 
 
 @lru_cache(maxsize=4)
@@ -233,8 +360,9 @@ def load_pose_pool(margin: float = LIMIT_MARGIN, n: int = POOL_SIZE) -> PosePool
     """The voxel-balanced pose pool for a joint margin, built and cached on first use.
 
     Remembered per process (lru_cache), so the environments in one worker share one copy.
-    The file stores poses and positions only, so VOXEL_SIZE and VOXEL_FLATTEN can change
-    without a rebuild.
+    Built from n uniform joint draws, then every voxel is topped up to MIN_POSES_PER_VOXEL
+    poses. The file stores poses and positions only, so VOXEL_FLATTEN can change without a
+    rebuild; VOXEL_SIZE (which the top-up used) and MIN_POSES_PER_VOXEL can't.
 
     Args:
         margin: Fraction of each joint's range the poses come from (see LIMIT_MARGIN).
@@ -246,11 +374,12 @@ def load_pose_pool(margin: float = LIMIT_MARGIN, n: int = POOL_SIZE) -> PosePool
     path = pool_path(margin, n)
 
     if not path.exists():
-        print(f"building a pose pool of {n} poses at joint margin {margin} "
-              f"(about {n * 110e-6:.0f} s, once) -> {path}", flush=True)
+        print(f"building a pose pool of {n} poses at joint margin {margin}, topped up to "
+              f"{MIN_POSES_PER_VOXEL} per voxel (a few minutes, once) -> {path}", flush=True)
         sim = SimArm()
         q = build_pose_qs(sim, n, margin, POOL_SEED)
         positions = np.array([sim.kin.task(qi)[:3] for qi in q])
+        q, positions = top_up_voxels(sim, q, positions, margin, POOL_SEED + 1)
 
         # Write to a temporary name, then rename: two runs starting together can't read a
         # half-written file.
