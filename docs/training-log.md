@@ -1055,6 +1055,16 @@ out-of-distribution):
     in the change; the only difference from v15 @ 100M is the 5 extra inputs.
   - Full-orientation targets suffer most (held 0–6%): the 1° angle channel sits even closer
     to its noise than the 2 mm position channel.
+  - **Why PolicyIK's 0.5 mm channel works (from its Appendix A, read after these runs):**
+    (1) its training noise (uniform ±0.01 rad) "perturbs the joint-position and
+    joint-velocity channels" of the observation. As written, the error channels seem to come
+    from the clean pose. Ours adds the noise to q *before* computing the error
+    (`ReachEnv._observe`), so every error channel carries it. (2) Its error-dependent
+    action gain cuts the step to 10% of full once the error is under 0.5 mm and 0.4°, which
+    caps the loop gain near the target, so a steep channel can't drive overshoot. Ours has
+    nothing like it: expo shrinks small *actions*, not actions near the target.
+    (3) Clipped-linear instead of tanh (minor). (4) A sparse 1 mm success reward, so the fine
+    channel is what earns reward.
   - The bonus may help a little (v19 holds more than v18 at speed 0.3, and a bit more at speed
     1.0), but one seed of each, on top of a broken observation, can't separate that from luck
     (see v17).
