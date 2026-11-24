@@ -796,8 +796,9 @@ out-of-distribution):
   better: rotate by the pan angle only, giving (radial, sideways, up) errors that map onto
   pan (sideways) and lift/elbow (radial, up) wherever the arm points. The full gripper frame
   also turns with wrist roll, which changes the error's coordinates without moving the hand.
-  A new observation layout, numpy only (runtime-safe). May stack with v15's joint range for
-  the behind-the-base gap.
+  User's preference: the full gripper frame, as PolicyIK. Lower priority for now. A new
+  observation layout, numpy only (runtime-safe). May stack with v15's joint range for the
+  behind-the-base gap.
 - **Plain per-tick Gaussian noise instead of gSDE** (ablation, user, 2026-11-23): PolicyIK
   explores with white noise and a state-independent σ. That plausibly works for them because
   (a) the action is a step on the reference, so noise is integrated (smoothed), and (b) the
