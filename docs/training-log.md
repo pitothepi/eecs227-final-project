@@ -113,8 +113,8 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v11 | zero-bias | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M | 4096 | 0.9 |
 | v12 | zero-bias | v3_smooth | multi_w | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M | 4096 | 0.9 |
 | v13 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 80M | 4096 | 0.9 |
-| v14 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | (running) | 8192 | 0.9 |
-| v15 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | (running) | 8192 | 1.0 |
+| v14 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M | 8192 | 0.9 |
+| v15 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M | 8192 | 1.0 |
 
 ---
 
@@ -731,7 +731,53 @@ out-of-distribution):
   passes 3–10 never happen. Likely cause: KL grows like (Δmean / σ)², and σ is down to
   0.01–0.02, so at lr 3e-4 a few steps use up the 1.5 × 0.02 budget. A lower or adaptive
   learning rate would spread that budget over more, smaller, averaged steps.
-- **Results:** (pending)
+- **Results (160M, finished 22:29, 4 h 27 min): bigger minibatches win; more training doesn't.**
+  Evals plateaued at ~80–100M (held 62–64%) and drifted slightly down after (56–62%), while
+  `ep_rew_mean` kept rising (40 → ~100 from 80M to 140M) and `std` kept falling (0.013 →
+  0.0087). Passes per update 2.06 of 10 (v13 2.02): still KL-limited throughout. Final eval:
+  reached 74%, held 60%, median 1.4 mm, flips 0, overhead circle 25 mm (it swings between 24
+  and 55 mm from one eval to the next). Saved: `policies/v14.npz`, `runs/v14/model.zip`, a
+  checkpoint every 2M steps in `runs/v14/checkpoints/`.
+- **Reach benchmark** (home start, speed 1.0 unless noted; v14 checkpoints benchmarked to
+  line up with v13; "behind base" = the reachable targets with x < 0, n = 51):
+
+  | | env steps | updates | wall time | reached | held | median final | behind base: reached / held |
+  |---|---|---|---|---|---|---|---|
+  | tuned DLS | | | | 86.6% | 86.2% | 0.0 mm | – / 51.0% |
+  | v13 | 80M | 4,883 | 2 h 50 min | 63.0% | 57.2% | 1.8 mm | – / 3.9% |
+  | v14 @ 80M (same env steps) | 80M | 2,441 | ~2 h 15 min | 71.4% | 60.6% | 0.7 mm | 9.8 / 7.8% |
+  | v14 @ 102M (same wall time) | 102M | 3,113 | 2 h 50 min | 71.0% | **65.8%** | 0.5 mm | 9.8 / 7.8% |
+  | v14 (same updates) | 160M | 4,883 | 4 h 27 min | 69.8% | 60.2% | 1.1 mm | 7.8 / 2.0% |
+  | v14, random start | 160M | | | 63.6% | 55.6% | 1.6 mm | 7.8 / 5.9% |
+
+  With 500 problems one standard error is ~2 points, so the three v14 rows are about equal
+  (102M's 65.8% held is the best single number, but only ~2 SE above the others). Overhead
+  circle (`apps/trace.py --scenario overhead`, 3 laps): 33 mm (v13 66, naive DLS 49, tuned
+  DLS 8.8). Circles moved back to x = 0 and x = −4 cm: 57 and 75 mm (v13 56 and 67; tuned DLS
+  ~18 and ~30).
+- **Where v14 misses** (`misses.py`, 367 non-mixed targets): 141 not held (v13 149), far misses
+  beyond 2 cm 66 (v13 82), 68% of them behind the base. But reached-then-lost doubled: 45
+  (v13 23). The reached-minus-held gap is 9.6 points (v13 5.8).
+- **Observations:**
+  - **Less noisy minibatches help, and the "is it worth it" answer is yes.** At v13's wall
+    time v14 is ahead on every row (held 66% vs 57%), and at v13's env-step count it's
+    ahead with half the updates. Both runs are KL-limited (~2 passes per update), so each
+    update moves the policy about the same distance; averaging twice the data per step
+    points that distance somewhere more useful. (One seed each, so this is suggestive.)
+  - **Doubling training didn't raise the plateau.** Between 100M and 160M, reaching is flat,
+    holding slips a little, and the leak from the target grows (reached-then-lost 23 → 45).
+    The training reward kept rising over the same stretch, so the policy is improving at
+    something the benchmark doesn't count (smoothness, moving targets, faster arrival) or
+    trading a little holding for it. "More of the same training" is used up near 100M.
+  - Behind the base is unchanged (1–4 of 51 held) and jittery (11–14 flips/s there vs 0
+    elsewhere). Hypothesis, not checked: close to the base axis and high, small joint moves
+    swing the gripper a lot (big Jacobian), so the near-target gain is high again and the
+    resting point becomes unstable, like v11's "reaches and leaves".
+- **Next:** make 8 × 32 envs / minibatch 8,192 the default and train ~100M rather than 160M.
+  The remaining gap to DLS is holding and the behind-the-base region. For holding, the
+  parked "finer precision window + holding reward" candidate fits the doubled
+  reached-then-lost count. Also an adaptive learning rate (the KL stop is still cutting every
+  update to ~2 passes).
 
 ## v15: v14 + training targets from the full joint range — branch `experiments`
 
@@ -756,7 +802,43 @@ out-of-distribution):
 - **Watch:** the new "behind base, reachable" row of `apps/eval_reach.py` (v13 4%, DLS 51%),
   far misses, the overhead circle; and that the rest doesn't get worse (more training time
   spent on hard targets).
-- **Results:** (pending)
+- **Results (160M, finished ~22:30): the harder training mix costs nothing, and helps a little
+  behind the base.** Training reward is lower throughout (−30 at the end vs v14's ~90): the
+  full-range targets are harder, so the two aren't comparable. Evals (which use margin 0.9)
+  rose more slowly than v14's to ~70M, then kept climbing to 120–130M (held 68–70%) where
+  v14 had already flattened, and ended at reached 74%, held 62%, median 0.1 mm. Passes per
+  update 2.09. `std` 0.0093. Saved: `policies/v15.npz`, `runs/v15/model.zip`, checkpoints.
+- **Reach benchmark** (speed 1.0; n = 51 behind-the-base targets):
+
+  | | reached | held | median final | t_reach | flips/s | behind base: reached / held / median final |
+  |---|---|---|---|---|---|---|
+  | tuned DLS | 86.6% | 86.2% | 0.0 mm | 1.13 s | 0.0 | – / 51.0% / – |
+  | v14, home | 69.8% | 60.2% | 1.1 mm | 1.23 s | 0.0 | 7.8 / 2.0% / 89 mm |
+  | **v15, home** | **72.6%** | **63.8%** | **0.3 mm** | 1.07 s | 0.0 | 17.6 / 7.8% / 43 mm |
+  | v14, random start | 63.6% | 55.6% | 1.6 mm | 1.27 s | 0.0 | 7.8 / 5.9% / 78 mm |
+  | v15, random start | 66.8% | 59.2% | 0.6 mm | 1.20 s | 0.0 | 27.5 / 9.8% / 38 mm |
+
+  Pooling both start types, behind-the-base reached goes from 8 to 23 of 102 and held from 4
+  to 9 of 102. Overall rows are ~3 points better, within noise. Overhead circle: 50 mm
+  (v14 33, v13 66); circles moved back to x = 0 and −4 cm: 71 and 72 mm. No improvement.
+- **Where v15 misses:** 121 not held (v14 141), far misses 54 (v14 66; still 67% behind the
+  base), reached-then-lost 37 (v14 45).
+- **Observations:**
+  - **The margin was part of it, but only a small part.** v15 now gets *near* behind-the-base
+    targets twice as often (median final error there halves, 89 → 43 mm, and reached
+    goes up 2–3.5×), but it holds only ~8–10% of them (DLS 51%). The doubt going in
+    mostly stands: holding there fails for another reason. The jitter there is unchanged
+    (11 flips/s vs 0 elsewhere), which fits the "high gain near the base axis" hypothesis in
+    v14's entry better than the "never saw these targets" one.
+  - Spending training time on harder targets didn't cost anything on the ordinary targets
+    (if anything, a little better), and v15 was still improving later than v14. Full range
+    can be the default from here.
+  - The overhead circle is not improving with any of these changes. It isn't in the
+    training distribution as a task (only its individual points are), and the eval number
+    is unstable between checkpoints (24–61 mm).
+- **Next:** keep `--limit-margin 1.0`. For behind the base, first check the gain hypothesis
+  (probe the Jacobian-scaled gain of v15 at a jittering behind-the-base target) before
+  changing anything.
 
 ## Candidate ideas (not scheduled)
 

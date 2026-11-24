@@ -86,5 +86,11 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
 - **Stable holding** (v13): `flips_per_s` at exactly 0.0 and `held_pct` tracking just under
   `reached_pct` (58% vs 66%). Progress then shows as both climbing together; a gap opening
   between them would mean the target has become unstable again.
+- **Training reward rises, eval flat** (v14, 100–160M): `ep_rew_mean` keeps climbing (40 →
+  ~100) and `std` keeps shrinking, while eval `reached_pct` / `held_pct` sit on a plateau (and
+  held slips a few points). The policy is getting better at parts of the reward the eval
+  doesn't measure (smoothness, moving targets, travel time). It's a sign that more of the
+  same training won't move the benchmark: stop, or change what's asked. Save checkpoints and
+  benchmark the plateau's start, not just the final policy.
 - **Early learning** looks like: `ep_rew` up fast, `explained_variance` past 0.5 within ~1M
   steps, `std` barely moving.
