@@ -74,5 +74,13 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
   `explained_variance` stays fine (the critic is OK; the actor's update maths broke). Cause:
   pre-tanh means far past ~8, where atanh of a float32-saturated action is wrong. A KL in the
   thousands is never real learning: stop the run.
+- **Reaches and leaves** (v11, v12; zero-bias actor, linear `absolute` units): eval
+  `reached_pct` well above `held_pct` (e.g. 60% vs 0–6%), `flips_per_s` stuck at 10–15, and
+  `std` shrinking ~2× faster than a plain MLP's. The target is the resting point but an
+  unstable one: the gain near zero error is too high, so small errors grow. Fixed in v13 by
+  the expo action curve (10× lower gain near zero).
+- **Stable holding** (v13): `flips_per_s` at exactly 0.0 and `held_pct` tracking just under
+  `reached_pct` (58% vs 66%). Progress then shows as both climbing together; a gap opening
+  between them would mean the target has become unstable again.
 - **Early learning** looks like: `ep_rew` up fast, `explained_variance` past 0.5 within ~1M
   steps, `std` barely moving.

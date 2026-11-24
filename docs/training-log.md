@@ -107,8 +107,8 @@ per-tick noise; "gSDE" = state-dependent noise redrawn once per rollout (log_std
 | v10 | MLP | v3_smooth | multi | expo | gSDE | env tanh | yes | 10 | 0.02 | 80M |
 | v7a_rerun | MLP | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M |
 | v11 | zero-bias | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M |
-| v12 | zero-bias | v3_smooth | multi_w | absolute | gSDE | env tanh | yes | 3 | 0.02 | (running) |
-| v13 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | (running) |
+| v12 | zero-bias | v3_smooth | multi_w | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M |
+| v13 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 80M |
 
 ---
 
@@ -605,7 +605,25 @@ out-of-distribution):
   does). Mixed targets still can't reach zero error (also true of DLS).
 - **Config:** as v11 (`--reward v3_smooth --sde --squash --near --action-mode absolute
   --zero-bias`, raw bound 3, 8 × 16 envs, GPU, 80M, seed 0) with `--obs multi_w`.
-- **Results:** (pending)
+- **Results (80M, finished ~17:00):** much like v11. Eval peaked at 44–46M (reached 64–66%,
+  held 12–18%), then slid: last 10M reached 26–48%, held 4–12%, median 18–29 mm, flips
+  10–13/s, square RMS 24–34 mm, circle 50–79 mm. `std` 0.012 at the end (v11: 0.010).
+  Saved: `policies/v12.npz`, `runs/v12/model.zip`.
+- **Reach benchmark** (all 500 problems, from home, speed 1.0; same settings for every row):
+
+  | | reached | held | median final | flips/s | held: position-only / partial / full |
+  |---|---|---|---|---|---|
+  | tuned DLS | 86.6% | 86.2% | 0.0 mm | 0.0 | 97 / 92 / 90% |
+  | v7a_rerun (control) | 23.6% | 0.2% | 31 mm | 16.3 | 0 / 0.4 / 0% |
+  | v11 | 20.4% | 1.2% | 30 mm | 14.8 | 0 / 0.8 / 1.8% |
+  | v12 | 20.6% | 4.8% | 29 mm | 10.1 | **17.9** / 5.2 / 0.9% |
+
+- **Observations:** the `multi_w` hypothesis holds in the narrow sense: v11's few holds were on
+  full-weight targets, v12's are mostly on position-only ones (17.9% held there, 2.2 flips/s,
+  0.1 mm when held), which only the weighted errors can make exactly still. But it didn't fix
+  the overall problem: held stays low and jitter stays ~10/s, so the unstable near-target gain
+  (v11's diagnosis) is still there. v13 (same + expo) is the comparison that answers it.
+- **Next:** see v13.
 
 ## v13: v12 + expo action curve — branch `experiments`
 
@@ -624,7 +642,47 @@ out-of-distribution):
   raw bound 3, 8 × 16 envs, GPU, 80M, seed 0) with `--action-mode expo`.
 - **Watch for:** a slow last few millimetres (the network must learn to output larger
   values close in); compare v12 vs v13 held %, flips/s and time to reach.
-- **Results:** (pending)
+- **Results (80M, finished ~17:10): best policy so far, by a wide margin.** Slow start
+  (reached 0–24% to 38M, held ≤8%) with near-zero jitter from the start (flips 0–4.5/s,
+  0.0 from 50M on). Then held climbed with reached: 22% at 50M, 52% at 62M, 56–60% at
+  78–80M. Final eval: reached 66%, held 58%, median 1.8 mm, flips 0.0, square RMS 15.8 mm,
+  circle 57 mm. Still rising at the end (reached 42% → 68% over 50–80M). `std` 0.010.
+  Saved: `policies/v13.npz`, `runs/v13/model.zip`.
+- **Reach benchmark** (as in v12's table):
+
+  | | reached | held | median final | t_reach | flips/s | held: position-only / partial / full / mixed |
+  |---|---|---|---|---|---|---|
+  | tuned DLS | 86.6% | 86.2% | 0.0 mm | 1.13 s | 0.0 | 97 / 92 / 90 / 61% |
+  | v12 | 20.6% | 4.8% | 29 mm | 1.57 s | 10.1 | 18 / 5 / 1 / 2% |
+  | **v13** | **63.0%** | **57.2%** | **1.8 mm** | 1.27 s | **0.0** | 72 / 63 / 59 / 34% |
+  | v13, random start | 58.8% | 52.8% | 3.4 mm | 1.35 s | 0.0 | 64 / 59 / 52 / 30% |
+
+- **Where v13 misses** (406 non-mixed problems, 149 not held at the end; probe script in the
+  session scratchpad, `misses.py`): only 23 reached-then-lost (v12: 69), so the leak from
+  the target is mostly closed. Final position error of the misses: 35 under 10 mm, 32 at
+  10–20 mm, 82 beyond 20 mm. The far misses cluster where DLS also struggles: 57% are
+  behind the base (x < 0; only 1% of held targets are), and they sit close to the base and
+  high (median radius 16 cm, z 40 cm, vs 27 cm and 28 cm for held targets). The near misses
+  mostly still carry a tilt error over 5° (35 of the 64 at 5–20 mm), so they're orientation
+  misses as much as position misses.
+- **Observations:**
+  - **Zero-bias and expo work as a pair.** v11 → v12 barely moved; v12 → v13 (only the
+    action curve changed) took held from 5% to 57% and jitter from 10/s to 0. The fit to
+    the diagnosis: zero-bias puts the resting point exactly on the target, but with linear
+    units the near-target gain was too high for the servo lag, so that point was unstable
+    (v11's "reaches and leaves"). Expo's slope at 0 is 10× shallower, which turns the same
+    network's gain near zero down by 10× and makes the resting point stable. Without
+    zero-bias (v10), expo only slowed the drift toward the false resting point.
+  - Reaching, not holding, is now the gap to DLS (63% vs 87%), plus the moving targets:
+    the overhead circle got *worse* (55–82 mm late in training, vs v11's 31–45 mm), while
+    the square improved (15–16 mm; tuned DLS ~11). The overhead circle runs through the
+    near-singular region where the far misses also are.
+  - The "slow last centimetre" worry is only partly borne out: median time to reach (1.27 s)
+    is faster than v11/v12's, but ~35 misses end 5–20 mm out. Not yet checked whether they
+    are still creeping in when the episode ends.
+- **Next:** pick one simplest next step from the candidate list (being discussed). Options
+  that fit the miss breakdown: continue v13 (still rising at 80M), more envs per update,
+  near-limit / behind-the-base training targets for the far misses.
 
 ## Candidate ideas (not scheduled)
 
