@@ -694,11 +694,13 @@ out-of-distribution):
 
 - **Date:** 2026-11-23, launched ~18:05 side by side with v15.
 - **Goal:** do less noisy gradient steps help? The near-target signal is faint and v13 was still
-  rising at 80M. PolicyIK used 6× more data per update than us (98k vs 16k) for a similar
-  number of gradient steps (~260k vs ~195k), which may be part of how it got sub-mm precision.
+  rising at 80M. PolicyIK used 6× more data per update than us (98k vs 16k), which may be part
+  of how it got sub-mm precision. (Written before launch: "for a similar number of gradient
+  steps, ~260k vs ~195k". Wrong, see the correction below: we take ~25–35k.)
 - **Changes vs v13:** 8 workers × 32 envs (was 8 × 16), so each update collects 32,768
-  transitions instead of 16,384; minibatch 8,192 (was 4,096), so each update still takes
-  4 minibatches × 10 passes = 40 gradient steps, each averaging twice the data. 160M steps =
+  transitions instead of 16,384; minibatch 8,192 (was 4,096), so each update still has
+  4 minibatches per pass and the same number of gradient steps, each averaging twice the data
+  (originally written as "40 steps per update"; it's ~5–7, see the correction). 160M steps =
   ~4,900 updates, the same count as v13's 80M. Learning rate unchanged (3e-4), even though
   less noisy steps could take a bigger one, to keep the comparison clean. Also new for every
   run from here: a policy saved at each eval (`runs/<name>/checkpoints/<steps>.npz`).
@@ -721,6 +723,14 @@ out-of-distribution):
   KL-limited, so each update moves the policy by about the same amount; with less noisy
   minibatches more of that movement points somewhere useful. Caveats: one seed each, v13
   started unusually slowly, 50-problem evals are noisy, and it may be "faster", not "higher".
+- **Correction: the KL stop cuts almost every update short.** The saved models count passes
+  started (SB3's `_n_updates`; not sent to TensorBoard): v13 2.02 of 10 per update (v11 and v12
+  2.02, v10 1.99, v7a_rerun 2.26). So a typical update does one full pass (4 minibatches),
+  then stops early in the second: ~5–7 gradient steps, not 40. v13 took ~25–35k gradient steps
+  in total, not ~195k (PolicyIK: ~260k). No data is wasted (every transition is used once);
+  passes 3–10 never happen. Likely cause: KL grows like (Δmean / σ)², and σ is down to
+  0.01–0.02, so at lr 3e-4 a few steps use up the 1.5 × 0.02 budget. A lower or adaptive
+  learning rate would spread that budget over more, smaller, averaged steps.
 - **Results:** (pending)
 
 ## v15: v14 + training targets from the full joint range — branch `experiments`
