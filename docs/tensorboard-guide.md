@@ -92,5 +92,10 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
   doesn't measure (smoothness, moving targets, travel time). It's a sign that more of the
   same training won't move the benchmark: stop, or change what's asked. Save checkpoints and
   benchmark the plateau's start, not just the final policy.
+- **Two seeds look alike, the benchmark doesn't** (v15 @ 100M vs v17, same config): the
+  curves overlap (`eval/held_pct` ~55–57 at 100M for both, `std` within 10%), yet on the
+  500-problem benchmark v17 holds 48% against 62%. The in-training eval has only 50 problems,
+  so it moves ±7 points by chance and can't tell such runs apart. Rank runs on the
+  benchmark, and treat one-seed gaps of about 10 points or less as possibly luck.
 - **Early learning** looks like: `ep_rew` up fast, `explained_variance` past 0.5 within ~1M
   steps, `std` barely moving.

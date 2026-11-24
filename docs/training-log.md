@@ -119,8 +119,10 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v13 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 80M | 4096 | 0.9 | 0 |
 | v14 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M | 8192 | 0.9 | 0 |
 | v15 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M | 8192 | 1.0 | 0 |
-| v16 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M (running) | 8192 | 1.0 | 0.25 |
-| v17 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M, seed 1 (running) | 8192 | 1.0 | 0 |
+| v16 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M | 8192 | 1.0 | 0.25 |
+| v17 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M, seed 1 | 8192 | 1.0 | 0 |
+| v18 | zero-bias | v3_smooth | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M (running) | 8192 | 1.0 | 0 |
+| v19 | zero-bias | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M (running) | 8192 | 1.0 | 0 |
 
 ---
 
@@ -909,7 +911,55 @@ out-of-distribution):
   seed, constant learning rate, so it equals a 100M run) and v17 (seed 1). Watch the
   "behind base, reachable" row (v15 final: reached 17.6%, held 7.8%), the start-on-target
   probe (`gain_probe.py`: 9 of 26), and that the front doesn't get worse.
-- **Results:** (pending)
+- **Results (100M, finished 2026-11-24 ~03:00): v16 gets behind the base more often, but still
+  doesn't hold there.** Evals rose a little faster than v15's and ended at held 68–70%
+  (v15 @ 100M: 57%). Training reward isn't comparable (a quarter of v16's episodes start
+  near the target). Passes per update 2.31 (v15 2.09). `std` 0.0118. Saved: `policies/v16.npz`,
+  `runs/v16/`.
+- **Reach benchmark** (speed 1.0; n = 51 behind-the-base targets). v15 @ 100M is the same
+  config and seed without behind practice; v17 is v15's config with seed 1:
+
+  | | reached | held | median final | t_reach | flips/s | behind base: reached / held / median final |
+  |---|---|---|---|---|---|---|
+  | v15 @ 100M, home | 67.4% | 61.6% | 1.1 mm | 1.23 s | 0.0 | 11.8 / 9.8% / 106 mm |
+  | **v16, home** | **74.6%** | **67.2%** | **0.3 mm** | 1.17 s | 0.0 | 23.5 / 9.8% / 61 mm |
+  | v17, home | 63.2% | 48.0% | 4.9 mm | 1.23 s | 0.0 | 13.7 / 7.8% / 87 mm |
+  | v15 @ 100M, random start | 64.4% | 58.8% | 1.4 mm | 1.30 s | 0.0 | 13.7 / 7.8% / 82 mm |
+  | **v16, random start** | **69.2%** | **61.6%** | **0.5 mm** | 1.27 s | 0.0 | 19.6 / 7.8% / 36 mm |
+  | v17, random start | 59.0% | 45.6% | 6.2 mm | 1.37 s | 0.0 | 9.8 / 5.9% / 92 mm |
+
+  Behind the base, pooled over both start types (out of 102): reached v16 22, v15 @ 100M 13,
+  v17 12; held 9, 9, 7. At speed 0.3 the held counts are 15, 8, 3 (reached 26, 12, 10).
+- **Start-on-target probe** (`gain_probe.py`; started exactly on a target DLS holds):
+
+  | | behind: stays held (of 26) | behind: wrong-way gain (of 26) | front: stays held (of 59) |
+  |---|---|---|---|
+  | v15 @ 100M | 12 | 14 | 53 |
+  | v16 | 10 | 16 | 52 |
+  | v17 | 6 | 20 | 44 |
+
+  ("Wrong-way gain": the loop gain matrix G has an eigenvalue with negative real part.)
+- **Observations:**
+  - **The hypothesis "it holds badly behind the base because it rarely practises there" is not
+    supported, at least at 2× the practice.** Placed on a behind-the-base target, v16 stays
+    no more often than v15 @ 100M (10 vs 12 of 26), and its correction points the wrong way
+    just as often (16 vs 14). The practice changed getting there, not staying there.
+  - **It does help getting there.** Behind-the-base reached is ~1.7× (22 vs 13 and 12) and the
+    median final error there falls from 82–106 mm to 36–61 mm. At speed 0.3 even held goes up
+    (15 vs 8 and 3), but at speed 1.0 the extra arrivals don't stay.
+  - **Seed noise is large.** v17 (same config as v15 @ 100M, other seed) holds 13 points less
+    overall (48.0% vs 61.6%) and jitters at speed 0.3 (2.4 flips/s). Their TensorBoard
+    curves look alike (see "Two seeds look alike" in `docs/tensorboard-guide.md`). So v16's
+    5.6-point gain on the overall rows is inside the seed spread and shouldn't be read as an
+    effect. Single-seed comparisons need gaps well over ~10 points.
+  - By the pre-registered rule (behind-the-base held at speed 1.0), v16's config was **not**
+    adopted for v18/v19. Had the rule used speed 0.3 it would have passed. I chose speed 1.0
+    as the headline speed before seeing the results, so I kept it.
+- **Next:** the wrong-way correction behind the base remains. The policy has the joint angles,
+  so it could in principle compute which side of the axis it is on; more practice didn't
+  make it learn that. A later candidate is an explicit input for it (the signed horizontal
+  distance of the gripper along the facing direction), but that's parked: v18/v19 are next,
+  and any comparison needs more than one seed.
 
 ## v17: v15's config, seed 1, 100M (new baseline, second seed) — branch `experiments`
 
@@ -921,7 +971,17 @@ out-of-distribution):
   two draws of the same config.
 - **Changes vs v15:** `--seed 1`, 100M steps.
 - **Config:** v15's plus `--seed 1 --steps 100000000`.
-- **Results:** (pending)
+- **Results (100M, finished 2026-11-24 ~03:00): a noticeably worse draw of the same config.**
+  Evals ended at held 52–56% (v15 @ 100M: 57%), passes per update 2.32, `std` 0.0131.
+  On the benchmark (speed 1.0): home held 48.0% (v15 @ 100M 61.6%), random start 45.6%
+  (58.8%), median final 4.9 and 6.2 mm (1.1 and 1.4), behind-the-base held 7 of 102 (9).
+  Start-on-target: front 44/59 (53), behind 6/26 (12). Full table in v16's entry. Saved:
+  `policies/v17.npz`, `runs/v17/`.
+- **Observations:** the in-training curves of v15 and v17 overlap, yet the benchmark gap is
+  13 points. Seed-to-seed spread is at least that large for this config, which is bigger
+  than most of the effects measured since v11. Any one-seed result below ~10 points on the
+  overall rows should be treated as possibly luck.
+- **Next:** for decisions that matter, run two seeds of each arm (e.g. v18/v19 with seed 1).
 
 ## v18 and v19 (planned): finer precision window, and a holding bonus — branch `experiments`
 
@@ -948,7 +1008,16 @@ out-of-distribution):
   pooled, out of 102) beats both v15 @ 100M and v17 by more than those two differ from each
   other, without the front falling more than ~3 points; otherwise v15's. Either way: 8 × 32
   envs, minibatch 8,192, full joint range, 100M, seed 0.
-- **Compare with:** the base run (v16 or v15 @ 100M), and v17 for the seed noise.
+- **Decision (2026-11-24, applying the rule at speed 1.0, the benchmark's headline speed):
+  v15's config.** Behind-the-base held, pooled: v16 9, v15 @ 100M 9, v17 7 of 102. v16 doesn't
+  beat v15 @ 100M at all. (At speed 0.3 it would have passed: 15 vs 8 and 3. See v16's entry.)
+- **Config:**
+  - v18: `--obs multi_w_fine --reward v3_smooth --sde --squash --near --action-mode expo
+    --zero-bias --workers 8 --envs-per-worker 32 --batch-size 8192 --limit-margin 1.0
+    --steps 100000000`, seed 0.
+  - v19: the same with `--reward v3_hold`.
+- **Compare with:** v15 @ 100M (the same config and seed with the old observation), and v17 for
+  the seed noise.
 - **Results:** (pending)
 
 ## Candidate ideas (not scheduled)
