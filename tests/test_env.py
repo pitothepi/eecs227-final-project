@@ -6,6 +6,7 @@ from gymnasium.utils.env_checker import check_env
 
 from so101ik.arm import CONTROL_HZ
 from so101ik.controllers import DLSController, step_limit
+from so101ik import env as env_module
 from so101ik.env import EPISODE_TICKS, REWARDS, ReachEnv, reward
 from so101ik.kinematics import HOME_Q, Kinematics, Target
 from so101ik.obs import obs_dim, policy_obs
@@ -399,6 +400,53 @@ def test_behind_practice_off_leaves_episodes_unchanged():
 
     np.testing.assert_array_equal(plain.sim.read_q(), explicit.sim.read_q())
     np.testing.assert_array_equal(plain.target.pos, explicit.target.pos)
+
+
+def test_voxel_sampling_starts_episodes_and_draws_targets_from_the_pool(monkeypatch, small_pool):
+    """With sampling="voxel", start poses and far targets come from the pose pool."""
+    pool = small_pool
+    monkeypatch.setattr(env_module, "load_pose_pool", lambda margin: pool)
+    env = ReachEnv(sampling="voxel", glides=False, limit_margin=1.0)
+    pool_positions = np.array([env.sim.kin.task(q)[:3] for q in pool.q])
+
+    for seed in range(5):
+        env.reset(seed=seed)
+        q_start = env.sim.read_q()
+
+        assert any(np.allclose(q_start, q) for q in pool.q)
+
+        if not env.segment.mixed:
+            gaps = np.linalg.norm(pool_positions - env.target.pos, axis=1)
+            near = np.linalg.norm(env.target.pos - env.sim.kin.task(q_start)[:3]) < 0.10
+            assert gaps.min() < 1e-9 or near  # a far target from the pool, or a near hold
+
+
+def test_no_glides_means_every_segment_holds():
+    """With glides=False, no segment of the target path moves: every one is jump-and-hold."""
+    env = ReachEnv(glides=False, near=True)
+    env.reset(seed=0)
+
+    for _ in range(100):
+        env._start_segment(env.target)
+        assert not env.segment.moving
+
+
+def test_default_sampling_and_glides_leave_episodes_unchanged():
+    """sampling="joint" with glides (the defaults) resets exactly as before."""
+    plain = ReachEnv()
+    explicit = ReachEnv(sampling="joint", glides=True)
+
+    plain.reset(seed=4)
+    explicit.reset(seed=4)
+
+    np.testing.assert_array_equal(plain.sim.read_q(), explicit.sim.read_q())
+    np.testing.assert_array_equal(plain.target.pos, explicit.target.pos)
+
+
+def test_unknown_sampling_mode_is_an_error():
+    """A typo in the sampling mode fails loudly instead of silently using joint sampling."""
+    with pytest.raises(ValueError):
+        ReachEnv(sampling="voxels")
 
 
 def test_v3_hold_adds_a_bonus_inside_the_success_tolerance_only():

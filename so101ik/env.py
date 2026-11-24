@@ -33,9 +33,9 @@ from so101ik.controllers import (
 )
 from so101ik.kinematics import Target
 from so101ik.obs import obs_dim, policy_obs
-from so101ik.sampling import (LIMIT_MARGIN, SPEED_RANGE, Segment, near_segment,
-                              sample_leaning_back_q, sample_segment, sample_valid_q,
-                              segment_target)
+from so101ik.sampling import (LIMIT_MARGIN, P_MOVING, SPEED_RANGE, Segment, draw_q,
+                              load_pose_pool, near_segment, sample_leaning_back_q,
+                              sample_segment, segment_target)
 from so101ik.sim import SimArm
 
 #: Episode length, ticks (15 s at 30 Hz).
@@ -44,6 +44,11 @@ EPISODE_TICKS = 450
 #: Uniform noise added to the joint angles the policy *sees*, radians. A little noise makes the
 #: policy robust to encoder noise on the real arm. More = more robust but less precise.
 OBS_NOISE = 0.005
+
+#: Ways to draw start poses and far targets: "joint" = uniformly in joint space (crowds targets
+#: in front of the base); "voxel" = from the voxel-balanced pose pool (see
+#: sampling.load_pose_pool), which evens out targets per litre of space.
+SAMPLING_MODES = ("joint", "voxel")
 
 
 @dataclass(frozen=True)
@@ -186,6 +191,8 @@ class ReachEnv(gym.Env):
         raw_bound: float = RAW_ACTION_BOUND,
         limit_margin: float = LIMIT_MARGIN,
         behind_practice: float = 0.0,
+        sampling: str = "joint",
+        glides: bool = True,
     ):
         """Create the environment.
 
@@ -205,7 +212,17 @@ class ReachEnv(gym.Env):
                 the base axis, holding a target a few cm away (see sampling.is_leaning_back).
                 The v15 gain probe found the policy corrects sideways errors the wrong way there,
                 and it rarely practises there. Higher = more of that practice, less of the rest.
+            sampling: How start poses and far targets are drawn: "joint" or "voxel" (see
+                SAMPLING_MODES).
+            glides: Include gliding (tracking) segments in the target path. False = every
+                segment is jump-and-hold (reaching only).
+
+        Raises:
+            ValueError: If ``sampling`` is not one of SAMPLING_MODES.
         """
+        if sampling not in SAMPLING_MODES:
+            raise ValueError(f"sampling must be one of {SAMPLING_MODES}, not {sampling!r}")
+
         self.reward_weights = REWARDS[reward]
         self.obs_layout = obs_layout
         self.action_mode = action_mode
@@ -214,6 +231,9 @@ class ReachEnv(gym.Env):
         self.near = near
         self.limit_margin = limit_margin
         self.behind_practice = behind_practice
+        self.sampling = sampling
+        self.glides = glides
+        self.pose_pool = load_pose_pool(limit_margin) if sampling == "voxel" else None
         self._q_seen_before = None  # the joint reading the policy saw last tick (for velocity)
         self.sim = SimArm()
         self._scratch = SimArm()  # sampling teleports its arm; keep that away from self.sim
@@ -239,7 +259,7 @@ class ReachEnv(gym.Env):
         if leaning_start:
             q = sample_leaning_back_q(self._scratch, self.np_random, self.limit_margin)
         else:
-            q = sample_valid_q(self._scratch, self.np_random, self.limit_margin)
+            q = draw_q(self._scratch, self.np_random, self.limit_margin, self.pose_pool)
         self.sim.reset(q)
         self.q_cmd = q.copy()
         self.prev_action = np.zeros(5, dtype=np.float32)
@@ -326,8 +346,9 @@ class ReachEnv(gym.Env):
     def _start_segment(self, previous: Target) -> None:
         """Draw the next path segment, starting from the previous target."""
         q_now = self.sim.read_q() if self.near else None
+        p_moving = P_MOVING if self.glides else 0.0
         self.segment: Segment = sample_segment(self._scratch, self.np_random, previous, q_now,
-                                               self.limit_margin)
+                                               self.limit_margin, self.pose_pool, p_moving)
         self.segment_tick = 0
         self.target = segment_target(self.segment, 0)
 

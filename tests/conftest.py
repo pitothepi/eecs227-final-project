@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from so101ik.obs import obs_dim
-from so101ik.sampling import sample_valid_q
+from so101ik.sampling import PosePool, build_pose_qs, make_pool, sample_valid_q
 from so101ik.sim import SimArm
 
 #: Hidden layer width of the tiny stand-in policy. Real exports use 64 or more.
@@ -72,3 +72,13 @@ def tiny_policy_dir(tmp_path: Path) -> Path:
     write_tiny_policy(tmp_path / "b.npz", seed=1, obs_layout="multi", action_mode="absolute", squash=True)
 
     return tmp_path
+
+
+@pytest.fixture
+def small_pool() -> PosePool:
+    """A tiny voxel-balanced pose pool (the real one has 500k poses and takes a minute to build)."""
+    sim = SimArm()
+    q = build_pose_qs(sim, 40, margin=1.0, seed=2)
+    positions = np.array([sim.kin.task(qi)[:3] for qi in q])
+
+    return make_pool(q, positions)

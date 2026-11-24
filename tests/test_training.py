@@ -4,6 +4,7 @@ import json
 
 import numpy as np
 
+from so101ik import env as env_module
 from so101ik.env import EPISODE_TICKS
 from so101ik.batched_vec_env import BatchedSubprocVecEnv
 from so101ik.env import REWARDS
@@ -171,3 +172,22 @@ def test_eval_logger_keeps_a_policy_per_evaluation(tmp_path):
     saved = sorted(p.name for p in (tmp_path / "checkpoints").glob("*.npz"))
     assert saved == ["000000256.npz", "000000512.npz"]
     venv.close()
+
+
+def test_saved_run_remembers_sampling_and_glides(tmp_path, monkeypatch, small_pool):
+    """A run trained with voxel sampling and no glides records both, and resuming keeps them."""
+    monkeypatch.setattr(env_module, "load_pose_pool", lambda margin: small_pool)
+    venv = make_vec_env(n_workers=1, envs_per_worker=1, sampling="voxel", glides=False)
+    model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=1)
+    model.learn(total_timesteps=256)
+    save_run(model, venv, tmp_path)
+
+    resumed, resumed_venv = resume_run(tmp_path, n_workers=1, envs_per_worker=1, device="cpu")
+    config = json.loads((tmp_path / "config.json").read_text())
+
+    assert config["sampling"] == "voxel"
+    assert config["glides"] is False
+    assert resumed_venv.get_attr("sampling")[0] == "voxel"
+    assert resumed_venv.get_attr("glides")[0] is False
+    venv.close()
+    resumed_venv.close()

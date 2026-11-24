@@ -31,7 +31,7 @@ import torch  # noqa: E402
 from stable_baselines3.common.callbacks import CallbackList  # noqa: E402
 
 from so101ik.controllers import ACTION_MODES, RAW_ACTION_BOUND  # noqa: E402
-from so101ik.env import DEFAULT_REWARD, REWARDS  # noqa: E402
+from so101ik.env import DEFAULT_REWARD, REWARDS, SAMPLING_MODES  # noqa: E402
 from so101ik.obs import OBS_LAYOUTS  # noqa: E402
 from so101ik.sampling import LIMIT_MARGIN  # noqa: E402
 from so101ik.training import (  # noqa: E402
@@ -95,6 +95,13 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--behind-practice", type=float, default=0.0,
                    help="probability that an episode starts with the arm leaning back past the "
                         "base axis, holding a near target (see env.ReachEnv); ignored when resuming")
+    p.add_argument("--sampling", choices=SAMPLING_MODES, default="joint",
+                   help="how start poses and far targets are drawn: uniformly in joint space, or "
+                        "from the voxel-balanced pose pool (evens out targets per litre; see "
+                        "sampling.load_pose_pool); ignored when resuming")
+    p.add_argument("--no-glides", action="store_true",
+                   help="no gliding (tracking) segments: every target is jump-and-hold; "
+                        "ignored when resuming")
     p.add_argument("--resume", type=Path, default=None,
                    help="continue training a saved run (e.g. runs/v1); --steps are then *extra* steps")
 
@@ -114,7 +121,8 @@ def main() -> None:
                             reward=args.reward or DEFAULT_REWARD, obs_layout=args.obs,
                             action_mode=args.action_mode, squash=args.squash, near=args.near,
                             raw_bound=args.raw_bound, limit_margin=args.limit_margin,
-                            behind_practice=args.behind_practice)
+                            behind_practice=args.behind_practice, sampling=args.sampling,
+                            glides=not args.no_glides)
         model = make_model(venv, tensorboard_log=str(run_dir), device=args.device, sde=args.sde,
                            zero_bias=args.zero_bias, seed=args.seed, batch_size=args.batch_size)
 
@@ -125,6 +133,7 @@ def main() -> None:
           f"gSDE {model.use_sde}, zero-bias {isinstance(model.policy, ZeroBiasPolicy)}, "
           f"minibatch {model.batch_size}, joint margin {venv.get_attr('limit_margin')[0]}, "
           f"behind practice {venv.get_attr('behind_practice')[0]}, "
+          f"sampling {venv.get_attr('sampling')[0]}, glides {venv.get_attr('glides')[0]}, "
           f"reward {reward}", flush=True)
 
     # Callbacks: training-time averages every rollout, a deterministic benchmark eval every

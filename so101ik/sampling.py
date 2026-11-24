@@ -18,10 +18,18 @@ the policy gets plenty of practice at the last centimetre (``sample_near_target`
 some episodes start with the arm leaning back past the base axis (``sample_leaning_back_q``),
 where the policy otherwise gets little practice.
 
+Uniform joint sampling puts far more targets per litre in front of the base than behind it
+(the joint-to-position map squeezes and stretches space unevenly). Optionally, poses come
+instead from a precomputed *pose pool* drawn with voxel-balanced probabilities
+(``load_pose_pool``), which evens that out.
+
 Read next: ``benchmark.py`` or ``env.py``.
 """
 
+import os
 from dataclasses import dataclass, replace
+from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
 
@@ -80,6 +88,27 @@ MAX_NEAR_TRIES = 50
 #: last valid pose is used as is.
 MAX_LEAN_TRIES = 200
 
+#: Edge of the cubic voxels that pool poses are binned into by gripper position, metres.
+#: Smaller = finer evening-out, but fewer poses per voxel (the same few poses repeat at the
+#: edges of reach). Larger = coarser; at ~10 cm the front/back difference starts to blur.
+VOXEL_SIZE = 0.04
+
+#: How flat voxel sampling makes the target density. Each voxel is drawn in proportion to
+#: count^(1 - VOXEL_FLATTEN), where count = pool poses in it. 0 = same as uniform joint sampling;
+#: 1 = every reachable voxel equally often (the rarest edge voxels then come up as often as the
+#: densest); 0.5 = in proportion to sqrt(count), half way.
+VOXEL_FLATTEN = 0.5
+
+#: Valid poses in the pool. Building takes about a minute, once; then it's cached on disk.
+#: More = more distinct poses in sparse voxels.
+POOL_SIZE = 500_000
+
+#: Seed for building the pool, so every run with the same joint margin trains on the same pool.
+POOL_SEED = 1234
+
+#: Where built pools are cached (inside runs/, which git ignores).
+POOL_DIR = Path(__file__).resolve().parent.parent / "runs" / "pose_pools"
+
 
 def sample_valid_q(
     sim: SimArm, rng: np.random.Generator, margin: float = LIMIT_MARGIN
@@ -106,8 +135,161 @@ def sample_valid_q(
             return q
 
 
+@dataclass
+class PosePool:
+    """A fixed set of valid joint poses, drawn with voxel-balanced probabilities.
+
+    Attributes:
+        q: Valid joint poses, shape (N, 5), radians.
+        cdf: Cumulative draw probability of the poses in order, shape (N,), rising to 1.
+    """
+
+    q: np.ndarray
+    cdf: np.ndarray
+
+
+    def sample(self, rng: np.random.Generator) -> np.ndarray:
+        """Draw one pose.
+
+        Args:
+            rng: Random number generator.
+
+        Returns:
+            Joint angles, shape (5,), radians (a copy, safe to modify).
+        """
+        # Inverse-CDF sampling: the first pose whose cumulative probability passes a uniform draw.
+        i = int(np.searchsorted(self.cdf, rng.random(), side="right"))
+        i = min(i, len(self.q) - 1)  # in case cdf[-1] rounds a hair below 1
+
+        return self.q[i].copy()
+
+
+def build_pose_qs(sim: SimArm, n: int, margin: float, seed: int) -> np.ndarray:
+    """Draw n valid poses by uniform joint sampling (the raw material for a pool).
+
+    Args:
+        sim: A scratch SimArm used for collision checking (it gets teleported).
+        n: Number of poses.
+        margin: Fraction of each joint's range to draw from (see LIMIT_MARGIN).
+        seed: Random seed. Same seed, same poses.
+
+    Returns:
+        Joint angles, shape (n, 5), radians.
+    """
+    rng = np.random.default_rng(seed)
+
+    return np.array([sample_valid_q(sim, rng, margin) for _ in range(n)])
+
+
+def voxel_probabilities(
+    positions: np.ndarray, voxel_size: float = VOXEL_SIZE, flatten: float = VOXEL_FLATTEN
+) -> np.ndarray:
+    """Draw probability of each pose, so that sparse regions of space come up more often.
+
+    Each pose's weight is count^-flatten, where count = poses in its voxel. So a whole voxel's
+    probability is count x count^-flatten = count^(1 - flatten). Voxels with no poses never
+    come up (there is nothing to draw).
+
+    Args:
+        positions: Gripper positions of the poses, shape (N, 3), metres.
+        voxel_size: Voxel edge, metres.
+        flatten: 0 = every pose equally likely; 1 = every voxel equally likely.
+
+    Returns:
+        Probabilities, shape (N,), summing to 1.
+    """
+    # Label each pose with its voxel, and count the poses per voxel.
+    cells = np.floor(positions / voxel_size).astype(np.int64)    # (N, 3) integer voxel coords
+    _, label, counts = np.unique(cells, axis=0, return_inverse=True, return_counts=True)
+    count_of_pose = counts[label.reshape(-1)]                    # (N,)
+
+    weights = count_of_pose.astype(float) ** -flatten
+
+    return weights / weights.sum()
+
+
+def make_pool(q: np.ndarray, positions: np.ndarray) -> PosePool:
+    """Turn a set of valid poses into a voxel-balanced pool.
+
+    Args:
+        q: Valid joint poses, shape (N, 5), radians.
+        positions: Their gripper positions, shape (N, 3), metres.
+
+    Returns:
+        The pool.
+    """
+    p = voxel_probabilities(positions)
+
+    return PosePool(q=q, cdf=np.cumsum(p))
+
+
+def pool_path(margin: float, n: int) -> Path:
+    """Where the pool for a joint margin and size is cached."""
+    return POOL_DIR / f"pose_pool_margin{margin:.2f}_n{n}_seed{POOL_SEED}.npz"
+
+
+@lru_cache(maxsize=4)
+def load_pose_pool(margin: float = LIMIT_MARGIN, n: int = POOL_SIZE) -> PosePool:
+    """The voxel-balanced pose pool for a joint margin, built and cached on first use.
+
+    Remembered per process (lru_cache), so the environments in one worker share one copy.
+    The file stores poses and positions only, so VOXEL_SIZE and VOXEL_FLATTEN can change
+    without a rebuild.
+
+    Args:
+        margin: Fraction of each joint's range the poses come from (see LIMIT_MARGIN).
+        n: Number of poses.
+
+    Returns:
+        The pool.
+    """
+    path = pool_path(margin, n)
+
+    if not path.exists():
+        print(f"building a pose pool of {n} poses at joint margin {margin} "
+              f"(about {n * 110e-6:.0f} s, once) -> {path}", flush=True)
+        sim = SimArm()
+        q = build_pose_qs(sim, n, margin, POOL_SEED)
+        positions = np.array([sim.kin.task(qi)[:3] for qi in q])
+
+        # Write to a temporary name, then rename: two runs starting together can't read a
+        # half-written file.
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.stem}.{os.getpid()}.tmp.npz")
+        np.savez(tmp, q=q, positions=positions)
+        os.replace(tmp, path)
+
+    data = np.load(path)
+
+    return make_pool(data["q"], data["positions"])
+
+
+def draw_q(
+    sim: SimArm, rng: np.random.Generator, margin: float, pool: PosePool | None
+) -> np.ndarray:
+    """A valid joint pose: from the pool if there is one, else by uniform joint sampling.
+
+    Args:
+        sim: A scratch SimArm used for collision checking (teleported only without a pool).
+        rng: Random number generator.
+        margin: Fraction of each joint's range (ignored with a pool: it was built at its own).
+        pool: Voxel-balanced pose pool, or None.
+
+    Returns:
+        Joint angles, shape (5,), radians.
+    """
+    if pool is not None:
+        return pool.sample(rng)
+
+    return sample_valid_q(sim, rng, margin)
+
+
 def sample_target(
-    sim: SimArm, rng: np.random.Generator, speed: float = 1.0, margin: float = LIMIT_MARGIN
+    sim: SimArm,
+    rng: np.random.Generator,
+    speed: float = 1.0,
+    margin: float = LIMIT_MARGIN,
+    pool: PosePool | None = None,
 ) -> tuple[Target, bool, np.ndarray]:
     """A random target: the pose of a random valid joint configuration, sometimes "mixed".
 
@@ -116,17 +298,18 @@ def sample_target(
         rng: Random number generator.
         speed: Target.speed for the returned target.
         margin: Fraction of each joint's range to draw poses from (see LIMIT_MARGIN).
+        pool: Draw poses from this voxel-balanced pool instead of uniformly in joint space.
 
     Returns:
         ``(target, mixed, q_goal)``: the target; whether its orientation came from a different
         pose than its position; and the joint pose its position came from, shape (5,), radians.
     """
-    q_goal = sample_valid_q(sim, rng, margin)
+    q_goal = draw_q(sim, rng, margin, pool)
     x = sim.kin.task(q_goal)
     mixed = rng.random() < MIXED_PROB
 
     if mixed:
-        x_other = sim.kin.task(sample_valid_q(sim, rng, margin))
+        x_other = sim.kin.task(draw_q(sim, rng, margin, pool))
         pitch, roll = x_other[3], x_other[4]
     else:
         pitch, roll = x[3], x[4]
@@ -207,6 +390,8 @@ def sample_segment(
     previous: Target,
     q_now: np.ndarray | None = None,
     margin: float = LIMIT_MARGIN,
+    pool: PosePool | None = None,
+    p_moving: float = P_MOVING,
 ) -> Segment:
     """Draw the next segment of a random target path.
 
@@ -222,6 +407,8 @@ def sample_segment(
         q_now: The arm's current joint angles, shape (5,), radians, to enable near targets;
             None = no near targets.
         margin: Fraction of each joint's range targets are drawn from (see LIMIT_MARGIN).
+        pool: Draw targets from this voxel-balanced pool instead of uniformly in joint space.
+        p_moving: Probability that a (non-near) segment glides; 0 = only jump-and-hold.
 
     Returns:
         The new segment.
@@ -231,9 +418,9 @@ def sample_segment(
     if q_now is not None and rng.random() < P_NEAR:
         return near_segment(sim, rng, q_now, speed, margin)
 
-    end, mixed, _ = sample_target(sim, rng, speed=speed, margin=margin)
+    end, mixed, _ = sample_target(sim, rng, speed=speed, margin=margin, pool=pool)
 
-    if rng.random() >= P_MOVING:
+    if rng.random() >= p_moving:
         ticks = int(rng.uniform(*HOLD_S) * CONTROL_HZ)
         return Segment(start=end, end=end, ticks=ticks, moving=False, mixed=mixed)
 

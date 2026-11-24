@@ -125,6 +125,8 @@ def make_vec_env(
     raw_bound: float = RAW_ACTION_BOUND,
     limit_margin: float = LIMIT_MARGIN,
     behind_practice: float = 0.0,
+    sampling: str = "joint",
+    glides: bool = True,
 ) -> VecNormalize:
     """Create n_workers x envs_per_worker ReachEnvs, wrapped in VecMonitor and VecNormalize.
 
@@ -144,13 +146,16 @@ def make_vec_env(
             from (see sampling.LIMIT_MARGIN). Training only: the benchmark keeps the default.
         behind_practice: Probability that an episode starts leaning back past the base axis,
             holding a near target (see env.ReachEnv).
+        sampling: How start poses and far targets are drawn, "joint" or "voxel" (see
+            env.SAMPLING_MODES). "voxel" builds the pose pool on first use (~1 min, cached).
+        glides: Include gliding (tracking) segments in the target paths.
 
     Returns:
         The normalized vectorized environment.
     """
     env_fn = partial(ReachEnv, reward=reward, obs_layout=obs_layout, action_mode=action_mode,
                      squash=squash, near=near, raw_bound=raw_bound, limit_margin=limit_margin,
-                     behind_practice=behind_practice)
+                     behind_practice=behind_practice, sampling=sampling, glides=glides)
     if n_workers == 1 and envs_per_worker == 1:
         venv = DummyVecEnv([env_fn])
     else:
@@ -392,6 +397,8 @@ def save_run(model: PPO, venv: VecNormalize, run_dir: Path) -> None:
         "limit_margin": float(venv.get_attr("limit_margin")[0]),
         "batch_size": int(model.batch_size),
         "behind_practice": float(venv.get_attr("behind_practice")[0]),
+        "sampling": venv.get_attr("sampling")[0],
+        "glides": bool(venv.get_attr("glides")[0]),
     }
     (run_dir / "config.json").write_text(json.dumps(config))
 
@@ -435,7 +442,9 @@ def resume_run(
                         near=config.get("near", False),
                         raw_bound=config.get("raw_bound", RAW_ACTION_BOUND),
                         limit_margin=config.get("limit_margin", LIMIT_MARGIN),
-                        behind_practice=config.get("behind_practice", 0.0))
+                        behind_practice=config.get("behind_practice", 0.0),
+                        sampling=config.get("sampling", "joint"),
+                        glides=config.get("glides", True))
     model = PPO.load(run_dir / "model.zip", env=venv, device=device,
                      tensorboard_log=tensorboard_log)
 
