@@ -122,7 +122,9 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v16 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M | 8192 | 1.0 | 0.25 |
 | v17 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M, seed 1 | 8192 | 1.0 | 0 |
 | v18 | zero-bias | v3_smooth | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M | 8192 | 1.0 | 0 |
+| v18_long | zero-bias | v3_smooth | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | from 100M, open-ended (running) | 8192 | 1.0 | 0 |
 | v19 | zero-bias | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M | 8192 | 1.0 | 0 |
+| v19_long | zero-bias | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | from 100M, open-ended (running) | 8192 | 1.0 | 0 |
 
 ---
 
@@ -1100,6 +1102,21 @@ out-of-distribution):
   training is smaller than the window, so a 2 mm channel would need less noise, or a wider
   window (≥5 mm, which the 1 cm channel already nearly covers). If the holding bonus is still
   of interest, the clean test is v15's config with only `--reward v3_hold` (multi_w obs).
+
+## v18_long and v19_long: v18 and v19 continued open-ended — branch `experiments`
+
+- **Date:** 2026-11-24, launched side by side; to run until the user stops them.
+- **Goal:** (user's request) see whether a couple of trends at 100M continue. Both runs
+  thrash on target, but `eval/held_pct` was still creeping up (v18 0 → 5%, v19 0 → 12%) and
+  `env/action_change` was still climbing (0.21 → 0.39). Does held keep rising (the policy
+  slowly learns to use or ignore the noisy 2 mm channel) or does the thrashing win? Does the
+  holding bonus (v19) pull further ahead of v18?
+- **Changes vs v18 / v19:** none. Resumed from `runs/v18` and `runs/v19` at 100M (same model,
+  optimizer, normalization statistics; new environments with seed 0), saved under new names so
+  the 100M runs stay as they are.
+- **Config:** `apps/train.py --resume runs/v18 --name v18_long --steps 1000000000` (and the same
+  for v19). The step count is just "until stopped". Stop with SIGINT so the run saves.
+- **Results:** (pending)
 
 ## Candidate ideas (not scheduled)
 
