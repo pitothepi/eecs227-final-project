@@ -122,9 +122,9 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v16 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M | 8192 | 1.0 | 0.25 |
 | v17 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M, seed 1 | 8192 | 1.0 | 0 |
 | v18 | zero-bias | v3_smooth | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M | 8192 | 1.0 | 0 |
-| v18_long | zero-bias | v3_smooth | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | from 100M, open-ended (running) | 8192 | 1.0 | 0 |
+| v18_long | zero-bias | v3_smooth | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M → 138M (stopped) | 8192 | 1.0 | 0 |
 | v19 | zero-bias | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M | 8192 | 1.0 | 0 |
-| v19_long | zero-bias | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | from 100M, open-ended (running) | 8192 | 1.0 | 0 |
+| v19_long | zero-bias | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M → 138M (stopped) | 8192 | 1.0 | 0 |
 
 ---
 
@@ -1116,7 +1116,10 @@ out-of-distribution):
   the 100M runs stay as they are.
 - **Config:** `apps/train.py --resume runs/v18 --name v18_long --steps 1000000000` (and the same
   for v19). The step count is just "until stopped". Stop with SIGINT so the run saves.
-- **Results:** (pending)
+- **Results:** stopped by the user 2026-11-24 ~14:53 at ~138M (SIGINT; both saved
+  `runs/v*_long/model.zip`, `policies/v*_long.npz`, checkpoints every 2M). Last in-training
+  eval at 138M: v18 held 8%, 12.2 flips/s; v19 held 20%, 10.6 flips/s. Trend analysis and the
+  benchmark: (pending)
 
 ## Candidate ideas (not scheduled)
 
