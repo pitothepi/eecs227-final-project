@@ -62,7 +62,11 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
   stays ~0.2–0.25. `policy_gradient_loss` then *rises* toward 0. That's bookkeeping, not
   regression: the logged value averages only the passes that ran, and early passes have
   less-negative loss than later ones. Healthy. If progress still stalls here, the limit is
-  what the policy can see or what the reward asks for, not the optimizer.
+  what the policy can see or what the reward asks for, not the optimizer. *Correction
+  (2026-11-23):* "healthy" overstated it. In v7a–v13 the stop fires in nearly every update,
+  after ~2 of the 10 passes (~5–7 gradient steps instead of 40; read `_n_updates` from the
+  saved `model.zip`, since SB3 doesn't send it to TensorBoard). The learning rate is too big
+  for the KL budget once σ is small; see the v14 entry in the training log.
 - **Saturated bang-bang** (v1–v4): `std` stops falling around 0.2 while `env/action_change`
   stays 2.5–4 × the 1.13σ noise floor, and eval `flips_per_s` doesn't drop no matter how the
   reward changes. The action means sit past ±1, where clipping makes every sample act the
