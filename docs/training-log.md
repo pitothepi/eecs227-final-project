@@ -712,6 +712,15 @@ out-of-distribution):
 - **Compare with v13 at equal updates** (v14 at 2× v13's step count) for "does cleaner data
   per step help?", and at equal wall-clock time for "is it worth it?". If v14 is still rising
   at 160M, continue it with `--resume`.
+- **Interim (52M, 19:30): ahead of v13 per environment step, with half the updates.**
+  Predicted wrong: I expected equal or slower learning per step (half the updates for the
+  same data). Evals (reached / held / median): 16M 58/16%/23 mm vs v13 22/6%/25 mm; 32M
+  58/32%/10 mm vs 24/4%/21 mm; 44M 62/48%/5 mm vs 46/12%/13 mm; 52M 56/42%/11 mm vs
+  48/36%/10 mm. Updates by 52M: 1,585 vs 3,172. `std` identical at 52M (0.0168 vs 0.0167),
+  `approx_kl` ~0.03 in both (the KL stop), clip fraction 0.16 vs 0.14. Reading: both are
+  KL-limited, so each update moves the policy by about the same amount; with less noisy
+  minibatches more of that movement points somewhere useful. Caveats: one seed each, v13
+  started unusually slowly, 50-problem evals are noisy, and it may be "faster", not "higher".
 - **Results:** (pending)
 
 ## v15: v14 + training targets from the full joint range — branch `experiments`
