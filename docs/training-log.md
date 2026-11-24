@@ -1120,6 +1120,24 @@ out-of-distribution):
 
 ## Candidate ideas (not scheduled)
 
+- **Voxel-balanced sampling, v20 / v21 (user idea, 2026-11-24; built, not yet run).** Uniform
+  joint sampling puts about half as many targets per litre behind the base as in front, because
+  the joint-to-position map stretches space unevenly. `--sampling voxel` draws start poses and
+  far targets from a cached pool, with every 4 cm voxel equally likely. Measured on the pool:
+  behind-the-base share 21.5% → 34.2%, leaning-back share 24% → 29%. Mixed targets stay at 20%.
+  - **Pool** (`sampling.load_pose_pool`): 30M natural uniform joint draws (6.3 min over 6
+    processes, cached in `runs/pose_pools/`), at most 300 kept per voxel. Voxels with fewer
+    than 100 natural draws are left out: 77 of 3,670 slivers, 0.023% of the natural mass.
+    Every kept voxel has ≥ 100 real poses (95% at the cap of 300), with no duplicates.
+  - **A first version topped up sparse voxels by nudging existing poses (dropped).** A
+    controlled check found it clustered. Keeping k natural seeds in rich voxels and topping
+    up to 100, the synthetic poses sat 6–9× closer to each other than natural ones (at
+    k = 2, 10 and 50), and the wrist-roll spread was 0.23× natural at k = 2. That would have
+    affected 28% of training draws.
+  - **Plan:** v20 = v15's config + `--sampling voxel --no-glides`; v21 = v15's config +
+    `--no-glides` (the control for dropping glides). Write the decision rule first, naming
+    the speeds: behind-the-base held summed over speeds 0.2–1.0, and overall held at 1.0.
+
 - **Log-magnitude error input** (user idea, 2026-11-22): instead of (or alongside) the fine
   tanh channel, feed the error vector scaled by log(1 + |e| / 1 mm) / |e|. That gives equal
   input resolution per decade (1–10 mm as much as 1–10 cm), and it compresses the vector's
