@@ -788,6 +788,16 @@ out-of-distribution):
 - **Adaptive learning rate** (user, 2026-11-23): PolicyIK adapts the learning rate (raise it
   when an update's KL is small, lower it when large; RSL-RL's scheme) instead of our fixed
   3e-4 with a KL stop. Pairs naturally with bigger minibatches, which can take bigger steps.
+- **Pose error in an arm-relative frame** (from PolicyIK, user, 2026-11-23): our position error
+  is in the base frame, so which joints fix "+1 cm in x" depends on where the arm points; with
+  the base swung ~180° every axis flips, and the network has to learn that rotation from
+  the pan angle, with few samples behind the base (where v13 holds 4%). PolicyIK expresses
+  the error in the gripper frame, R_tᵀ(p_g − p_t). For our 5-DOF arm, a simpler option may fit
+  better: rotate by the pan angle only, giving (radial, sideways, up) errors that map onto
+  pan (sideways) and lift/elbow (radial, up) wherever the arm points. The full gripper frame
+  also turns with wrist roll, which changes the error's coordinates without moving the hand.
+  A new observation layout, numpy only (runtime-safe). May stack with v15's joint range for
+  the behind-the-base gap.
 - **Plain per-tick Gaussian noise instead of gSDE** (ablation, user, 2026-11-23): PolicyIK
   explores with white noise and a state-independent σ. That plausibly works for them because
   (a) the action is a step on the reference, so noise is integrated (smoothed), and (b) the
