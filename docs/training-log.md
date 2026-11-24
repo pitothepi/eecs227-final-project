@@ -958,6 +958,31 @@ out-of-distribution):
     earlier comparison table uses speed 1.0. That was a judgment call made with the results
     in view, so it's weaker than a true pre-registration. The start-on-target probe (10 vs 12
     of 26) points the same way as the speed-1.0 call. Future rules should name the speed.
+- **Speed sweep (after v18/v19, user's request): the speed-1.0 call was the one speed where v16
+  doesn't win.** The 51 behind-the-base, non-mixed problems, home + random starts pooled (of
+  102), at six speeds:
+
+  | held | 0.1 | 0.2 | 0.3 | 0.5 | 0.7 | 1.0 |
+  |---|---|---|---|---|---|---|
+  | tuned DLS | 18 | 41 | 48 | 49 | 49 | 49 |
+  | v15 @ 100M | 2 | 7 | 8 | 7 | 9 | 9 |
+  | **v16** | 3 | **12** | **15** | **19** | **14** | 9 |
+  | v17 | 0 | 4 | 3 | 6 | 4 | 7 |
+
+  Reached follows the same shape (v16 22–27 at 0.2–1.0, v15 and v17 9–15). Median final error
+  behind the base: v16 32–53 mm at 0.2–1.0, v15 71–94 mm, v17 90–140 mm. At speed 0.1 nobody
+  arrives in the 8 s episode, DLS included. At 0.2–0.7, v16 holds about twice as many as
+  v15 @ 100M, a gap well outside the v15/v17 spread at those speeds (1–5). At 1.0 the gap
+  closes. The start-on-target probe also runs at speed 1.0 (`gain_probe.py` sets it), so both
+  pieces of evidence against v16 came from that single speed. Training speeds are uniform
+  in 0.1–1.0, so 1.0 is the edge of the training range.
+- **Revised reading:** behind-the-base practice *does* help holding behind the base, at most
+  speeds, and it costs nothing in front (overall held is higher at both benchmark speeds). The
+  decision for v18/v19 should have gone the other way. No harm done, since v18/v19 failed
+  for an unrelated reason (the 2 mm channel). Going forward, v16's config
+  (`--behind-practice 0.25`) is the better base. Still one seed of v16. Open question: why
+  1.0 is different. Perhaps the speed cap clips the policy's wrong-way jumps at lower
+  speeds and not at full speed. Not checked.
 - **Next:** the wrong-way correction behind the base remains. The policy has the joint angles,
   so it could in principle compute which side of the axis it is on; more practice didn't
   make it learn that. A later candidate is an explicit input for it (the signed horizontal
