@@ -772,7 +772,9 @@ out-of-distribution):
   - Behind the base is unchanged (1–4 of 51 held) and jittery (11–14 flips/s there vs 0
     elsewhere). Hypothesis, not checked: close to the base axis and high, small joint moves
     swing the gripper a lot (big Jacobian), so the near-target gain is high again and the
-    resting point becomes unstable, like v11's "reaches and leaves".
+    resting point becomes unstable, like v11's "reaches and leaves". *Checked after v15: wrong.* The
+    gain there is lower, not higher, and often points the wrong way; see "Gain probe" in v15's
+    entry.
 - **Next:** make 8 × 32 envs / minibatch 8,192 the default and train ~100M rather than 160M.
   The remaining gap to DLS is holding and the behind-the-base region. For holding, the
   parked "finer precision window + holding reward" candidate fits the doubled
@@ -836,9 +838,44 @@ out-of-distribution):
   - The overhead circle is not improving with any of these changes. It isn't in the
     training distribution as a task (only its individual points are), and the eval number
     is unstable between checkpoints (24–61 mm).
-- **Next:** keep `--limit-margin 1.0`. For behind the base, first check the gain hypothesis
-  (probe the Jacobian-scaled gain of v15 at a jittering behind-the-base target) before
-  changing anything.
+- **Gain probe (after the run): behind the base, v15 corrects in the wrong direction.** Script
+  `gain_probe.py` / `gain_frame.py` (session scratchpad). For each non-mixed benchmark target
+  tuned DLS holds, take DLS's final pose q* (on target), then:
+  - *Dynamic:* start v15 at q* and run 8 s. Front targets: still held 51 of 59. Behind the
+    base: 9 of 26, and the failures leave within ~0–100 ticks and jitter (10–29 flips/s).
+    So behind the base isn't only a reaching (detour) problem: v15 can't stay on a target
+    even when placed on it.
+  - *Static loop gain:* nudge the target ±1 mm along x, y, z, and map v15's joint step
+    through the Jacobian: G (3 × 3) = gripper motion this tick per unit of error, 1 = all of
+    it corrected. Healthy is small and positive in every direction. Expressed along radial
+    (away from the base axis), tangential (the direction the pan moves the gripper) and
+    vertical:
+
+    | | n | radial | tangential | vertical | share with a negative (wrong-way) radial / tangential term |
+    |---|---|---|---|---|---|
+    | front, held | 51 | 0.10 | 0.15 | 0.38 | 20% / 0% |
+    | front, not held | 8 | 0.05 | 0.14 | 0.13 | 25% / 0% |
+    | behind, held | 9 | 0.08 | 0.03 | 0.08 | 33% / 33% |
+    | behind, not held | 17 | −0.02 | 0.02 | 0.09 | 53% / 47% |
+
+    (Medians. The other 3 front failures have the opposite problem: a largest gain of
+    1.3–1.6 per tick and 13–15 flips/s, i.e. too much gain, as I'd guessed for behind.)
+  - **Reading:** vertical correction is fine everywhere; the horizontal correction collapses
+    behind the base, and about half the time points the wrong way. That fits the geometry:
+    a pan step moves the gripper sideways by (signed distance from the base axis) × step,
+    and that distance changes sign when the arm leans back past the axis. So the base-frame
+    error → pan mapping must flip there, as a function of the other joints, and v15 mostly
+    learned the front-side sign. The gripper (or heading) frame does not remove this flip:
+    the pan moves the gripper along the flex-joint axis with a sign set by which side of the
+    axis it is on, in any frame that turns with the arm. My earlier "too much gain" guess was
+    wrong for behind the base.
+  - Caveats: q* is DLS's configuration, and v15 might prefer another; G is measured with the
+    servos settled (`q_cmd = q`) and no previous action; position only; small n.
+- **Next:** keep `--limit-margin 1.0`. For behind the base, the policy needs near-target
+  practice on the far side of the axis, which it rarely gets (it seldom arrives there, so
+  near practice rarely happens there). Check first how often training episodes have the
+  gripper behind the base within ~2 cm of the target; if rare, start some episodes on or
+  near a behind-the-base target.
 
 ## Candidate ideas (not scheduled)
 
