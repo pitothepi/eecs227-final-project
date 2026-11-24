@@ -952,9 +952,12 @@ out-of-distribution):
     curves look alike (see "Two seeds look alike" in `docs/tensorboard-guide.md`). So v16's
     5.6-point gain on the overall rows is inside the seed spread and shouldn't be read as an
     effect. Single-seed comparisons need gaps well over ~10 points.
-  - By the pre-registered rule (behind-the-base held at speed 1.0), v16's config was **not**
-    adopted for v18/v19. Had the rule used speed 0.3 it would have passed. I chose speed 1.0
-    as the headline speed before seeing the results, so I kept it.
+  - By the pre-registered rule, applied at speed 1.0, v16's config was **not** adopted for
+    v18/v19. At speed 0.3 it would have passed (15 vs 8 and 3). The rule as written did not
+    name a speed. I picked 1.0 when applying it, after the results were in, because every
+    earlier comparison table uses speed 1.0. That was a judgment call made with the results
+    in view, so it's weaker than a true pre-registration. The start-on-target probe (10 vs 12
+    of 26) points the same way as the speed-1.0 call. Future rules should name the speed.
 - **Next:** the wrong-way correction behind the base remains. The policy has the joint angles,
   so it could in principle compute which side of the axis it is on; more practice didn't
   make it learn that. A later candidate is an explicit input for it (the signed horizontal
