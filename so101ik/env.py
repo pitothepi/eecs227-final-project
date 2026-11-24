@@ -99,6 +99,10 @@ REWARDS = {
     "v2": RewardWeights(),
     "v3": RewardWeights(mid_weight=1.0, action_rate_cost=0.0),
     "v3_smooth": RewardWeights(mid_weight=1.0, action_rate_cost=0.1, gate_action_rate=True),
+    # v3_smooth + a holding bonus: 0.5 per tick inside the 5 mm / 5 deg tolerance (about half
+    # what the fine position term pays at the target). Aimed at "reached, then lost" (v14).
+    "v3_hold": RewardWeights(mid_weight=1.0, action_rate_cost=0.1, gate_action_rate=True,
+                             success_bonus=0.5),
 }
 
 #: Reward version used unless another is asked for.

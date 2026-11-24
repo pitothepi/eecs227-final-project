@@ -399,3 +399,17 @@ def test_behind_practice_off_leaves_episodes_unchanged():
 
     np.testing.assert_array_equal(plain.sim.read_q(), explicit.sim.read_q())
     np.testing.assert_array_equal(plain.target.pos, explicit.target.pos)
+
+
+def test_v3_hold_adds_a_bonus_inside_the_success_tolerance_only():
+    """"v3_hold" = "v3_smooth" + 0.5 per tick within 5 mm / 5 deg; nothing changes outside it."""
+    target = Target(pos=np.zeros(3))
+    a = np.zeros(5)
+
+    def extra(distance):
+        err = np.array([distance, 0, 0, 0, 0])
+        return (reward(err, target, a, a, REWARDS["v3_hold"])
+                - reward(err, target, a, a, REWARDS["v3_smooth"]))
+
+    assert np.isclose(extra(0.003), 0.5)
+    assert extra(0.008) == 0.0

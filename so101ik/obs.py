@@ -5,7 +5,7 @@ This one function is used both during training (``env.py``) and at runtime on th
 inputs, in the same order, in both places. A mismatch here is the classic silent sim-to-real
 bug.
 
-There are five named layouts (the one a policy was trained with is saved alongside it):
+There are six named layouts (the one a policy was trained with is saved alongside it):
 
 * ``base`` (23 numbers): joints, command gap, pose error, weights/speed, previous action.
 * ``fine`` (28): base + a magnified view of the pose error near the target (as in PolicyIK).
@@ -16,6 +16,9 @@ There are five named layouts (the one a policy was trained with is saved alongsi
   multiplied by their weights. So an angle the target doesn't care about reads 0, and "every
   error entry is zero" means "the task is done". The zero-bias policy (v12 on) needs that: it
   outputs exactly 0 when the error entries are zero.
+* ``multi_w_fine`` (38): multi_w + a third, finer magnified view (2 mm, 1 degree), weighted like
+  the rest. Inspired by PolicyIK's 0.5 mm channel, but kept above the ~1.2 mm of noise that
+  training's joint-reading noise puts on the error input.
 
 Numpy only (runtime-safe).
 
@@ -28,7 +31,7 @@ from so101ik.arm import CONTROL_HZ
 from so101ik.kinematics import Kinematics, Target
 
 #: Observation layouts, in order of how much they add (see the module docstring).
-OBS_LAYOUTS = ("base", "fine", "fine_vel", "multi", "multi_w")
+OBS_LAYOUTS = ("base", "fine", "fine_vel", "multi", "multi_w", "multi_w_fine")
 
 #: Position error at which the fine channel reaches tanh(1) ~ 0.76, metres. The fine channel is
 #: steep inside ~1 cm and saturates beyond. Smaller = sharper close in, blind sooner.
@@ -42,10 +45,25 @@ FINE_ANGLE_SCALE = 0.05
 MID_POS_SCALE = 0.08
 MID_ANGLE_SCALE = 0.25
 
+#: Scales of the finer "multi_w_fine" channel: position (m) and angles (rad, ~1 degree). Smaller =
+#: sharper in the last millimetre, but below ~1.2 mm (the error noise from env.OBS_NOISE) the
+#: channel would mostly read noise during training.
+FINER_POS_SCALE = 0.002
+FINER_ANGLE_SCALE = 0.0175
+
 
 def obs_dim(layout: str) -> int:
     """Length of the observation vector for a layout (see OBS_LAYOUTS)."""
-    return {"base": 23, "fine": 28, "fine_vel": 33, "multi": 33, "multi_w": 33}[layout]
+    dims = {
+        "base": 23,
+        "fine": 28,
+        "fine_vel": 33,
+        "multi": 33,
+        "multi_w": 33,
+        "multi_w_fine": 38,
+    }
+
+    return dims[layout]
 
 
 def error_indices(layout: str) -> np.ndarray:
@@ -65,6 +83,7 @@ def error_indices(layout: str) -> np.ndarray:
     raw_error = list(range(10, 15))   # [dx, dy, dz, dpitch, droll], after q and q_cmd - q
     fine = list(range(23, 28))        # tanh(error / fine scale), after prev_action
     mid = list(range(28, 33))         # tanh(error / mid scale), "multi" only
+    finer = list(range(33, 38))       # tanh(error / finer scale), "multi_w_fine" only
 
     indices = {
         "base": raw_error,
@@ -72,6 +91,7 @@ def error_indices(layout: str) -> np.ndarray:
         "fine_vel": raw_error + fine,  # its 28-32 is joint velocity
         "multi": raw_error + fine + mid,
         "multi_w": raw_error + fine + mid,
+        "multi_w_fine": raw_error + fine + mid + finer,
     }
 
     return np.array(indices[layout])
@@ -123,8 +143,8 @@ def policy_obs(
     """
     error = kin.pose_error(q, target)
 
-    # multi_w: weight the angle errors, so an angle the target doesn't care about reads 0.
-    if layout == "multi_w":
+    # multi_w(_fine): weight the angle errors, so an angle the target doesn't care about reads 0.
+    if layout in ("multi_w", "multi_w_fine"):
         error[3] *= target.w_pitch
         error[4] *= target.w_roll
 
@@ -136,13 +156,17 @@ def policy_obs(
         prev_action,
     ]
 
-    if layout in ("fine", "fine_vel", "multi", "multi_w"):
+    if layout in ("fine", "fine_vel", "multi", "multi_w", "multi_w_fine"):
         parts.append(np.tanh(error[:3] / FINE_POS_SCALE))
         parts.append(np.tanh(error[3:] / FINE_ANGLE_SCALE))
 
-    if layout in ("multi", "multi_w"):
+    if layout in ("multi", "multi_w", "multi_w_fine"):
         parts.append(np.tanh(error[:3] / MID_POS_SCALE))
         parts.append(np.tanh(error[3:] / MID_ANGLE_SCALE))
+
+    if layout == "multi_w_fine":
+        parts.append(np.tanh(error[:3] / FINER_POS_SCALE))
+        parts.append(np.tanh(error[3:] / FINER_ANGLE_SCALE))
 
     if layout == "fine_vel":
         previous = q if q_prev is None else q_prev

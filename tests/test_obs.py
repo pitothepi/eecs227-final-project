@@ -1,11 +1,11 @@
-"""Tests for the observation layouts (base, fine, fine_vel)."""
+"""Tests for the observation layouts (see obs.OBS_LAYOUTS)."""
 
 import numpy as np
 
 from so101ik.arm import CONTROL_HZ
 from so101ik.kinematics import HOME_Q, Kinematics, Target
-from so101ik.obs import (FINE_ANGLE_SCALE, FINE_POS_SCALE, MID_POS_SCALE, OBS_LAYOUTS, error_indices,
-                         obs_dim, policy_obs)
+from so101ik.obs import (FINE_ANGLE_SCALE, FINE_POS_SCALE, FINER_ANGLE_SCALE, FINER_POS_SCALE,
+                         MID_POS_SCALE, OBS_LAYOUTS, error_indices, obs_dim, policy_obs)
 
 KIN = Kinematics()
 ZERO = np.zeros(5)
@@ -17,6 +17,7 @@ def test_obs_dims():
     assert obs_dim("fine") == 28
     assert obs_dim("fine_vel") == 33
     assert obs_dim("multi") == 33
+    assert obs_dim("multi_w_fine") == 38
     for layout in OBS_LAYOUTS:
         obs = policy_obs(KIN, HOME_Q, HOME_Q, Target(pos=np.ones(3)), ZERO, HOME_Q, layout)
         assert obs.shape == (obs_dim(layout),)
@@ -76,6 +77,7 @@ def test_error_indices_pick_the_error_entries():
     assert error_indices("fine").tolist() == raw + fine
     assert error_indices("fine_vel").tolist() == raw + fine  # 28-32 is joint velocity, not error
     assert error_indices("multi").tolist() == raw + fine + mid
+    assert error_indices("multi_w_fine").tolist() == raw + fine + mid + list(range(33, 38))
 
 
 def test_error_entries_are_zero_at_the_target():
@@ -122,3 +124,25 @@ def test_multi_w_error_is_zero_on_a_position_only_target():
     obs = policy_obs(KIN, HOME_Q, HOME_Q, target, ZERO, HOME_Q, "multi_w")
 
     np.testing.assert_allclose(obs[error_indices("multi_w")], 0.0, atol=1e-6)
+
+
+def test_multi_w_fine_adds_a_millimetre_channel_to_multi_w():
+    """"multi_w_fine" = "multi_w" + tanh(error / 2 mm): a 1 mm error reads ~0.46 there, ~0.1 in
+    the 1 cm channel."""
+    target = Target(pos=KIN.task(HOME_Q)[:3] + np.array([0.001, 0.0, 0.0]))
+    obs = policy_obs(KIN, HOME_Q, HOME_Q, target, ZERO, HOME_Q, "multi_w_fine")
+    multi_w = policy_obs(KIN, HOME_Q, HOME_Q, target, ZERO, HOME_Q, "multi_w")
+
+    np.testing.assert_array_equal(obs[:33], multi_w)
+    assert np.isclose(obs[33], np.tanh(0.001 / FINER_POS_SCALE), atol=1e-6)
+    assert obs[33] > 4 * obs[23]
+
+
+def test_multi_w_fine_weights_the_angles_in_its_millimetre_channel_too():
+    """The new channel sees weight x angle error, like the rest of multi_w (0 = don't care)."""
+    target = Target(pos=np.array([0.2, 0.05, 0.2]), pitch=0.01, roll=-0.01, w_pitch=0.0, w_roll=1.0)
+    obs = policy_obs(KIN, HOME_Q, HOME_Q, target, ZERO, HOME_Q, "multi_w_fine")
+    roll_error = KIN.pose_error(HOME_Q, target)[4]
+
+    assert obs[36] == 0.0
+    assert np.isclose(obs[37], np.tanh(roll_error / FINER_ANGLE_SCALE), atol=1e-6)
