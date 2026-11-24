@@ -37,6 +37,7 @@ The joint angles the policy sees carry ±0.005 rad uniform noise (`env.OBS_NOISE
 | `fine_vel` | 33 | `fine` + joint velocity `(q − q_prev) × 30` (5, rad/s) |
 | `multi` | 33 | `fine` + `tanh(pos error / 8 cm)` (3) + `tanh(angle error / 0.25 rad)` (2) |
 | `multi_w` | 33 | `multi`, but the pitch/roll errors (raw and both tanh views) are multiplied by w_pitch / w_roll, so an angle the target doesn't care about reads 0 (v12 on) |
+| `multi_w_fine` | 38 | `multi_w` + `tanh(pos error / 2 mm)` (3) + `tanh(weighted angle error / 0.0175 rad ≈ 1°)` (2) (v18 on) |
 
 ### Reward versions (`env.py`)
 
@@ -59,6 +60,7 @@ g(d) = 1 − tanh(d / 0.08) if gated (full strength at the target, ~0 beyond 15�
 | `v2` | 1 | 0 | 0.02 | no | 0 |
 | `v3` | 1 | 1 | 0 | – | 0 |
 | `v3_smooth` | 1 | 1 | 0.1 | yes | 0 |
+| `v3_hold` | 1 | 1 | 0.1 | yes | 0.5 |
 
 ### Actor networks
 
@@ -919,6 +921,34 @@ out-of-distribution):
   two draws of the same config.
 - **Changes vs v15:** `--seed 1`, 100M steps.
 - **Config:** v15's plus `--seed 1 --steps 100000000`.
+- **Results:** (pending)
+
+## v18 and v19 (planned): finer precision window, and a holding bonus — branch `experiments`
+
+- **Planned:** 2026-11-23, to launch as soon as v16 and v17 finish (user's request: "the
+  precision window from PolicyIK, on top of the current windows, same tanh, and also the
+  holding reward").
+- **Goal:** does a finer view of the error (v18), and a reward for staying inside the
+  tolerance (v19), improve reaching and holding? Expectation written before launch: little
+  from v18, more from v19. When v15 holds, its final error is already ~0.01 mm (median;
+  95th percentile 2.1 mm), far inside every window. Its misses are at 5–20 mm, where the
+  1 cm channel already has slope, or are "reached, then lost" (23 → 45 from v13 to v14),
+  which is what the bonus targets.
+- **Changes:**
+  - v18: `--obs multi_w_fine`: multi_w + `tanh(error / 2 mm)` and `tanh(weighted angle error /
+    1°)` (38 inputs; the 5 new ones are error entries for zero-bias). PolicyIK's fine channel is
+    0.5 mm / 0.25° (clipped-linear), but here the joint-reading noise in training puts ~1.2 mm
+    (median, 90th percentile 2.2 mm) of noise on the error input every tick, so a 0.5 mm channel
+    would mostly read noise; 2 mm is just above it.
+  - v19: v18 + `--reward v3_hold`: v3_smooth + a flat 0.5 per tick inside the 5 mm / 5°
+    success tolerance (the existing `success_bonus` knob; about half what the fine position
+    term pays at the target).
+- **Base config, decided by v16 vs v15 @ 100M and v17 (rule written before their results):**
+  v16's (`--behind-practice 0.25`) if its behind-the-base held count (home + random starts
+  pooled, out of 102) beats both v15 @ 100M and v17 by more than those two differ from each
+  other, without the front falling more than ~3 points; otherwise v15's. Either way: 8 × 32
+  envs, minibatch 8,192, full joint range, 100M, seed 0.
+- **Compare with:** the base run (v16 or v15 @ 100M), and v17 for the seed noise.
 - **Results:** (pending)
 
 ## Candidate ideas (not scheduled)
