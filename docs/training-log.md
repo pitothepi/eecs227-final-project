@@ -88,33 +88,37 @@ lr 3e-4, γ 0.99, λ 0.95, clip 0.2, ent 0. Exploration "Gauss" = SB3's default 
 per-tick noise; "gSDE" = state-dependent noise redrawn once per rollout (log_std_init −2).
 "Minibatch" = transitions averaged per gradient step (SB3's `batch_size`). "Joint margin" =
 fraction of each joint's range that training start poses and targets come from (the benchmark
-always uses 0.9). Rollout size per update = environments × 128; v11–v13 used 8 workers × 16
+always uses 0.9). "Behind practice" = fraction of episodes that start with the arm leaning back
+past the base axis, holding a near target there (`--behind-practice`, from v16). Seed 0 unless
+noted. Rollout size per update = environments × 128; v11–v13 used 8 workers × 16
 environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 
-| Run | Actor | Reward | Obs | Action mode | Exploration | Squash | Near practice | Raw bound | target_kl | Steps | Minibatch | Joint margin |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| v1 | MLP | v1 | base | relative | Gauss | clip | no | – | – | 10M | 4096 | 0.9 |
-| v2a | MLP | v1 | base | relative | Gauss | clip | no | – | – | v1 + 40M | 4096 | 0.9 |
-| v2b | MLP | v2 | base | relative | Gauss | clip | no | – | – | 40M | 4096 | 0.9 |
-| v3a | MLP | v2 | fine | relative | Gauss | clip | no | – | 0.02 | 40M | 4096 | 0.9 |
-| v3b | MLP | v2 | fine_vel | relative | Gauss | clip | no | – | 0.02 | 40M | 4096 | 0.9 |
-| v4a | MLP | v3 | multi | relative | Gauss | clip | no | – | 0.02 | 40M | 4096 | 0.9 |
-| v4b | MLP | v3_smooth | multi | relative | Gauss | clip | no | – | 0.02 | 40M | 4096 | 0.9 |
-| v5a | MLP | v3_smooth | multi | absolute | gSDE | SB3 `squash_output` | no | – | 0.02 | diverged ~5M | 4096 | 0.9 |
-| v5b | MLP | v3_smooth | multi | relative | gSDE | SB3 `squash_output` | no | – | 0.02 | diverged ~8M | 4096 | 0.9 |
-| v6a | MLP | v3_smooth | multi | absolute | gSDE | env tanh | no | 3 | 0.02 | 40M | 4096 | 0.9 |
-| v6b | MLP | v3_smooth | multi | absolute | gSDE | clip | no | – | 0.02 | 40M | 4096 | 0.9 |
-| v7a | MLP | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 53M (OOM) | 4096 | 0.9 |
-| v7b | MLP | v3_smooth | multi | absolute | gSDE | env tanh | no | 3 | 0.02 | v6a + 26M | 4096 | 0.9 |
-| v8 | MLP | v3_smooth | multi | absolute | gSDE | env tanh | yes | 10 | 0.02 | 50M (stopped) | 4096 | 0.9 |
-| v9 | MLP | v3_smooth | multi | cubic | gSDE | env tanh | yes | 10 | 0.02 | 44M (stopped) | 4096 | 0.9 |
-| v10 | MLP | v3_smooth | multi | expo | gSDE | env tanh | yes | 10 | 0.02 | 80M | 4096 | 0.9 |
-| v7a_rerun | MLP | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M | 4096 | 0.9 |
-| v11 | zero-bias | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M | 4096 | 0.9 |
-| v12 | zero-bias | v3_smooth | multi_w | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M | 4096 | 0.9 |
-| v13 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 80M | 4096 | 0.9 |
-| v14 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M | 8192 | 0.9 |
-| v15 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M | 8192 | 1.0 |
+| Run | Actor | Reward | Obs | Action mode | Exploration | Squash | Near practice | Raw bound | target_kl | Steps | Minibatch | Joint margin | Behind practice |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| v1 | MLP | v1 | base | relative | Gauss | clip | no | – | – | 10M | 4096 | 0.9 | 0 |
+| v2a | MLP | v1 | base | relative | Gauss | clip | no | – | – | v1 + 40M | 4096 | 0.9 | 0 |
+| v2b | MLP | v2 | base | relative | Gauss | clip | no | – | – | 40M | 4096 | 0.9 | 0 |
+| v3a | MLP | v2 | fine | relative | Gauss | clip | no | – | 0.02 | 40M | 4096 | 0.9 | 0 |
+| v3b | MLP | v2 | fine_vel | relative | Gauss | clip | no | – | 0.02 | 40M | 4096 | 0.9 | 0 |
+| v4a | MLP | v3 | multi | relative | Gauss | clip | no | – | 0.02 | 40M | 4096 | 0.9 | 0 |
+| v4b | MLP | v3_smooth | multi | relative | Gauss | clip | no | – | 0.02 | 40M | 4096 | 0.9 | 0 |
+| v5a | MLP | v3_smooth | multi | absolute | gSDE | SB3 `squash_output` | no | – | 0.02 | diverged ~5M | 4096 | 0.9 | 0 |
+| v5b | MLP | v3_smooth | multi | relative | gSDE | SB3 `squash_output` | no | – | 0.02 | diverged ~8M | 4096 | 0.9 | 0 |
+| v6a | MLP | v3_smooth | multi | absolute | gSDE | env tanh | no | 3 | 0.02 | 40M | 4096 | 0.9 | 0 |
+| v6b | MLP | v3_smooth | multi | absolute | gSDE | clip | no | – | 0.02 | 40M | 4096 | 0.9 | 0 |
+| v7a | MLP | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 53M (OOM) | 4096 | 0.9 | 0 |
+| v7b | MLP | v3_smooth | multi | absolute | gSDE | env tanh | no | 3 | 0.02 | v6a + 26M | 4096 | 0.9 | 0 |
+| v8 | MLP | v3_smooth | multi | absolute | gSDE | env tanh | yes | 10 | 0.02 | 50M (stopped) | 4096 | 0.9 | 0 |
+| v9 | MLP | v3_smooth | multi | cubic | gSDE | env tanh | yes | 10 | 0.02 | 44M (stopped) | 4096 | 0.9 | 0 |
+| v10 | MLP | v3_smooth | multi | expo | gSDE | env tanh | yes | 10 | 0.02 | 80M | 4096 | 0.9 | 0 |
+| v7a_rerun | MLP | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M | 4096 | 0.9 | 0 |
+| v11 | zero-bias | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M | 4096 | 0.9 | 0 |
+| v12 | zero-bias | v3_smooth | multi_w | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M | 4096 | 0.9 | 0 |
+| v13 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 80M | 4096 | 0.9 | 0 |
+| v14 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M | 8192 | 0.9 | 0 |
+| v15 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M | 8192 | 1.0 | 0 |
+| v16 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M (running) | 8192 | 1.0 | 0.25 |
+| v17 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M, seed 1 (running) | 8192 | 1.0 | 0 |
 
 ---
 
@@ -876,6 +880,46 @@ out-of-distribution):
   near practice rarely happens there). Check first how often training episodes have the
   gripper behind the base within ~2 cm of the target; if rare, start some episodes on or
   near a behind-the-base target.
+
+## v16: v15 + behind-the-base practice, 100M — branch `experiments`
+
+- **Date:** 2026-11-23, launched ~late evening side by side with v17.
+- **Goal:** fix holding behind the base. v15's gain probe: started exactly on a behind-the-base
+  target, v15 stays only 9 of 26 times (front 51 of 59), because its sideways correction
+  collapses there and about half the time points the wrong way. When the arm leans back
+  past the base axis, a pan step moves the gripper sideways the opposite way, so the right
+  correction flips sign. A practice count (v15 in its own training env, 960 episodes,
+  `practice_count.py` in the session scratchpad) shows it rarely practises there: per litre
+  of reachable space it gets 5.6× fewer on-target ticks behind the base than in front (2.4×
+  from joint-space sampling, the rest because it arrives less often), and with the arm
+  leaning back only 3.6% of on-target ticks, though 25% of valid poses lean back.
+- **Changes vs v15:** `--behind-practice 0.25`: a quarter of episodes start from a random
+  leaning-back pose (`sampling.is_leaning_back`: the gripper is on the far side of the base
+  axis from where the arm faces in HOME_Q at the same pan; turning the pan past 90° doesn't
+  count), and their first segment holds a near target (a few cm away) for 1–5 s. Measured
+  with v15's policy: leaning-back ticks within 5 mm 2.0× (4,375 → 8,905 per 960 episodes),
+  within 2 cm 2.4×, at a cost of ~8% of all on-target ticks. Steps 100M (v14 plateaued at
+  80–100M).
+- **Config:** v15's (`--obs multi_w --reward v3_smooth --sde --squash --near --action-mode expo
+  --zero-bias --workers 8 --envs-per-worker 32 --batch-size 8192 --limit-margin 1.0`) plus
+  `--behind-practice 0.25 --steps 100000000`, seed 0.
+- **Compare with:** v15's 100M checkpoint (`runs/v15/checkpoints/100000000.npz`; same config and
+  seed, constant learning rate, so it equals a 100M run) and v17 (seed 1). Watch the
+  "behind base, reachable" row (v15 final: reached 17.6%, held 7.8%), the start-on-target
+  probe (`gain_probe.py`: 9 of 26), and that the front doesn't get worse.
+- **Results:** (pending)
+
+## v17: v15's config, seed 1, 100M (new baseline, second seed) — branch `experiments`
+
+- **Date:** 2026-11-23, launched side by side with v16.
+- **Goal:** two things. (1) A second seed of the new default config (8 × 32 envs, minibatch
+  8,192, full joint range, 100M), so it's not one lucky run. (2) A noise floor for v16: so
+  far every comparison has been one seed against one seed, and the behind-the-base row has
+  only 51 targets, so a few targets either way is the whole effect. v15 @ 100M and v17 are
+  two draws of the same config.
+- **Changes vs v15:** `--seed 1`, 100M steps.
+- **Config:** v15's plus `--seed 1 --steps 100000000`.
+- **Results:** (pending)
 
 ## Candidate ideas (not scheduled)
 
