@@ -121,8 +121,8 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v15 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M | 8192 | 1.0 | 0 |
 | v16 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M | 8192 | 1.0 | 0.25 |
 | v17 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M, seed 1 | 8192 | 1.0 | 0 |
-| v18 | zero-bias | v3_smooth | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M (running) | 8192 | 1.0 | 0 |
-| v19 | zero-bias | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M (running) | 8192 | 1.0 | 0 |
+| v18 | zero-bias | v3_smooth | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M | 8192 | 1.0 | 0 |
+| v19 | zero-bias | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M | 8192 | 1.0 | 0 |
 
 ---
 
@@ -983,7 +983,7 @@ out-of-distribution):
   overall rows should be treated as possibly luck.
 - **Next:** for decisions that matter, run two seeds of each arm (e.g. v18/v19 with seed 1).
 
-## v18 and v19 (planned): finer precision window, and a holding bonus — branch `experiments`
+## v18 and v19: finer precision window, and a holding bonus — branch `experiments`
 
 - **Planned:** 2026-11-23, to launch as soon as v16 and v17 finish (user's request: "the
   precision window from PolicyIK, on top of the current windows, same tanh, and also the
@@ -1018,7 +1018,50 @@ out-of-distribution):
   - v19: the same with `--reward v3_hold`.
 - **Compare with:** v15 @ 100M (the same config and seed with the old observation), and v17 for
   the seed noise.
-- **Results:** (pending)
+- **Results (100M, both finished 2026-11-24 ~05:15): the 2 mm channel breaks holding. Both runs
+  thrash on target.** Reaching is unchanged, but held falls from ~60% to 10–14%, and the arm
+  jitters at ~12 flips/s where v15 sits still. The thrashing is in v18 as well, so it comes
+  from the new input, not from the bonus. Passes per update 2.30 / 2.32, `std` 0.0179 /
+  0.0169 (v15 @ 100M 0.0126).
+- **Reach benchmark** (speed 1.0):
+
+  | | reached | held | median final | flips/s | position-only held | full-orientation held | behind base held (pooled, of 102) |
+  |---|---|---|---|---|---|---|---|
+  | v15 @ 100M, home | 67.4% | 61.6% | 1.1 mm | 0.0 | 76.9% | 65.1% | 9 |
+  | v18, home | 70.8% | 10.0% | 12.2 mm | 11.8 | 43.6% | 1.8% | 3 |
+  | v19, home | 71.6% | 12.8% | 10.0 mm | 11.8 | 28.2% | 6.4% | 5 |
+  | v15 @ 100M, random start | 64.4% | 58.8% | 1.4 mm | 0.0 | 76.9% | 58.7% | (above) |
+  | v18, random start | 64.4% | 9.8% | 13.0 mm | 11.6 | 35.9% | 0.0% | (above) |
+  | v19, random start | 64.2% | 14.0% | 10.3 mm | 11.6 | 35.9% | 2.8% | (above) |
+
+  At speed 0.3, v19 holds about twice as often as v18 (23–25% vs 11–12%), still far below v15.
+  Start-on-target probe: front stays held v18 16/59, v19 9/59 (v15 @ 100M 53/59). The loop
+  gain now goes wrong in front of the base too. Front targets with a wrong-way eigenvalue:
+  v18 41/60, v19 49/60 (v15 @ 100M 11/60). With a largest gain over 1 (overshoot every
+  tick): v18 12, v19 24 (v15 1).
+- **In TensorBoard, visible from ~30M:** `env/action_change` climbs steadily (0.21 → 0.39 for
+  v18), while v15's stays flat at ~0.22. `eval/flips_per_s` climbs with it (3 → 12) and
+  `eval/held_pct` stays near 0–10% while `reached_pct` rises normally. Training
+  `success_rate` at 100M is 6% (v18) and 10% (v19), against v15's 17%. Added to "Thrashing"
+  in `docs/tensorboard-guide.md`.
+- **Observations:**
+  - **My expectation ("little from v18") was wrong in the other direction: v18 does real
+    harm.** I moved the channel from PolicyIK's 0.5 mm to 2 mm to keep it above the joint
+    reading noise (~1.2 mm median on the error input). That wasn't enough margin: the
+    channel is still mostly noise in training. Its slope at zero is 1/2 mm, so a 1 mm wobble
+    swings it by ~0.5, and the policy has learned a steep and partly wrong-signed response
+    to it near the target. The result is a limit cycle around the target instead of a
+    settle. Hypothesis, not verified: the channel itself is the cause, not something else
+    in the change; the only difference from v15 @ 100M is the 5 extra inputs.
+  - Full-orientation targets suffer most (held 0–6%): the 1° angle channel sits even closer
+    to its noise than the 2 mm position channel.
+  - The bonus may help a little (v19 holds more than v18 at speed 0.3, and a bit more at speed
+    1.0), but one seed of each, on top of a broken observation, can't separate that from luck
+    (see v17).
+- **Next:** drop `multi_w_fine`. The finer view only makes sense if the reading noise in
+  training is smaller than the window, so a 2 mm channel would need less noise, or a wider
+  window (≥5 mm, which the 1 cm channel already nearly covers). If the holding bonus is still
+  of interest, the clean test is v15's config with only `--reward v3_hold` (multi_w obs).
 
 ## Candidate ideas (not scheduled)
 

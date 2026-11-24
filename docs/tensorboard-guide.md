@@ -54,6 +54,10 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
 
 - **Thrashing** (v1, v2a): `action_change` stays far above 1.13 × σ while `std` shrinks, and
   eval `flips_per_s` is high. The policy *intends* to flip; it's not noise.
+  It can also *grow* during training (v18, v19: a 2 mm error input that mostly reads the joint
+  noise): `action_change` climbs steadily from ~30M (0.21 → 0.39; a healthy run stays flat at
+  ~0.22), `eval/flips_per_s` climbs with it (3 → 12), and `eval/held_pct` stays near zero
+  while `reached_pct` rises normally. If `action_change` is rising by ~30M, stop the run.
 - **Small-σ stall** (v2a, ~25M+ steps): as σ → 0.1, `approx_kl` and `clip_fraction` climb (KL
   grows like (Δμ / σ)²), `policy_gradient_loss` drifts back toward 0, and progress stops.
   Remedy: `target_kl` (stop an update's epochs early once KL exceeds it).
