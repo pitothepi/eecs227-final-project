@@ -788,6 +788,13 @@ out-of-distribution):
 - **Adaptive learning rate** (user, 2026-11-23): PolicyIK adapts the learning rate (raise it
   when an update's KL is small, lower it when large; RSL-RL's scheme) instead of our fixed
   3e-4 with a KL stop. Pairs naturally with bigger minibatches, which can take bigger steps.
+- **Plain per-tick Gaussian noise instead of gSDE** (ablation, user, 2026-11-23): PolicyIK
+  explores with white noise and a state-independent σ. That plausibly works for them because
+  (a) the action is a step on the reference, so noise is integrated (smoothed), and (b) the
+  error-dependent gain β shrinks it 10× near the target. We moved to gSDE in v5 partly
+  because per-tick noise made near-target thrashing worse, but v13 now has both ingredients
+  (Δq is added to q_cmd; expo's slope at 0 is 0.1). So "v13 without `--sde`" would test whether
+  gSDE is still needed.
 - **Others from the v11–v13 discussion:** joint-reading noise only on the q input channels
   (PolicyIK) rather than on q before the error is computed (ours puts ~1–2 mm of noise on the
   error inputs); PolicyIK's progress reward (paid only for beating the best-so-far error) with
