@@ -127,3 +127,32 @@ def test_saved_run_remembers_zero_bias(tmp_path):
                                   model.policy.mlp_extractor.zero_error_obs.numpy())
     venv.close()
     resumed_venv.close()
+
+
+def test_saved_run_remembers_limit_margin(tmp_path):
+    """A run trained on the full joint range records it, and resuming keeps training on it."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1, limit_margin=1.0)
+    model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=1)
+    model.learn(total_timesteps=256)
+    save_run(model, venv, tmp_path)
+
+    resumed, resumed_venv = resume_run(tmp_path, n_workers=1, envs_per_worker=1, device="cpu")
+
+    assert json.loads((tmp_path / "config.json").read_text())["limit_margin"] == 1.0
+    assert resumed_venv.get_attr("limit_margin")[0] == 1.0
+    venv.close()
+    resumed_venv.close()
+
+
+def test_eval_logger_keeps_a_policy_per_evaluation(tmp_path):
+    """Every evaluation leaves a deployable checkpoint, named by its step count."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1)
+    model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=1)
+    evaluator = EvalLogger(every_steps=256, n_problems=1, workdir=tmp_path)
+
+    model.learn(total_timesteps=512, callback=evaluator)
+
+    # Evaluations at 256 and 512 steps, plus the final one (also at 512: same file).
+    saved = sorted(p.name for p in (tmp_path / "checkpoints").glob("*.npz"))
+    assert saved == ["000000256.npz", "000000512.npz"]
+    venv.close()

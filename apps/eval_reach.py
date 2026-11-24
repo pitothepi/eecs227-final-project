@@ -138,6 +138,10 @@ def print_summary(rows: list[dict]) -> None:
 
     groups.append(("mixed (orientation on)", lambda r: r["mixed"] and r["preset"] != "position"))
 
+    # Behind the base (target x < 0): where local IK can get trapped and the policy rarely
+    # trains. Needs the target position, so only rows that carry it.
+    groups.append(("behind base, reachable", lambda r: r.get("target_x", 0.0) < 0 and not r["mixed"]))
+
     for name, keep in groups:
         sel = [r for r in rows if keep(r)]
 

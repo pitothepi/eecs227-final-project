@@ -13,6 +13,8 @@ for EPISODE_TICKS, and scores it:
 * **time to reach**, **joint path length** (total joint travel), **compute time per step**.
 * **flips per second**: how often the commanded joints reverse direction in the last second,
   averaged over joints. A controller that settles scores ~0; one that thrashes scores high.
+* **target_x**: the target's x position, metres; negative = behind the base, where local IK
+  can get trapped.
 
 Each problem can start from its own random pose (``start="random"``, sometimes awkward) or from
 HOME_Q (``start="home"``). Random starts expose joint-limit traps; home starts measure precision.
@@ -199,6 +201,7 @@ def run_episode(
         "speed": speed,
         "start": start,
         "preset": weight_preset(target),
+        "target_x": float(target.pos[0]),  # < 0 = behind the base (see eval_reach's summary)
         "mixed": problem.mixed,
         "reached": bool(ok.any()),
         "held": bool(ok[-HOLD_TICKS:].all()),

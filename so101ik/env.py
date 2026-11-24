@@ -33,7 +33,7 @@ from so101ik.controllers import (
 )
 from so101ik.kinematics import Target
 from so101ik.obs import obs_dim, policy_obs
-from so101ik.sampling import Segment, sample_segment, sample_valid_q, segment_target
+from so101ik.sampling import LIMIT_MARGIN, Segment, sample_segment, sample_valid_q, segment_target
 from so101ik.sim import SimArm
 
 #: Episode length, ticks (15 s at 30 Hz).
@@ -178,6 +178,7 @@ class ReachEnv(gym.Env):
         squash: bool = False,
         near: bool = False,
         raw_bound: float = RAW_ACTION_BOUND,
+        limit_margin: float = LIMIT_MARGIN,
     ):
         """Create the environment.
 
@@ -190,6 +191,9 @@ class ReachEnv(gym.Env):
                 action clipped to [-1, 1].
             near: Make some hold segments "near" targets, a few cm from the arm (see
                 sampling.P_NEAR), for close-in practice.
+            raw_bound: Bound on the raw action when squashing (see controllers.RAW_ACTION_BOUND).
+            limit_margin: Fraction of each joint's range that start poses and targets are drawn
+                from (see sampling.LIMIT_MARGIN). 1.0 = the full range, up to the hard stops.
         """
         self.reward_weights = REWARDS[reward]
         self.obs_layout = obs_layout
@@ -197,6 +201,7 @@ class ReachEnv(gym.Env):
         self.squash = squash
         self.raw_bound = raw_bound  # only used when squashing (see controllers.RAW_ACTION_BOUND)
         self.near = near
+        self.limit_margin = limit_margin
         self._q_seen_before = None  # the joint reading the policy saw last tick (for velocity)
         self.sim = SimArm()
         self._scratch = SimArm()  # sampling teleports its arm; keep that away from self.sim
@@ -216,7 +221,7 @@ class ReachEnv(gym.Env):
         super().reset(seed=seed)  # seeds self.np_random
 
         # Random collision-free start pose, with the command starting where the arm is.
-        q = sample_valid_q(self._scratch, self.np_random)
+        q = sample_valid_q(self._scratch, self.np_random, self.limit_margin)
         self.sim.reset(q)
         self.q_cmd = q.copy()
         self.prev_action = np.zeros(5, dtype=np.float32)
@@ -296,7 +301,8 @@ class ReachEnv(gym.Env):
     def _start_segment(self, previous: Target) -> None:
         """Draw the next path segment, starting from the previous target."""
         q_now = self.sim.read_q() if self.near else None
-        self.segment: Segment = sample_segment(self._scratch, self.np_random, previous, q_now)
+        self.segment: Segment = sample_segment(self._scratch, self.np_random, previous, q_now,
+                                               self.limit_margin)
         self.segment_tick = 0
         self.target = segment_target(self.segment, 0)
 

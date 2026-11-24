@@ -28,6 +28,8 @@ from so101ik.kinematics import Target, wrap
 from so101ik.sim import SimArm
 
 #: Fraction of each joint's range used for random poses. <1 keeps poses away from hard stops.
+#: The benchmark always uses this default. Training can override it (``--limit-margin``): at 0.9
+#: about a third of behind-the-base targets are never drawn (15% of targets vs 22% at 1.0).
 LIMIT_MARGIN = 0.9
 
 #: Lowest allowed gripper height for sampled poses, metres (keeps targets off the floor).
@@ -72,7 +74,9 @@ NEAR_JOINT_NUDGE = 0.1
 MAX_NEAR_TRIES = 50
 
 
-def sample_valid_q(sim: SimArm, rng: np.random.Generator) -> np.ndarray:
+def sample_valid_q(
+    sim: SimArm, rng: np.random.Generator, margin: float = LIMIT_MARGIN
+) -> np.ndarray:
     """A random joint pose that is collision-free with the gripper above MIN_HEIGHT.
 
     Uses rejection sampling: draw uniformly inside the (shrunk) limits until a pose passes.
@@ -82,12 +86,13 @@ def sample_valid_q(sim: SimArm, rng: np.random.Generator) -> np.ndarray:
     Args:
         sim: A SimArm used for collision checking.
         rng: Random number generator.
+        margin: Fraction of each joint's range to draw from, (0, 1] (see LIMIT_MARGIN).
 
     Returns:
         Joint angles, shape (5,), radians.
     """
     while True:
-        q = rng.uniform(LIMIT_MARGIN * sim.kin.q_lo, LIMIT_MARGIN * sim.kin.q_hi)
+        q = rng.uniform(margin * sim.kin.q_lo, margin * sim.kin.q_hi)
         sim.reset(q)
 
         if not sim.in_collision() and sim.site_pos()[2] > MIN_HEIGHT:
@@ -95,7 +100,7 @@ def sample_valid_q(sim: SimArm, rng: np.random.Generator) -> np.ndarray:
 
 
 def sample_target(
-    sim: SimArm, rng: np.random.Generator, speed: float = 1.0
+    sim: SimArm, rng: np.random.Generator, speed: float = 1.0, margin: float = LIMIT_MARGIN
 ) -> tuple[Target, bool, np.ndarray]:
     """A random target: the pose of a random valid joint configuration, sometimes "mixed".
 
@@ -103,17 +108,18 @@ def sample_target(
         sim: A scratch SimArm used for collision checking (it gets teleported).
         rng: Random number generator.
         speed: Target.speed for the returned target.
+        margin: Fraction of each joint's range to draw poses from (see LIMIT_MARGIN).
 
     Returns:
         ``(target, mixed, q_goal)``: the target; whether its orientation came from a different
         pose than its position; and the joint pose its position came from, shape (5,), radians.
     """
-    q_goal = sample_valid_q(sim, rng)
+    q_goal = sample_valid_q(sim, rng, margin)
     x = sim.kin.task(q_goal)
     mixed = rng.random() < MIXED_PROB
 
     if mixed:
-        x_other = sim.kin.task(sample_valid_q(sim, rng))
+        x_other = sim.kin.task(sample_valid_q(sim, rng, margin))
         pitch, roll = x_other[3], x_other[4]
     else:
         pitch, roll = x[3], x[4]
@@ -145,7 +151,11 @@ class Segment:
 
 
 def sample_near_target(
-    sim: SimArm, rng: np.random.Generator, q_now: np.ndarray, speed: float = 1.0
+    sim: SimArm,
+    rng: np.random.Generator,
+    q_now: np.ndarray,
+    speed: float = 1.0,
+    margin: float = LIMIT_MARGIN,
 ) -> Target:
     """A reachable target a few centimetres from the arm's current pose.
 
@@ -160,11 +170,12 @@ def sample_near_target(
         rng: Random number generator.
         q_now: The arm's current joint angles, shape (5,), radians.
         speed: Target.speed for the returned target.
+        margin: Fraction of each joint's range the nudged pose must stay in (see LIMIT_MARGIN).
 
     Returns:
         The target.
     """
-    lo, hi = LIMIT_MARGIN * sim.kin.q_lo, LIMIT_MARGIN * sim.kin.q_hi
+    lo, hi = margin * sim.kin.q_lo, margin * sim.kin.q_hi
 
     for _ in range(MAX_NEAR_TRIES):
         nudge = rng.uniform(-1.0, 1.0, size=5) * rng.uniform(0.0, NEAR_JOINT_NUDGE)
@@ -174,7 +185,7 @@ def sample_near_target(
         if not sim.in_collision() and sim.site_pos()[2] > MIN_HEIGHT:
             break
     else:
-        q = sample_valid_q(sim, rng)  # nothing valid nearby: fall back to an ordinary target
+        q = sample_valid_q(sim, rng, margin)  # nothing valid nearby: an ordinary target instead
 
     x = sim.kin.task(q)
     w_pitch, w_roll = rng.choice(WEIGHT_CHOICES, size=2, p=WEIGHT_PROBS)
@@ -188,6 +199,7 @@ def sample_segment(
     rng: np.random.Generator,
     previous: Target,
     q_now: np.ndarray | None = None,
+    margin: float = LIMIT_MARGIN,
 ) -> Segment:
     """Draw the next segment of a random target path.
 
@@ -202,6 +214,7 @@ def sample_segment(
         previous: The target at the end of the previous segment (where a glide starts).
         q_now: The arm's current joint angles, shape (5,), radians, to enable near targets;
             None = no near targets.
+        margin: Fraction of each joint's range targets are drawn from (see LIMIT_MARGIN).
 
     Returns:
         The new segment.
@@ -209,11 +222,11 @@ def sample_segment(
     speed = float(rng.uniform(*SPEED_RANGE))
 
     if q_now is not None and rng.random() < P_NEAR:
-        near = sample_near_target(sim, rng, q_now, speed)
+        near = sample_near_target(sim, rng, q_now, speed, margin)
         ticks = int(rng.uniform(*HOLD_S) * CONTROL_HZ)
         return Segment(start=near, end=near, ticks=ticks, moving=False, mixed=False)
 
-    end, mixed, _ = sample_target(sim, rng, speed=speed)
+    end, mixed, _ = sample_target(sim, rng, speed=speed, margin=margin)
 
     if rng.random() >= P_MOVING:
         ticks = int(rng.uniform(*HOLD_S) * CONTROL_HZ)

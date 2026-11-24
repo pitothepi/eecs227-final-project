@@ -9,8 +9,8 @@ from so101ik.controllers import DLSController, step_limit
 from so101ik.env import EPISODE_TICKS, REWARDS, ReachEnv, reward
 from so101ik.kinematics import Target
 from so101ik.obs import obs_dim, policy_obs
-from so101ik.sampling import (GLIDE_SPEED_RANGE, Segment, sample_near_target, sample_segment,
-                               segment_target)
+from so101ik.sampling import (GLIDE_SPEED_RANGE, LIMIT_MARGIN, Segment, sample_near_target,
+                               sample_segment, sample_valid_q, segment_target)
 from so101ik.sim import SimArm
 
 ZERO = np.zeros(5)
@@ -314,3 +314,28 @@ def test_near_target_falls_back_when_the_arm_is_somewhere_invalid():
     target = sample_near_target(sim, rng, below_floor)
 
     assert target.pos[2] > 0.0
+
+
+def test_full_joint_range_reaches_poses_the_default_margin_excludes():
+    """margin=1.0 samples poses past 90% of a joint's range; the default never does."""
+    sim = SimArm()
+    rng = np.random.default_rng(0)
+
+    def fraction_of_range(q: np.ndarray) -> float:
+        # How far the most extreme joint is toward its limit, 0 (centre) .. 1 (hard stop).
+        return float(np.max(np.where(q > 0, q / sim.kin.q_hi, q / sim.kin.q_lo)))
+
+    default = [fraction_of_range(sample_valid_q(sim, rng)) for _ in range(200)]
+    full = [fraction_of_range(sample_valid_q(sim, rng, margin=1.0)) for _ in range(200)]
+
+    assert max(default) <= LIMIT_MARGIN + 1e-9
+    assert max(full) > LIMIT_MARGIN
+
+
+def test_env_keeps_its_limit_margin():
+    """ReachEnv remembers the joint-range margin it samples with (default LIMIT_MARGIN)."""
+    env = ReachEnv(limit_margin=1.0)
+    env.reset(seed=0)
+
+    assert env.limit_margin == 1.0
+    assert ReachEnv().limit_margin == LIMIT_MARGIN

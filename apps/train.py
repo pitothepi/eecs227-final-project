@@ -33,11 +33,13 @@ from stable_baselines3.common.callbacks import CallbackList  # noqa: E402
 from so101ik.controllers import ACTION_MODES, RAW_ACTION_BOUND  # noqa: E402
 from so101ik.env import DEFAULT_REWARD, REWARDS  # noqa: E402
 from so101ik.obs import OBS_LAYOUTS  # noqa: E402
+from so101ik.sampling import LIMIT_MARGIN  # noqa: E402
 from so101ik.training import (  # noqa: E402
     DEVICE,
     ENVS_PER_WORKER,
     EvalLogger,
     N_WORKERS,
+    PPO_KWARGS,
     SuccessLogger,
     export_policy,
     make_model,
@@ -82,6 +84,14 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--zero-bias", action="store_true",
                    help="zero-bias policy: action exactly 0 at zero pose error (see "
                         "so101ik/zero_bias.py); ignored when resuming")
+    p.add_argument("--batch-size", type=int, default=PPO_KWARGS["batch_size"],
+                   help="PPO minibatch: transitions averaged per gradient step. Scale it with "
+                        "the rollout (workers x envs x n_steps) to keep the steps per update; "
+                        "ignored when resuming")
+    p.add_argument("--limit-margin", type=float, default=LIMIT_MARGIN,
+                   help="fraction of each joint's range that training start poses and targets "
+                        "come from (see sampling.LIMIT_MARGIN; the benchmark always uses the "
+                        "default); ignored when resuming")
     p.add_argument("--resume", type=Path, default=None,
                    help="continue training a saved run (e.g. runs/v1); --steps are then *extra* steps")
 
@@ -100,15 +110,16 @@ def main() -> None:
         venv = make_vec_env(args.workers, args.envs_per_worker, seed=args.seed,
                             reward=args.reward or DEFAULT_REWARD, obs_layout=args.obs,
                             action_mode=args.action_mode, squash=args.squash, near=args.near,
-                            raw_bound=args.raw_bound)
+                            raw_bound=args.raw_bound, limit_margin=args.limit_margin)
         model = make_model(venv, tensorboard_log=str(run_dir), device=args.device, sde=args.sde,
-                           zero_bias=args.zero_bias, seed=args.seed)
+                           zero_bias=args.zero_bias, seed=args.seed, batch_size=args.batch_size)
 
     reward = venv.get_attr("reward_weights")[0]
     print(f"training on {model.device}, {venv.num_envs} envs, obs {venv.get_attr('obs_layout')[0]}, "
           f"actions {venv.get_attr('action_mode')[0]}, squash {venv.get_attr('squash')[0]}, "
           f"near {venv.get_attr('near')[0]}, raw bound {venv.get_attr('raw_bound')[0]}, "
           f"gSDE {model.use_sde}, zero-bias {isinstance(model.policy, ZeroBiasPolicy)}, "
+          f"minibatch {model.batch_size}, joint margin {venv.get_attr('limit_margin')[0]}, "
           f"reward {reward}", flush=True)
 
     # Callbacks: training-time averages every rollout, a deterministic benchmark eval every

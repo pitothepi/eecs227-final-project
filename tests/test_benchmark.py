@@ -18,6 +18,7 @@ from so101ik.sim import SimArm
 ROW_FIELDS = (
     "id", "controller", "speed", "preset", "mixed", "reached", "held", "time_to_reach_s",
     "final_pos_mm", "final_pitch_deg", "final_roll_deg", "path_len_rad", "step_us", "flips_per_s",
+    "target_x",
 )
 
 

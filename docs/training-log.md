@@ -83,32 +83,38 @@ Action a: clipped to [−1, 1], or with `squash` a = tanh(a_raw), a_raw ∈ [−
 
 ### Runs
 
-Common to all: PPO, MLP 2×256 (separate actor and critic), n_steps 128, batch 4096, 10 epochs,
+Common to all: PPO, MLP 2×256 (separate actor and critic), n_steps 128, 10 epochs,
 lr 3e-4, γ 0.99, λ 0.95, clip 0.2, ent 0. Exploration "Gauss" = SB3's default independent
 per-tick noise; "gSDE" = state-dependent noise redrawn once per rollout (log_std_init −2).
+"Minibatch" = transitions averaged per gradient step (SB3's `batch_size`). "Joint margin" =
+fraction of each joint's range that training start poses and targets come from (the benchmark
+always uses 0.9). Rollout size per update = environments × 128; v11–v13 used 8 workers × 16
+environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 
-| Run | Actor | Reward | Obs | Action mode | Exploration | Squash | Near practice | Raw bound | target_kl | Steps |
-|---|---|---|---|---|---|---|---|---|---|---|
-| v1 | MLP | v1 | base | relative | Gauss | clip | no | – | – | 10M |
-| v2a | MLP | v1 | base | relative | Gauss | clip | no | – | – | v1 + 40M |
-| v2b | MLP | v2 | base | relative | Gauss | clip | no | – | – | 40M |
-| v3a | MLP | v2 | fine | relative | Gauss | clip | no | – | 0.02 | 40M |
-| v3b | MLP | v2 | fine_vel | relative | Gauss | clip | no | – | 0.02 | 40M |
-| v4a | MLP | v3 | multi | relative | Gauss | clip | no | – | 0.02 | 40M |
-| v4b | MLP | v3_smooth | multi | relative | Gauss | clip | no | – | 0.02 | 40M |
-| v5a | MLP | v3_smooth | multi | absolute | gSDE | SB3 `squash_output` | no | – | 0.02 | diverged ~5M |
-| v5b | MLP | v3_smooth | multi | relative | gSDE | SB3 `squash_output` | no | – | 0.02 | diverged ~8M |
-| v6a | MLP | v3_smooth | multi | absolute | gSDE | env tanh | no | 3 | 0.02 | 40M |
-| v6b | MLP | v3_smooth | multi | absolute | gSDE | clip | no | – | 0.02 | 40M |
-| v7a | MLP | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 53M (OOM) |
-| v7b | MLP | v3_smooth | multi | absolute | gSDE | env tanh | no | 3 | 0.02 | v6a + 26M |
-| v8 | MLP | v3_smooth | multi | absolute | gSDE | env tanh | yes | 10 | 0.02 | 50M (stopped) |
-| v9 | MLP | v3_smooth | multi | cubic | gSDE | env tanh | yes | 10 | 0.02 | 44M (stopped) |
-| v10 | MLP | v3_smooth | multi | expo | gSDE | env tanh | yes | 10 | 0.02 | 80M |
-| v7a_rerun | MLP | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M |
-| v11 | zero-bias | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M |
-| v12 | zero-bias | v3_smooth | multi_w | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M |
-| v13 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 80M |
+| Run | Actor | Reward | Obs | Action mode | Exploration | Squash | Near practice | Raw bound | target_kl | Steps | Minibatch | Joint margin |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| v1 | MLP | v1 | base | relative | Gauss | clip | no | – | – | 10M | 4096 | 0.9 |
+| v2a | MLP | v1 | base | relative | Gauss | clip | no | – | – | v1 + 40M | 4096 | 0.9 |
+| v2b | MLP | v2 | base | relative | Gauss | clip | no | – | – | 40M | 4096 | 0.9 |
+| v3a | MLP | v2 | fine | relative | Gauss | clip | no | – | 0.02 | 40M | 4096 | 0.9 |
+| v3b | MLP | v2 | fine_vel | relative | Gauss | clip | no | – | 0.02 | 40M | 4096 | 0.9 |
+| v4a | MLP | v3 | multi | relative | Gauss | clip | no | – | 0.02 | 40M | 4096 | 0.9 |
+| v4b | MLP | v3_smooth | multi | relative | Gauss | clip | no | – | 0.02 | 40M | 4096 | 0.9 |
+| v5a | MLP | v3_smooth | multi | absolute | gSDE | SB3 `squash_output` | no | – | 0.02 | diverged ~5M | 4096 | 0.9 |
+| v5b | MLP | v3_smooth | multi | relative | gSDE | SB3 `squash_output` | no | – | 0.02 | diverged ~8M | 4096 | 0.9 |
+| v6a | MLP | v3_smooth | multi | absolute | gSDE | env tanh | no | 3 | 0.02 | 40M | 4096 | 0.9 |
+| v6b | MLP | v3_smooth | multi | absolute | gSDE | clip | no | – | 0.02 | 40M | 4096 | 0.9 |
+| v7a | MLP | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 53M (OOM) | 4096 | 0.9 |
+| v7b | MLP | v3_smooth | multi | absolute | gSDE | env tanh | no | 3 | 0.02 | v6a + 26M | 4096 | 0.9 |
+| v8 | MLP | v3_smooth | multi | absolute | gSDE | env tanh | yes | 10 | 0.02 | 50M (stopped) | 4096 | 0.9 |
+| v9 | MLP | v3_smooth | multi | cubic | gSDE | env tanh | yes | 10 | 0.02 | 44M (stopped) | 4096 | 0.9 |
+| v10 | MLP | v3_smooth | multi | expo | gSDE | env tanh | yes | 10 | 0.02 | 80M | 4096 | 0.9 |
+| v7a_rerun | MLP | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M | 4096 | 0.9 |
+| v11 | zero-bias | v3_smooth | multi | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M | 4096 | 0.9 |
+| v12 | zero-bias | v3_smooth | multi_w | absolute | gSDE | env tanh | yes | 3 | 0.02 | 80M | 4096 | 0.9 |
+| v13 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 80M | 4096 | 0.9 |
+| v14 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | (running) | 8192 | 0.9 |
+| v15 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | (running) | 8192 | 1.0 |
 
 ---
 
@@ -684,6 +690,55 @@ out-of-distribution):
   that fit the miss breakdown: continue v13 (still rising at 80M), more envs per update,
   near-limit / behind-the-base training targets for the far misses.
 
+## v14: v13 with bigger rollouts and minibatches (8 × 32 envs, minibatch 8,192), 160M — branch `experiments`
+
+- **Date:** 2026-11-23, launched ~18:05 side by side with v15.
+- **Goal:** do less noisy gradient steps help? The near-target signal is faint and v13 was still
+  rising at 80M. PolicyIK used 6× more data per update than us (98k vs 16k) for a similar
+  number of gradient steps (~260k vs ~195k), which may be part of how it got sub-mm precision.
+- **Changes vs v13:** 8 workers × 32 envs (was 8 × 16), so each update collects 32,768
+  transitions instead of 16,384; minibatch 8,192 (was 4,096), so each update still takes
+  4 minibatches × 10 passes = 40 gradient steps, each averaging twice the data. 160M steps =
+  ~4,900 updates, the same count as v13's 80M. Learning rate unchanged (3e-4), even though
+  less noisy steps could take a bigger one, to keep the comparison clean. Also new for every
+  run from here: a policy saved at each eval (`runs/<name>/checkpoints/<steps>.npz`).
+- **Throughput test (two runs at once, v13 config, 1M steps each):** 8 × 16 → 7,840 steps/s
+  per run, 8 × 32 → 9,240 (+18%), 8 × 64 → ran out of memory (stopped at 138 MB free).
+  So an update takes 3.5 s instead of 2.1 s (1.7×): about 60% as many updates per hour. Peak
+  memory with two 8 × 32 runs (and the playground open): 11.3 of 13.9 GB.
+- **Config:** `--obs multi_w --reward v3_smooth --sde --squash --near --action-mode expo
+  --zero-bias --workers 8 --envs-per-worker 32 --batch-size 8192 --steps 160000000`, raw bound 3,
+  GPU, target_kl 0.02, seed 0. Expected ~4.8 h.
+- **Compare with v13 at equal updates** (v14 at 2× v13's step count) for "does cleaner data
+  per step help?", and at equal wall-clock time for "is it worth it?". If v14 is still rising
+  at 160M, continue it with `--resume`.
+- **Results:** (pending)
+
+## v15: v14 + training targets from the full joint range — branch `experiments`
+
+- **Date:** 2026-11-23, launched ~18:05 side by side with v14.
+- **Goal:** reaching behind the base. v13 holds 4% of benchmark targets behind the base
+  (x < 0), and 0% of those more than 10 cm behind (tuned DLS: 51% and 33%), and its far
+  misses cluster there and high near the base axis. In the playground (user, 2026-11-23) v13
+  *tries* the base swing on an overhead circle near x ≈ 0 but does it badly, and "wigs out"
+  further back. The 90% margin removes about a third of behind-the-base training targets (15%
+  of all targets vs 22% at the full range) and over half of the low ones (0.75% vs 1.66% for
+  x < −10 cm, z < 20 cm); the shoulder pan is the most common joint cut off (24% of
+  behind-the-base poses need it past 90%). See "Targets near the joint limits" below.
+- **Doubt going in:** the benchmark's behind-the-base targets are all drawn at margin 0.9, the
+  same as v13's training, and v13 still fails them, so the margin is probably not the main
+  cause. With random starts, v13 holds 2 of 8 behind-the-base targets when it starts behind
+  the base, and 2 of 43 when it starts in front: the hard part looks like the detour (error
+  first grows, then shrinks), against a ~3 s reward horizon (γ 0.99) and σ ≈ 0.01. If v15's
+  behind-the-base held % barely moves, that supports the detour/exploration explanation.
+- **Changes vs v14:** `--limit-margin 1.0`: training start poses, targets and near targets
+  come from the full joint range. The benchmark and evals keep 0.9, so numbers stay comparable.
+- **Config:** as v14 plus `--limit-margin 1.0`.
+- **Watch:** the new "behind base, reachable" row of `apps/eval_reach.py` (v13 4%, DLS 51%),
+  far misses, the overhead circle; and that the rest doesn't get worse (more training time
+  spent on hard targets).
+- **Results:** (pending)
+
 ## Candidate ideas (not scheduled)
 
 - **Log-magnitude error input** (user idea, 2026-11-22): instead of (or alongside) the fine
@@ -704,7 +759,24 @@ out-of-distribution):
   even at easy targets. Worth trying after a precision fix, with a *training-only* margin (keep
   the benchmark at 0.9 so numbers stay comparable): could RL learn to get round the traps that
   local IK falls into? That would be a place the policy beats DLS. Real arm: stay away from
-  the hard stops regardless.
+  the hard stops regardless. **Scheduled as v15** (2026-11-23).
+- **Finer precision window + holding reward** (user idea, 2026-11-23): a ~2 mm tanh channel (or
+  rearranged scales) so sub-mm errors are loud, plus a reward for staying inside tolerance
+  (PolicyIK's "dwell"; without it their policies "touched the tolerance and then left it").
+  v1 had a +1/tick bonus inside 5 mm / 5°, but no run before v11 could settle, so it never got
+  a fair test. Next pair if v14 doesn't improve holding precision by itself. Half of v13's
+  5–20 mm near misses carry > 5° tilt error, so the angle channels matter too.
+- **Adaptive learning rate** (user, 2026-11-23): PolicyIK adapts the learning rate (raise it
+  when an update's KL is small, lower it when large; RSL-RL's scheme) instead of our fixed
+  3e-4 with a KL stop. Pairs naturally with bigger minibatches, which can take bigger steps.
+- **Others from the v11–v13 discussion:** joint-reading noise only on the q input channels
+  (PolicyIK) rather than on q before the error is computed (ours puts ~1–2 mm of noise on the
+  error inputs); PolicyIK's progress reward (paid only for beating the best-so-far error) with
+  the best-so-far as an input; fewer or slower glides (glides point toward the workspace
+  centroid 91% of the time, and v11's leftover offsets lean that way); an entropy bonus or a
+  floor on σ (it collapses ~2× faster with the zero-bias actor); oversampling targets that
+  cross over the top of the base, if v15's wider range isn't enough; PolicyIK's
+  error-dependent gain β instead of expo.
 
 ---
 

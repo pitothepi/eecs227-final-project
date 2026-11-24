@@ -19,6 +19,7 @@ Read next: ``apps/train.py``.
 """
 
 import json
+import shutil
 import warnings
 from functools import partial
 from pathlib import Path
@@ -37,6 +38,7 @@ from so101ik.kinematics import HOME_Q
 from so101ik.loop import run_trace
 from so101ik.obs import error_indices
 from so101ik.plots import trace_figure
+from so101ik.sampling import LIMIT_MARGIN
 from so101ik.sim import SimArm
 from so101ik.trajectories import DEFAULT_CENTER, DEFAULT_SIZE, SCENARIOS, circle, square
 from so101ik.zero_bias import ZeroBiasPolicy
@@ -121,6 +123,7 @@ def make_vec_env(
     squash: bool = False,
     near: bool = False,
     raw_bound: float = RAW_ACTION_BOUND,
+    limit_margin: float = LIMIT_MARGIN,
 ) -> VecNormalize:
     """Create n_workers x envs_per_worker ReachEnvs, wrapped in VecMonitor and VecNormalize.
 
@@ -136,12 +139,14 @@ def make_vec_env(
         squash: The env executes tanh(raw action) (see controllers.RAW_ACTION_BOUND).
         near: Some hold targets are placed a few cm from the arm (see sampling.P_NEAR).
         raw_bound: Bound on the raw action when squashing (see controllers.RAW_ACTION_BOUND).
+        limit_margin: Fraction of each joint's range that start poses and targets are drawn
+            from (see sampling.LIMIT_MARGIN). Training only: the benchmark keeps the default.
 
     Returns:
         The normalized vectorized environment.
     """
     env_fn = partial(ReachEnv, reward=reward, obs_layout=obs_layout, action_mode=action_mode,
-                     squash=squash, near=near, raw_bound=raw_bound)
+                     squash=squash, near=near, raw_bound=raw_bound, limit_margin=limit_margin)
     if n_workers == 1 and envs_per_worker == 1:
         venv = DummyVecEnv([env_fn])
     else:
@@ -256,7 +261,9 @@ class EvalLogger(BaseCallback):
         Args:
             every_steps: Evaluate whenever this many more environment steps have passed.
             n_problems: How many benchmark problems to run each time.
-            workdir: Folder for the temporary exported policy (eval_policy.npz).
+            workdir: Folder for the exported policy (eval_policy.npz) and a copy of it per
+                evaluation (checkpoints/<steps>.npz, e.g. 064000000.npz), so a good moment
+                mid-training can be loaded in the playground or traced later.
             start: "home" or "random" start poses (see benchmark.START_POSES).
             speed: Target.speed for the episodes.
         """
@@ -264,6 +271,7 @@ class EvalLogger(BaseCallback):
         self.every_steps = every_steps
         self.problems = load_benchmark()[:n_problems]
         self.policy_path = Path(workdir) / "eval_policy.npz"
+        self.checkpoint_dir = Path(workdir) / "checkpoints"
         self.start = start
         self.speed = speed
 
@@ -328,6 +336,10 @@ class EvalLogger(BaseCallback):
         export_policy(self.model, self.model.get_env(), self.policy_path)
         policy = PolicyController(self._sim.kin, self.policy_path)
 
+        # Keep this moment's policy (~300 KB). Zero-padded so the files sort by step count.
+        self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy(self.policy_path, self.checkpoint_dir / f"{self.num_timesteps:09d}.npz")
+
         rows = [run_episode(self._sim, policy, problem, self.speed, i, self.start)
                 for i, problem in enumerate(self.problems)]
 
@@ -373,6 +385,8 @@ def save_run(model: PPO, venv: VecNormalize, run_dir: Path) -> None:
         "near": bool(venv.get_attr("near")[0]),
         "raw_bound": float(venv.get_attr("raw_bound")[0]),
         "zero_bias": isinstance(model.policy, ZeroBiasPolicy),
+        "limit_margin": float(venv.get_attr("limit_margin")[0]),
+        "batch_size": int(model.batch_size),
     }
     (run_dir / "config.json").write_text(json.dumps(config))
 
@@ -414,7 +428,8 @@ def resume_run(
                         action_mode=config.get("action_mode", "relative"),
                         squash=config.get("squash", False),
                         near=config.get("near", False),
-                        raw_bound=config.get("raw_bound", RAW_ACTION_BOUND))
+                        raw_bound=config.get("raw_bound", RAW_ACTION_BOUND),
+                        limit_margin=config.get("limit_margin", LIMIT_MARGIN))
     model = PPO.load(run_dir / "model.zip", env=venv, device=device,
                      tensorboard_log=tensorboard_log)
 
