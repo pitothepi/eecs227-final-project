@@ -4,7 +4,7 @@ import numpy as np
 
 from so101ik import sampling
 from so101ik.sampling import (MIN_HEIGHT, PosePool, build_pose_qs, load_pose_pool,
-                               make_pool, sample_target, top_up_voxels, voxel_cells,
+                               build_capped_pool, make_pool, sample_target, voxel_cells,
                                voxel_probabilities)
 from so101ik.sim import SimArm
 
@@ -64,11 +64,12 @@ def test_pool_sample_follows_its_probabilities():
 def test_load_pose_pool_builds_once_then_reads_the_cache(tmp_path, monkeypatch):
     """The first load builds and saves the pool; a later load reads the same poses back."""
     monkeypatch.setattr(sampling, "POOL_DIR", tmp_path)
+    monkeypatch.setattr(sampling, "MIN_POSES_PER_VOXEL", 1)
     load_pose_pool.cache_clear()
 
-    first = load_pose_pool(margin=1.0, n=30)
+    first = load_pose_pool(margin=1.0, draws=30, workers=1)
     load_pose_pool.cache_clear()
-    second = load_pose_pool(margin=1.0, n=30)
+    second = load_pose_pool(margin=1.0, draws=30, workers=1)
     load_pose_pool.cache_clear()
 
     assert len(list(tmp_path.glob("*.npz"))) == 1
@@ -92,25 +93,29 @@ def test_sample_target_with_a_pool_takes_its_position_from_a_pool_pose():
         assert any(np.array_equal(q_goal, q) for q in pool.q)
 
 
-def test_top_up_fills_sparse_voxels_with_valid_poses_in_the_same_voxels():
-    """Topping up adds valid poses only inside voxels that had poses, keeping the originals."""
+def test_capped_pool_keeps_valid_natural_poses_at_most_cap_per_voxel():
+    """The built pool holds only valid poses, at most ``cap`` per voxel, with correct positions."""
     sim = SimArm()
-    q = build_pose_qs(sim, 100, margin=1.0, seed=3)
-    positions = np.array([sim.kin.task(qi)[:3] for qi in q])
 
-    q2, positions2 = top_up_voxels(sim, q, positions, margin=1.0, seed=0, min_per_voxel=3)
+    q, positions, cells, counts = build_capped_pool(300, margin=1.0, workers=1, cap=2,
+                                                    min_per_voxel=1)
 
-    # The originals come first, unchanged.
-    np.testing.assert_array_equal(q2[:100], q)
+    _, per_voxel = np.unique(voxel_cells(positions), axis=0, return_counts=True)
+    assert per_voxel.max() <= 2
+    assert counts.sum() == 300  # every draw is counted, kept or not
 
-    # New poses are valid, their positions are right, and they sit in voxels that had poses.
-    old_cells = {tuple(c) for c in voxel_cells(positions)}
-    for qi, pi in zip(q2[100:], positions2[100:]):
+    for qi, pi in zip(q, positions):
         sim.reset(qi)
         assert not sim.in_collision() and sim.site_pos()[2] > MIN_HEIGHT
-        np.testing.assert_allclose(sim.kin.task(qi)[:3], pi)
-        assert tuple(voxel_cells(pi[None])[0]) in old_cells
+        np.testing.assert_allclose(sim.kin.task(qi)[:3], pi, atol=1e-12)
 
-    # Nearly every voxel now has at least 3 poses (thin slivers may stay short).
-    _, counts = np.unique(voxel_cells(positions2), axis=0, return_counts=True)
-    assert (counts >= 3).mean() > 0.9
+
+def test_capped_pool_leaves_out_rarely_drawn_voxels():
+    """Voxels drawn fewer than ``min_per_voxel`` times have no poses in the pool."""
+    q, positions, cells, counts = build_capped_pool(300, margin=1.0, workers=1, cap=1000,
+                                                    min_per_voxel=3)
+
+    kept = {tuple(c) for c in voxel_cells(positions)}
+
+    assert (counts >= 3).all()
+    assert kept == {tuple(c) for c in cells}

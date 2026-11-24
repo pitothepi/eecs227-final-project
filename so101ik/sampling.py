@@ -29,6 +29,7 @@ Read next: ``benchmark.py`` or ``env.py``.
 import os
 from dataclasses import dataclass, replace
 from functools import lru_cache
+from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
@@ -94,32 +95,31 @@ MAX_LEAN_TRIES = 200
 VOXEL_SIZE = 0.04
 
 #: How flat voxel sampling makes the target density. Each voxel is drawn in proportion to
-#: count^(1 - VOXEL_FLATTEN), where count = pool poses in it. 1 = every reachable voxel equally
-#: often (even per litre). Below 1 weights voxels by their counts, which after the top-up
-#: (MIN_POSES_PER_VOXEL) are partly made up, so 1 is the setting that means something here.
-#: 0 would be like uniform joint sampling without the top-up.
+#: count^(1 - VOXEL_FLATTEN), where count = pool poses stored in it. 1 = every voxel equally
+#: often (even per litre). Stored counts are capped (POOL_CAP_PER_VOXEL), so values below 1 no
+#: longer follow the natural density; 1 is the setting that means something here.
 VOXEL_FLATTEN = 1.0
 
-#: Every voxel is topped up to at least this many distinct poses (by nudging the poses already
-#: in it), so drawing every voxel equally often doesn't mean repeating the same few poses at
-#: the edges of reach. ~100 is the median voxel's natural count with POOL_SIZE poses. Higher =
-#: more variety in sparse voxels, slower build. Changing it rebuilds the pool.
+#: Valid poses drawn uniformly in joint space to build the pool. Sparse voxels (edges of reach,
+#: behind the base) get few natural poses, so this is large: the median voxel gets thousands,
+#: the sparse ones enough to reach MIN_POSES_PER_VOXEL. More = fewer voxels left out, slower
+#: build (~60 us per pose, split over POOL_BUILD_WORKERS processes).
+POOL_DRAWS = 30_000_000
+
+#: Most poses kept per voxel (the first ones drawn, which are a uniform random subset). Keeps
+#: the file small; with every voxel drawn equally often, more than a few hundred adds nothing.
+POOL_CAP_PER_VOXEL = 300
+
+#: Voxels with fewer natural poses than this are left out of the pool: thin slivers at the
+#: edge of reach, where drawing the voxel as often as any other would repeat its few poses.
+#: Lower = more of the edge kept, more repetition there.
 MIN_POSES_PER_VOXEL = 100
 
-#: Largest joint nudge per joint when topping up a voxel, radians (~1-2 cm at the gripper, under
-#: half a 4 cm voxel). Bigger = more nudges leave the voxel and are thrown away; smaller = new
-#: poses stay closer to the ones they came from.
-TOP_UP_NUDGE = 0.05
+#: Processes that draw poses in parallel when building the pool.
+POOL_BUILD_WORKERS = 6
 
-#: Nudges tried per missing pose before a voxel is left short. Voxels that are only a thin
-#: sliver of reachable space accept few nudges; this keeps their search from running long.
-MAX_TOP_UP_TRIES = 20
-
-#: Valid poses in the pool. Building takes about a minute, once; then it's cached on disk.
-#: More = more distinct poses in sparse voxels.
-POOL_SIZE = 500_000
-
-#: Seed for building the pool, so every run with the same joint margin trains on the same pool.
+#: Seed for building the pool (worker i uses POOL_SEED + i), so every run with the same joint
+#: margin trains on the same pool.
 POOL_SEED = 1234
 
 #: Where built pools are cached (inside runs/, which git ignores).
@@ -210,102 +210,112 @@ def voxel_cells(positions: np.ndarray, voxel_size: float = VOXEL_SIZE) -> np.nda
     return np.floor(positions / voxel_size).astype(np.int64)
 
 
-def fill_voxel(
-    sim: SimArm,
-    rng: np.random.Generator,
-    seeds: list[np.ndarray],
-    cell: np.ndarray,
-    need: int,
-    margin: float,
-) -> list[tuple[np.ndarray, np.ndarray]]:
-    """Find up to ``need`` new valid poses whose gripper lands in one voxel, by nudging.
+def draw_capped_poses(
+    n: int, margin: float, seed: int, cap: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Draw n valid poses uniformly in joint space, keeping at most ``cap`` per voxel.
 
-    Each try nudges a random pose already in the voxel (the originals plus any found so far, so
-    the new poses spread out like a random walk) and keeps it if it is valid and still in the
-    voxel.
+    One worker's share of building the pool. Positions come from MuJoCo's gripper site, which
+    is already computed by the collision check (it matches ``Kinematics.task`` to ~1e-16 m).
 
     Args:
-        sim: A scratch SimArm used for collision checking (it gets teleported).
-        rng: Random number generator.
-        seeds: Joint poses already in the voxel, each shape (5,), radians. Found poses are
-            appended to it.
-        cell: The voxel's integer coordinates, shape (3,).
-        need: How many new poses to find.
-        margin: Fraction of each joint's range the new poses must stay in.
+        n: Valid poses to draw.
+        margin: Fraction of each joint's range to draw from (see LIMIT_MARGIN).
+        seed: Random seed.
+        cap: Most poses kept per voxel.
 
     Returns:
-        ``(q, position)`` pairs, at most ``need`` of them (fewer if MAX_TOP_UP_TRIES ran out).
+        ``(q, positions, cells, counts)``: kept poses, shape (M, 5), radians; their gripper
+        positions, shape (M, 3), metres; every voxel seen, shape (V, 3), integers; and how many
+        poses were drawn in each, shape (V,).
     """
-    lo, hi = margin * sim.kin.q_lo, margin * sim.kin.q_hi
-    found = []
-
-    for _ in range(need * MAX_TOP_UP_TRIES):
-        if len(found) == need:
-            break
-
-        base = seeds[rng.integers(len(seeds))]
-        q = np.clip(base + rng.uniform(-TOP_UP_NUDGE, TOP_UP_NUDGE, size=5), lo, hi)
-        sim.reset(q)
-
-        if sim.in_collision() or sim.site_pos()[2] <= MIN_HEIGHT:
-            continue
-
-        position = sim.kin.task(q)[:3]
-        if not np.array_equal(voxel_cells(position[None])[0], cell):
-            continue
-
-        seeds.append(q)
-        found.append((q, position))
-
-    return found
-
-
-def top_up_voxels(
-    sim: SimArm,
-    q: np.ndarray,
-    positions: np.ndarray,
-    margin: float,
-    seed: int,
-    min_per_voxel: int = MIN_POSES_PER_VOXEL,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Add poses to every voxel holding fewer than ``min_per_voxel``, by nudging its poses.
-
-    Only voxels that already hold a pose can be filled (an empty voxel has nothing to nudge,
-    and is most likely unreachable).
-
-    Args:
-        sim: A scratch SimArm used for collision checking (it gets teleported).
-        q: Valid joint poses, shape (N, 5), radians.
-        positions: Their gripper positions, shape (N, 3), metres.
-        margin: Fraction of each joint's range the new poses must stay in.
-        seed: Random seed for the nudges.
-        min_per_voxel: Target number of poses per voxel.
-
-    Returns:
-        ``(q, positions)``: the original poses first, unchanged, then the new ones. Shapes
-        (M, 5) and (M, 3), M >= N.
-    """
+    sim = SimArm()
     rng = np.random.default_rng(seed)
-    cells = voxel_cells(positions)
+    counts: dict[tuple, int] = {}
+    kept_q, kept_pos = [], []
 
-    # Group pose indices by voxel: sort by voxel label, then each voxel is one contiguous run.
-    _, label, counts = np.unique(cells, axis=0, return_inverse=True, return_counts=True)
-    order = np.argsort(label.reshape(-1), kind="stable")
-    starts = np.cumsum(counts) - counts
-    new = []
+    for _ in range(n):
+        q = sample_valid_q(sim, rng, margin)
+        position = sim.site_pos().copy()
+        cell = tuple(voxel_cells(position[None])[0])
+        counts[cell] = counts.get(cell, 0) + 1
 
-    for v in np.flatnonzero(counts < min_per_voxel):
-        members = order[starts[v]:starts[v] + counts[v]]
-        seeds = [q[i] for i in members]
-        new += fill_voxel(sim, rng, seeds, cells[members[0]], min_per_voxel - counts[v], margin)
+        if counts[cell] <= cap:
+            kept_q.append(q)
+            kept_pos.append(position)
 
-    if not new:
-        return q, positions
+    cells = np.array(list(counts.keys()), dtype=np.int64)
+    n_drawn = np.array(list(counts.values()), dtype=np.int64)
 
-    new_q = np.array([pair[0] for pair in new])
-    new_positions = np.array([pair[1] for pair in new])
+    return np.array(kept_q), np.array(kept_pos), cells, n_drawn
 
-    return np.concatenate([q, new_q]), np.concatenate([positions, new_positions])
+
+def _draw_capped_poses_job(args: tuple) -> tuple:
+    """``draw_capped_poses`` with its arguments packed in one tuple (for multiprocessing)."""
+    return draw_capped_poses(*args)
+
+
+def merge_capped(
+    parts: list[tuple], cap: int, min_per_voxel: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Combine workers' poses: cap each voxel again, and drop voxels drawn too rarely.
+
+    Args:
+        parts: Results of ``draw_capped_poses``, one per worker.
+        cap: Most poses kept per voxel.
+        min_per_voxel: Voxels with fewer poses drawn (over all workers) are left out.
+
+    Returns:
+        ``(q, positions, cells, counts)`` as in ``draw_capped_poses``, for the kept voxels only.
+    """
+    # Total poses drawn per voxel, over all workers.
+    all_cells = np.concatenate([part[2] for part in parts])
+    all_counts = np.concatenate([part[3] for part in parts])
+    cells, inverse = np.unique(all_cells, axis=0, return_inverse=True)
+    counts = np.bincount(inverse.reshape(-1), weights=all_counts).astype(np.int64)
+    keep_voxel = {tuple(c) for c, n in zip(cells, counts) if n >= min_per_voxel}
+
+    # Kept poses, at most cap per voxel (workers' poses in order: still a uniform random subset).
+    q = np.concatenate([part[0] for part in parts])
+    positions = np.concatenate([part[1] for part in parts])
+    taken: dict[tuple, int] = {}
+    keep_pose = np.zeros(len(q), dtype=bool)
+
+    for i, cell in enumerate(map(tuple, voxel_cells(positions))):
+        if cell in keep_voxel and taken.get(cell, 0) < cap:
+            taken[cell] = taken.get(cell, 0) + 1
+            keep_pose[i] = True
+
+    voxel_kept = np.array([tuple(c) in keep_voxel for c in cells])
+
+    return q[keep_pose], positions[keep_pose], cells[voxel_kept], counts[voxel_kept]
+
+
+def build_capped_pool(
+    draws: int, margin: float, workers: int, cap: int = POOL_CAP_PER_VOXEL,
+    min_per_voxel: int = MIN_POSES_PER_VOXEL,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Draw ``draws`` natural poses over ``workers`` processes, and merge them (see merge_capped).
+
+    Args:
+        draws: Valid poses to draw in total.
+        margin: Fraction of each joint's range to draw from (see LIMIT_MARGIN).
+        workers: Processes; 1 = draw in this process.
+        cap: Most poses kept per voxel.
+        min_per_voxel: Voxels drawn fewer times than this are left out.
+
+    Returns:
+        ``(q, positions, cells, counts)`` as in ``merge_capped``.
+    """
+    jobs = [(draws // workers, margin, POOL_SEED + i, cap) for i in range(workers)]
+
+    if workers == 1:
+        parts = [_draw_capped_poses_job(jobs[0])]
+    else:
+        with get_context("spawn").Pool(workers) as pool:
+            parts = pool.map(_draw_capped_poses_job, jobs)
+
+    return merge_capped(parts, cap, min_per_voxel)
 
 
 def voxel_probabilities(
@@ -350,42 +360,46 @@ def make_pool(q: np.ndarray, positions: np.ndarray) -> PosePool:
     return PosePool(q=q, cdf=np.cumsum(p))
 
 
-def pool_path(margin: float, n: int) -> Path:
-    """Where the pool for a joint margin and size is cached."""
-    return POOL_DIR / f"pose_pool_margin{margin:.2f}_n{n}_min{MIN_POSES_PER_VOXEL}_seed{POOL_SEED}.npz"
+def pool_path(margin: float, draws: int) -> Path:
+    """Where the pool for a joint margin and number of draws is cached."""
+    name = (f"pose_pool_margin{margin:.2f}_draws{draws}_cap{POOL_CAP_PER_VOXEL}"
+            f"_min{MIN_POSES_PER_VOXEL}_voxel{VOXEL_SIZE}_seed{POOL_SEED}.npz")
+
+    return POOL_DIR / name
 
 
 @lru_cache(maxsize=4)
-def load_pose_pool(margin: float = LIMIT_MARGIN, n: int = POOL_SIZE) -> PosePool:
+def load_pose_pool(
+    margin: float = LIMIT_MARGIN, draws: int = POOL_DRAWS, workers: int = POOL_BUILD_WORKERS
+) -> PosePool:
     """The voxel-balanced pose pool for a joint margin, built and cached on first use.
 
-    Remembered per process (lru_cache), so the environments in one worker share one copy.
-    Built from n uniform joint draws, then every voxel is topped up to MIN_POSES_PER_VOXEL
-    poses. The file stores poses and positions only, so VOXEL_FLATTEN can change without a
-    rebuild; VOXEL_SIZE (which the top-up used) and MIN_POSES_PER_VOXEL can't.
+    Every pose in it is a natural draw (uniform in joint space, valid); the pool keeps at most
+    POOL_CAP_PER_VOXEL per voxel and leaves out voxels drawn fewer than MIN_POSES_PER_VOXEL
+    times. Remembered per process (lru_cache), so the environments in one worker share one
+    copy. The file also records each kept voxel's natural count, for analysis.
 
     Args:
         margin: Fraction of each joint's range the poses come from (see LIMIT_MARGIN).
-        n: Number of poses.
+        draws: Valid poses to draw when building.
+        workers: Processes used when building.
 
     Returns:
         The pool.
     """
-    path = pool_path(margin, n)
+    path = pool_path(margin, draws)
 
     if not path.exists():
-        print(f"building a pose pool of {n} poses at joint margin {margin}, topped up to "
-              f"{MIN_POSES_PER_VOXEL} per voxel (a few minutes, once) -> {path}", flush=True)
-        sim = SimArm()
-        q = build_pose_qs(sim, n, margin, POOL_SEED)
-        positions = np.array([sim.kin.task(qi)[:3] for qi in q])
-        q, positions = top_up_voxels(sim, q, positions, margin, POOL_SEED + 1)
+        print(f"building a pose pool from {draws} draws at joint margin {margin} over {workers} "
+              f"processes (~{draws * 62e-6 / workers / 60:.0f} min, once) -> {path}", flush=True)
+        q, positions, cells, counts = build_capped_pool(draws, margin, workers, POOL_CAP_PER_VOXEL,
+                                                        MIN_POSES_PER_VOXEL)
 
         # Write to a temporary name, then rename: two runs starting together can't read a
         # half-written file.
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f"{path.stem}.{os.getpid()}.tmp.npz")
-        np.savez(tmp, q=q, positions=positions)
+        np.savez(tmp, q=q, positions=positions, voxel_cells=cells, natural_counts=counts)
         os.replace(tmp, path)
 
     data = np.load(path)
