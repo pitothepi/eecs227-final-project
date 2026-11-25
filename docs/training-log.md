@@ -125,10 +125,10 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v18_long | zero-bias | v3_smooth | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M → 138M (stopped) | 8192 | 1.0 | 0 |
 | v19 | zero-bias | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M | 8192 | 1.0 | 0 |
 | v19_long | zero-bias | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M → 138M (stopped) | 8192 | 1.0 | 0 |
-| v20 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable (running) | 8192 | 1.0 | 0 |
-| v21 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable, no glides (queued) | 8192 | 1.0 | 0 |
-| v22 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable, no glides, voxel (running) | 8192 | 1.0 | 0 |
-| v23 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable (queued) | 8192 | 1.0 | 0.25 |
+| v20 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable | 8192 | 1.0 | 0 |
+| v21 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable, no glides (running) | 8192 | 1.0 | 0 |
+| v22 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable, no glides, voxel | 8192 | 1.0 | 0 |
+| v23 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable (running) | 8192 | 1.0 | 0.25 |
 
 ---
 
