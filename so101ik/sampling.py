@@ -35,6 +35,7 @@ from pathlib import Path
 import numpy as np
 
 from so101ik.arm import CONTROL_HZ
+from so101ik.controllers import MAX_JOINT_SPEED
 from so101ik.kinematics import HOME_Q, Kinematics, Target, wrap
 from so101ik.sim import SimArm
 
@@ -60,8 +61,16 @@ SPEED_RANGE = (0.1, 1.0)
 #: Probability that a path segment glides (tracking) rather than jumps and holds (reaching).
 P_MOVING = 0.5
 
-#: Duration range of a jump-and-hold segment, seconds.
+#: Duration range of a jump-and-hold segment, seconds. With reachable segments on, this is the
+#: holding time *after* the travel allowance (see TRAVEL_SLACK).
 HOLD_S = (1.0, 5.0)
+
+#: With reachable segments on, a jump-and-hold segment also gets TRAVEL_SLACK x the fastest
+#: possible travel time to its target (see travel_time_s). Without it, 18-27% of training reaches
+#: can't arrive before the next target, mostly at low speeds. 1.5 is about the measured ratio of
+#: the policy's time to reach over that lower bound (benchmark, speed 1.0). Higher = more time
+#: per reach (fewer reaches per step); lower = more reaches cut off before they arrive.
+TRAVEL_SLACK = 1.5
 
 #: Range of gliding speeds for moving segments, m/s. Segment duration = distance / speed.
 GLIDE_SPEED_RANGE = (0.03, 0.25)
@@ -535,6 +544,7 @@ def sample_segment(
     margin: float = LIMIT_MARGIN,
     pool: PosePool | None = None,
     p_moving: float = P_MOVING,
+    travel_from: np.ndarray | None = None,
 ) -> Segment:
     """Draw the next segment of a random target path.
 
@@ -552,6 +562,10 @@ def sample_segment(
         margin: Fraction of each joint's range targets are drawn from (see LIMIT_MARGIN).
         pool: Draw targets from this voxel-balanced pool instead of uniformly in joint space.
         p_moving: Probability that a (non-near) segment glides; 0 = only jump-and-hold.
+        travel_from: The arm's current joint angles, shape (5,), radians, to make reaches
+            reachable: a jump-and-hold segment then lasts TRAVEL_SLACK x the fastest travel time
+            to its target, plus the usual HOLD_S. None = HOLD_S only. Near holds and glides are
+            unchanged.
 
     Returns:
         The new segment.
@@ -561,10 +575,17 @@ def sample_segment(
     if q_now is not None and rng.random() < P_NEAR:
         return near_segment(sim, rng, q_now, speed, margin)
 
-    end, mixed, _ = sample_target(sim, rng, speed=speed, margin=margin, pool=pool)
+    end, mixed, q_goal = sample_target(sim, rng, speed=speed, margin=margin, pool=pool)
 
     if rng.random() >= p_moving:
-        ticks = int(rng.uniform(*HOLD_S) * CONTROL_HZ)
+        hold_s = rng.uniform(*HOLD_S)
+
+        # Time to get there first (q_goal is the pose the target's position came from; the
+        # policy may take another route, which the slack partly covers).
+        if travel_from is not None:
+            hold_s += TRAVEL_SLACK * travel_time_s(travel_from, q_goal, speed, end.w_roll)
+
+        ticks = int(hold_s * CONTROL_HZ)
         return Segment(start=end, end=end, ticks=ticks, moving=False, mixed=mixed)
 
     start = replace(previous, w_pitch=end.w_pitch, w_roll=end.w_roll, speed=end.speed)
@@ -574,6 +595,30 @@ def sample_segment(
     ticks = max(1, int(np.ceil(glide_s * CONTROL_HZ)))
 
     return Segment(start=start, end=end, ticks=ticks, moving=True, mixed=mixed)
+
+
+def travel_time_s(q_from: np.ndarray, q_to: np.ndarray, speed: float, w_roll: float) -> float:
+    """The fastest possible move between two joint poses at a speed fraction (a lower bound).
+
+    All joints move at once, each at most speed x MAX_JOINT_SPEED, so the joint with the most to
+    travel sets the time. Servo lag and settling only add to it. Wrist roll counts only if the
+    target cares about roll (``w_roll`` > 0); otherwise it doesn't have to move.
+
+    Args:
+        q_from: Start joint angles, shape (5,), radians.
+        q_to: Goal joint angles, shape (5,), radians.
+        speed: Target.speed, (0, 1].
+        w_roll: The target's roll weight.
+
+    Returns:
+        Seconds.
+    """
+    change = np.abs(np.asarray(q_to) - np.asarray(q_from))   # (5,) radians
+
+    if w_roll == 0.0:
+        change = change[:4]
+
+    return float(change.max() / (speed * MAX_JOINT_SPEED))
 
 
 def is_leaning_back(kin: Kinematics, q: np.ndarray) -> bool:

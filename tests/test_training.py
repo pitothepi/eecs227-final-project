@@ -174,10 +174,11 @@ def test_eval_logger_keeps_a_policy_per_evaluation(tmp_path):
     venv.close()
 
 
-def test_saved_run_remembers_sampling_and_glides(tmp_path, monkeypatch, small_pool):
-    """A run trained with voxel sampling and no glides records both, and resuming keeps them."""
+def test_saved_run_remembers_sampling_glides_and_reachable(tmp_path, monkeypatch, small_pool):
+    """A run with voxel sampling, no glides and reachable segments records all three; resuming keeps them."""
     monkeypatch.setattr(env_module, "load_pose_pool", lambda margin: small_pool)
-    venv = make_vec_env(n_workers=1, envs_per_worker=1, sampling="voxel", glides=False)
+    venv = make_vec_env(n_workers=1, envs_per_worker=1, sampling="voxel", glides=False,
+                        reachable=True)
     model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=1)
     model.learn(total_timesteps=256)
     save_run(model, venv, tmp_path)
@@ -189,5 +190,7 @@ def test_saved_run_remembers_sampling_and_glides(tmp_path, monkeypatch, small_po
     assert config["glides"] is False
     assert resumed_venv.get_attr("sampling")[0] == "voxel"
     assert resumed_venv.get_attr("glides")[0] is False
+    assert config["reachable"] is True
+    assert resumed_venv.get_attr("reachable")[0] is True
     venv.close()
     resumed_venv.close()

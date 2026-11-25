@@ -127,6 +127,7 @@ def make_vec_env(
     behind_practice: float = 0.0,
     sampling: str = "joint",
     glides: bool = True,
+    reachable: bool = False,
 ) -> VecNormalize:
     """Create n_workers x envs_per_worker ReachEnvs, wrapped in VecMonitor and VecNormalize.
 
@@ -149,13 +150,15 @@ def make_vec_env(
         sampling: How start poses and far targets are drawn, "joint" or "voxel" (see
             env.SAMPLING_MODES). "voxel" builds the pose pool on first use (~1 min, cached).
         glides: Include gliding (tracking) segments in the target paths.
+        reachable: Give each reach time to arrive before its hold (see env.ReachEnv).
 
     Returns:
         The normalized vectorized environment.
     """
     env_fn = partial(ReachEnv, reward=reward, obs_layout=obs_layout, action_mode=action_mode,
                      squash=squash, near=near, raw_bound=raw_bound, limit_margin=limit_margin,
-                     behind_practice=behind_practice, sampling=sampling, glides=glides)
+                     behind_practice=behind_practice, sampling=sampling, glides=glides,
+                     reachable=reachable)
     if n_workers == 1 and envs_per_worker == 1:
         venv = DummyVecEnv([env_fn])
     else:
@@ -399,6 +402,7 @@ def save_run(model: PPO, venv: VecNormalize, run_dir: Path) -> None:
         "behind_practice": float(venv.get_attr("behind_practice")[0]),
         "sampling": venv.get_attr("sampling")[0],
         "glides": bool(venv.get_attr("glides")[0]),
+        "reachable": bool(venv.get_attr("reachable")[0]),
     }
     (run_dir / "config.json").write_text(json.dumps(config))
 
@@ -444,7 +448,8 @@ def resume_run(
                         limit_margin=config.get("limit_margin", LIMIT_MARGIN),
                         behind_practice=config.get("behind_practice", 0.0),
                         sampling=config.get("sampling", "joint"),
-                        glides=config.get("glides", True))
+                        glides=config.get("glides", True),
+                        reachable=config.get("reachable", False))
     model = PPO.load(run_dir / "model.zip", env=venv, device=device,
                      tensorboard_log=tensorboard_log)
 

@@ -193,6 +193,7 @@ class ReachEnv(gym.Env):
         behind_practice: float = 0.0,
         sampling: str = "joint",
         glides: bool = True,
+        reachable: bool = False,
     ):
         """Create the environment.
 
@@ -216,6 +217,9 @@ class ReachEnv(gym.Env):
                 SAMPLING_MODES).
             glides: Include gliding (tracking) segments in the target path. False = every
                 segment is jump-and-hold (reaching only).
+            reachable: Give each jump-and-hold segment time to get there first: 1.5x the
+                fastest possible travel from the arm's current pose, plus the usual hold (see
+                sampling.TRAVEL_SLACK). Without it, many slow reaches can't arrive in time.
 
         Raises:
             ValueError: If ``sampling`` is not one of SAMPLING_MODES.
@@ -233,6 +237,7 @@ class ReachEnv(gym.Env):
         self.behind_practice = behind_practice
         self.sampling = sampling
         self.glides = glides
+        self.reachable = reachable
         self.pose_pool = load_pose_pool(limit_margin) if sampling == "voxel" else None
         self._q_seen_before = None  # the joint reading the policy saw last tick (for velocity)
         self.sim = SimArm()
@@ -347,8 +352,10 @@ class ReachEnv(gym.Env):
         """Draw the next path segment, starting from the previous target."""
         q_now = self.sim.read_q() if self.near else None
         p_moving = P_MOVING if self.glides else 0.0
+        travel_from = self.sim.read_q() if self.reachable else None
         self.segment: Segment = sample_segment(self._scratch, self.np_random, previous, q_now,
-                                               self.limit_margin, self.pose_pool, p_moving)
+                                               self.limit_margin, self.pose_pool, p_moving,
+                                               travel_from)
         self.segment_tick = 0
         self.target = segment_target(self.segment, 0)
 

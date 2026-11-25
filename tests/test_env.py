@@ -10,9 +10,9 @@ from so101ik import env as env_module
 from so101ik.env import EPISODE_TICKS, REWARDS, ReachEnv, reward
 from so101ik.kinematics import HOME_Q, Kinematics, Target
 from so101ik.obs import obs_dim, policy_obs
-from so101ik.sampling import (GLIDE_SPEED_RANGE, LIMIT_MARGIN, Segment, is_leaning_back,
-                               sample_leaning_back_q, sample_near_target, sample_segment,
-                               sample_valid_q, segment_target)
+from so101ik.sampling import (GLIDE_SPEED_RANGE, LIMIT_MARGIN, TRAVEL_SLACK, Segment,
+                               is_leaning_back, sample_leaning_back_q, sample_near_target,
+                               sample_segment, sample_valid_q, segment_target, travel_time_s)
 from so101ik.sim import SimArm
 
 ZERO = np.zeros(5)
@@ -447,6 +447,64 @@ def test_unknown_sampling_mode_is_an_error():
     """A typo in the sampling mode fails loudly instead of silently using joint sampling."""
     with pytest.raises(ValueError):
         ReachEnv(sampling="voxels")
+
+
+def test_travel_time_is_set_by_the_joint_with_most_to_travel():
+    """3 rad of pan at full speed (3 rad/s) takes 1 s; wrist roll counts only if roll is weighted."""
+    start = np.zeros(5)
+    goal = np.array([3.0, 0.5, 0.0, 0.0, 6.0])
+
+    assert travel_time_s(start, goal[:4].tolist() + [0.0], 1.0, w_roll=0.0) == pytest.approx(1.0)
+    assert travel_time_s(start, goal, 1.0, w_roll=0.0) == pytest.approx(1.0)
+    assert travel_time_s(start, goal, 1.0, w_roll=1.0) == pytest.approx(2.0)
+    assert travel_time_s(start, goal, 0.5, w_roll=0.0) == pytest.approx(2.0)
+
+
+def test_reachable_segments_add_travel_time_to_holds_only():
+    """With travel_from, a hold gets TRAVEL_SLACK x its travel time on top; the target is the same."""
+    sim = SimArm()
+    q_arm = HOME_Q.copy()
+
+    for seed in range(20):
+        plain = sample_segment(sim, np.random.default_rng(seed), Target(pos=np.zeros(3)),
+                               p_moving=0.0)
+        long = sample_segment(sim, np.random.default_rng(seed), Target(pos=np.zeros(3)),
+                              p_moving=0.0, travel_from=q_arm)
+
+        np.testing.assert_array_equal(plain.end.pos, long.end.pos)
+        assert long.ticks >= plain.ticks
+        assert long.ticks <= plain.ticks + TRAVEL_SLACK * 2.0 * 5.6 / 0.3 * CONTROL_HZ
+
+
+def test_reachable_off_leaves_episodes_unchanged():
+    """reachable=False (the default) resets exactly as before: same start, target and duration."""
+    plain = ReachEnv()
+    explicit = ReachEnv(reachable=False)
+
+    plain.reset(seed=5)
+    explicit.reset(seed=5)
+
+    np.testing.assert_array_equal(plain.target.pos, explicit.target.pos)
+    assert plain.segment.ticks == explicit.segment.ticks
+
+
+def test_reachable_env_lengthens_holds_but_keeps_the_same_targets():
+    """Same seed: a reachable env draws the same targets as a plain one, with holds at least as long."""
+    plain = ReachEnv(glides=False)
+    reachable = ReachEnv(glides=False, reachable=True)
+    plain.reset(seed=0)
+    reachable.reset(seed=0)
+    longer = 0
+
+    for _ in range(30):
+        plain._start_segment(plain.target)
+        reachable._start_segment(reachable.target)
+
+        np.testing.assert_array_equal(plain.segment.end.pos, reachable.segment.end.pos)
+        assert reachable.segment.ticks >= plain.segment.ticks
+        longer += reachable.segment.ticks > plain.segment.ticks
+
+    assert longer >= 20  # nearly every far hold needs some travel time
 
 
 def test_v3_hold_adds_a_bonus_inside_the_success_tolerance_only():
