@@ -96,6 +96,13 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
   doesn't measure (smoothness, moving targets, travel time). It's a sign that more of the
   same training won't move the benchmark: stop, or change what's asked. Save checkpoints and
   benchmark the plateau's start, not just the final policy.
+- **A harder training mix: slow start, mid-run jitter, late climb** (v22, voxel sampling):
+  `rollout/ep_rew_mean` sits far below the other runs throughout (−586 vs −90 at 160M; more of
+  the targets are far and awkward), `std` stays higher (0.020 vs 0.015 at 100M), and
+  `eval/flips_per_s` rises to ~5 around 80–100M, then falls back to ~1. `eval/held_pct` lags
+  badly at 100M (15% vs 67%) but is still climbing steeply at the end. Don't judge such a run
+  at the step count that suits an easier mix; its benchmark at 160M was the best of all
+  behind the base.
 - **Two seeds look alike, the benchmark doesn't** (v15 @ 100M vs v17, same config): the
   curves overlap (`eval/held_pct` ~55–57 at 100M for both, `std` within 10%), yet on the
   500-problem benchmark v17 holds 48% against 62%. The in-training eval has only 50 problems,

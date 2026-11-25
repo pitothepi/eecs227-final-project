@@ -126,9 +126,9 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v19 | zero-bias | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M | 8192 | 1.0 | 0 |
 | v19_long | zero-bias | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M → 138M (stopped) | 8192 | 1.0 | 0 |
 | v20 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable | 8192 | 1.0 | 0 |
-| v21 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable, no glides (running) | 8192 | 1.0 | 0 |
+| v21 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable, no glides | 8192 | 1.0 | 0 |
 | v22 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable, no glides, voxel | 8192 | 1.0 | 0 |
-| v23 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable (running) | 8192 | 1.0 | 0.25 |
+| v23 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable | 8192 | 1.0 | 0.25 |
 
 ---
 
@@ -1177,7 +1177,81 @@ out-of-distribution):
   the behind-the-base sweep, overall held 0–3 points lower. v23 at least as good as v16
   behind the base. If nothing moves the behind-the-base row at speed 1.0, that points at
   the wrong-way pan correction, not at practice or time.
-- **Results:** (pending)
+- **Results (all four finished 2026-11-25 by ~12:15; ~26M steps/h per run, two at a time):**
+  - **Reach benchmark, speed 1.0, home start** (500 problems; random starts give the same
+    ranking, 2–9 points lower):
+
+    | | held @100M | held @160M | reached @160M | median final @160M | full-orientation held @160M | behind base held @160M (of 51) |
+    |---|---|---|---|---|---|---|
+    | v15 (baseline) | 61.6% | 63.8% | 72.6% | 0.3 mm | 65.1% (@100M) | 4 |
+    | v20 reachable | 57.6% | 64.4% | 73.0% | 0.9 mm | 61.5% | 5 |
+    | **v21** + no glides | **72.4%** | **76.2%** | **82.6%** | **0.0 mm** | **70.8%** | 10 |
+    | v22 + voxel | 26.0% | 52.6% | 79.0% | 2.6 mm | 34.6% | **21** |
+    | **v23** v20 + behind practice | 64.8% | 73.6% | 77.0% | 0.2 mm | 66.2% | 19 |
+
+  - **Behind-the-base speed sweep** (51 problems × home + random, speeds 0.2/0.3/0.5/0.7/1.0;
+    held, of 510; v15/v17 seed gap = 16):
+
+    | | @100M | @160M | per speed @160M (0.2 … 1.0, of 102) |
+    |---|---|---|---|
+    | v15 | 40 | 54 | 5, 10, 12, 18, 9 |
+    | v16 (100M) | 69 | – | 12, 15, 19, 14, 9 |
+    | v20 | 40 | 47 | 8, 9, 9, 9, 12 |
+    | v21 | 84 | 121 | 26, 24, 29, 24, 18 |
+    | **v22** | 37 | **255** | 48, 52, 57, 57, 41 |
+    | **v23** | **145** | 191 | 32, 41, 43, 41, 34 |
+
+  - **Start-on-target probe** (behind the base, of 26; rebuilt `gain_probe.py`, see
+    Infrastructure notes; it reproduces v15 @ 100M's 12/26 and 53/59 exactly):
+
+    | | stays held, speed 1.0 | speed 0.5 | wrong-way gain, speed 1.0 | front stays held, speed 1.0 (of 59) |
+    |---|---|---|---|---|
+    | v15 @ 100M | 12 | 15 | 13 | 53 |
+    | v16 | 10 | 14 | 19 | 52 |
+    | v20 | 10 | 7 | 19 | 52 |
+    | v21 | 11 | 16 | 15 | **59** |
+    | v22 | 17 | 20 | 7 | 44 |
+    | **v23** | **22** | **24** | **7** | 55 |
+
+  - **Training curves** (TensorBoard, 140–160M means): in-training held v15 66, v20 67, v21 78,
+    v22 52, v23 71. Square tracking RMS v15 17, v20 27, **v21 13**, v22 22, v23 17 mm; overhead
+    circle 44–54 mm for all. v22 jittered mid-run (eval flips 5.1/s at 80–100M, 1.2 at
+    140–160M; `std` 0.020 vs ~0.015 for the others) and was still improving fast at the end.
+    Passes per update 1.9–2.0.
+- **Rules applied:**
+  - *v20 vs v15: pass.* Overall within 5 points (−4.0 @100M, +0.6 @160M), sweep not down by more
+    than 16 (40 vs 40, 47 vs 54). Reachable segments become the default, but **on their own
+    they change nothing**. My expectation (slightly better behind the base) was wrong.
+  - *v21 vs v20: glides add nothing; removing them helps.* Overall held +14.8 / +11.8 points
+    (beyond the 10-point seed noise), behind-the-base sweep +44 / +74, and tracking is *better*,
+    not worse (square 13 vs 27 mm; circle the same). My expectation (worse tracking) was wrong.
+    The likely reason: without glides, every far segment ends in a hold, so far more of training
+    is reaching and holding. And the square eval is a slow, smooth target that a good reacher
+    follows anyway.
+  - *v22 vs v21: fails the rule.* Sweep +134 at 160M (passes), but overall held at speed 1.0
+    falls 23.6 points (limit 5), and full-orientation held halves (71 → 35%). At 100M it was
+    worse everywhere. At speed 0.3 the overall gap is only 4 points (77 vs 73), and v22 was
+    still climbing steeply (26 → 53% from 100M to 160M). So **voxel sampling helps behind the
+    base enormously but needs more training, and isn't adopted yet**. The harder training mix
+    (more far, awkward targets, lower training reward: −586 vs −90) slows learning.
+  - *v23 vs v20: pass, by a lot.* Sweep +105 / +144. v23 vs v16 (same behind practice, without
+    reachable segments): 145 @100M vs 69, and on-target holding behind 22/26 vs 10/26.
+- **Observations:**
+  - **The wrong-way pan correction behind the base can be learned.** v23's wrong-way share
+    behind falls from 19/26 (v16, v20) to 7/26, and placed on a target it stays 22 of 26 times
+    (DLS 26 by construction). v22 also gets there (7/26 wrong-way, 17/26 stays). So it was a
+    practice problem after all. v16's practice wasn't enough because, without reachable segments,
+    the episodes after the leaning-back start rarely gave it time to arrive and hold back there.
+    This revises v16's conclusion ("practice changed getting there, not staying there").
+  - **Reachable segments matter only together with something that sends the arm behind the
+    base**: alone (v20) nothing moves; with behind practice (v23) or no glides (v21) the gains
+    are large. The interactions are bigger than the main effects.
+  - v21's front start-on-target is 59/59, but 10 of 59 front targets have a largest gain over 1
+    (overshoot per tick). It still holds them; watch for jitter on the real arm.
+  - All of these are single seeds, but every adopted effect is several times the seed gap.
+- **Next:** combine the two winners: **v24 = v21 + `--behind-practice 0.25`** (reachable, no
+  glides, behind practice), 160M. Then either a second seed of v24, or v22 continued to
+  ~260M to see if voxel sampling catches up on the front (it was still climbing).
 
 ## Candidate ideas (not scheduled)
 
@@ -1257,6 +1331,15 @@ out-of-distribution):
 ---
 
 ## Infrastructure notes
+
+- **2026-11-25: WSL restarted (2026-11-24 19:35) and wiped `/tmp`, including the session
+  scratchpad** with the analysis scripts (`gain_probe.py`, `tb_curve.py`, `practice_count.py`,
+  `topup_check.py`) and earlier benchmark CSVs. Runs, checkpoints and this log were safe (all
+  in the repo). `gain_probe.py` was rebuilt and checked against a logged result (v15 @ 100M:
+  12/26 and 53/59, exact; the wrong-way count differs by 1, since the target is now placed
+  exactly on the gripper). Lesson: analysis scripts we rely on should live in the repo.
+- **2026-11-25: the post-run benchmarks (16 workers) made the PC unusable for the user.** Run
+  them under `nice -n 19` (and/or fewer workers) when someone is using the machine.
 
 Things that cost time and are worth remembering.
 
