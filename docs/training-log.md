@@ -125,6 +125,10 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v18_long | zero-bias | v3_smooth | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M → 138M (stopped) | 8192 | 1.0 | 0 |
 | v19 | zero-bias | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M | 8192 | 1.0 | 0 |
 | v19_long | zero-bias | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 100M → 138M (stopped) | 8192 | 1.0 | 0 |
+| v20 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable (running) | 8192 | 1.0 | 0 |
+| v21 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable, no glides (queued) | 8192 | 1.0 | 0 |
+| v22 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable, no glides, voxel (running) | 8192 | 1.0 | 0 |
+| v23 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable (queued) | 8192 | 1.0 | 0.25 |
 
 ---
 
@@ -1120,6 +1124,60 @@ out-of-distribution):
   `runs/v*_long/model.zip`, `policies/v*_long.npz`, checkpoints every 2M). Last in-training
   eval at 138M: v18 held 8%, 12.2 flips/s; v19 held 20%, 10.6 flips/s. Trend analysis and the
   benchmark: (pending)
+
+## v20–v23: reachable segments, glides, voxel sampling, behind practice — a one-change ladder — branch `experiments`
+
+- **Planned:** 2026-11-24, overnight: v20 + v22 side by side, then v21 + v23 (chained), 160M
+  each (~5 h per pair). Hourly check-ins until all four finish (user's request).
+- **Why:** three findings from today. (1) Uniform joint sampling gives about half as many
+  targets per litre behind the base as in front (voxel pool: behind-the-base share 21.5% →
+  34.2%). (2) 18–27% of training reaches *can't* arrive before their hold segment ends, even
+  moving at the joint speed limit the whole way (92–97% at speed 0.1, 30–45% at 0.3). Those
+  segments give travel practice but no holding. (3) v16's behind practice helps holding behind
+  the base at speeds 0.2–0.7 but ties at 1.0 (speed sweep). Maybe it lacked time to get there.
+- **New options (all off by default, old runs unchanged):**
+  - `--reachable`: a jump-and-hold segment lasts 1.5 × the fastest travel time from the arm's
+    current pose to the target's source pose (wrist roll counted only if roll is weighted), plus
+    the usual 1–5 s hold. Far holds average 3.0 → 4.8 s; targets per 15 s episode 4.8 → 3.5.
+  - `--no-glides`: no gliding segments (with `--reachable`, ~2.8 targets per episode).
+  - `--sampling voxel`: start poses and far targets from the 30M-draw pose pool, each 4 cm
+    voxel equally likely (see "Voxel-balanced sampling" under Candidate ideas).
+- **Runs** (all on v15's config: `--obs multi_w --reward v3_smooth --sde --squash --near
+  --action-mode expo --zero-bias --workers 8 --envs-per-worker 32 --batch-size 8192
+  --limit-margin 1.0 --steps 160000000`, seed 0):
+
+  | run | adds | compared with | question |
+  |---|---|---|---|
+  | v20 | `--reachable` | v15 (@100M and @160M) | do reachable segments help (and break nothing)? |
+  | v21 | v20 + `--no-glides` | v20 | do glides add anything? |
+  | v22 | v21 + `--sampling voxel` | v21 | does even sampling help behind the base? |
+  | v23 | v20 + `--behind-practice 0.25` (= v16 + reachable) | v20, and v16 | did behind practice just need time? |
+
+- **Measurements, at the 100M checkpoint and at 160M:** `eval_reach` (home + random, speeds 0.3
+  and 1.0); the behind-the-base speed sweep (speeds 0.2, 0.3, 0.5, 0.7, 1.0, home + random
+  pooled: 510 trials); the start-on-target probe at speeds 0.5 and 1.0; in-training tracking
+  evals (`square_level_rms_mm`, `overhead_circle_rms_mm`), averaged over the last 10
+  checkpoints because single evals jump around.
+- **Decision rules (written before any results):**
+  - *Seed noise:* overall held (speed 1.0) differences under 10 points are inconclusive (v15
+    vs v17: 13.6). On the behind-the-base sweep, a difference counts only if it is over 16 of
+    510 (the v15 @ 100M vs v17 gap: 40 vs 24).
+  - *v20 vs v15:* reachable segments become the default if overall held doesn't fall by more
+    than 5 points and the behind-the-base sweep doesn't fall by more than 16.
+  - *v21 vs v20:* glides "add nothing" if the reach rows are within noise and the tracking
+    evals are no more than 30% worse. If tracking is worse by more, glides stay (they are the
+    only tracking practice).
+  - *v22 vs v21:* voxel sampling helps if the behind-the-base sweep rises by more than 16 and
+    overall held (speed 1.0) falls by no more than 5. (The benchmark is drawn from joint
+    sampling, so it is front-heavy; a small overall dip is expected and acceptable.)
+  - *v23 vs v20:* behind practice helps with reachable segments if its sweep beats v20's by
+    more than 16. v23 vs v16 (sweep 0.2–1.0: 69) says whether reachable segments helped it.
+- **Expectations (to be wrong about):** v20 slightly better behind the base and at low
+  speeds, about the same overall. v21 the same on reaching, worse on tracking. v22 +10–30 on
+  the behind-the-base sweep, overall held 0–3 points lower. v23 at least as good as v16
+  behind the base. If nothing moves the behind-the-base row at speed 1.0, that points at
+  the wrong-way pan correction, not at practice or time.
+- **Results:** (pending)
 
 ## Candidate ideas (not scheduled)
 
