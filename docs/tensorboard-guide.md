@@ -110,6 +110,14 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
   other side (loses the target for over a second). One update can flip it. Read it as "which
   strategy is it on", and check with `runs/analysis/circle_laps.py` (base angle range per lap),
   not with the smoothed curve.
+- **Late collapse while the learning rate decays** (v22_xl, 370–420M; v24_xl starting the
+  same way): `train/approx_kl` sits at the early-stop cap (~0.03) even as
+  `train/learning_rate` falls 8×, `std` keeps shrinking at its usual pace, then
+  `train/clip_fraction` rises (0.14 → 0.19), `env/success_rate` and `rollout/ep_rew_mean`
+  fall off a cliff, and `eval/flips_per_s` jumps to ~3. KL stuck at the cap means the rate
+  is not what limits each update, so lowering it doesn't calm training. The onset shows
+  in `env/success_rate` ~10–20M before the 50-problem `eval/held_pct` reacts. Benchmark the
+  checkpoints before the onset.
 - **Two seeds look alike, the benchmark doesn't** (v15 @ 100M vs v17, same config): the
   curves overlap (`eval/held_pct` ~55–57 at 100M for both, `std` within 10%), yet on the
   500-problem benchmark v17 holds 48% against 62%. The in-training eval has only 50 problems,

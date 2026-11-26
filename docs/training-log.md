@@ -1444,7 +1444,78 @@ out-of-distribution):
 - **Expectations (to be wrong about):** +3–6 points overall and +20–40 on the sweep for each;
   late checkpoints barely differ from each other (small updates), so the overhead circle stops
   flipping, on whichever strategy it happens to hold at ~380M / ~280M.
-- **Results:** (pending)
+- **Results, v22_xl** (finished 2026-11-26; benchmarks at low priority, 4 workers, alongside
+  v24_xl training). **It collapsed in its last ~40M steps.**
+  - `train/learning_rate` started at 2.9e-4 and fell in a straight line to 9e-6 (10M bins), as
+    intended.
+  - **Reach benchmark** (500 problems, held, same columns as v24's table):
+
+    | | home 1.0 | reached, home 1.0 | full-orientation, home 1.0 | front, home 1.0 | behind base, home 1.0 (of 51) | random 1.0 | home 0.3 |
+    |---|---|---|---|---|---|---|---|
+    | v22_long @ 260M (parent) | 71.0% | 82.4% | 66.2% | 75.1% | 29 | 66.0% | 77.0% |
+    | **v22_xl @ 340M** | 70.6% | **85.8%** | 62.3% | 73.0% | **37** | **67.0%** | 74.4% |
+    | v22_xl @ 380M | 57.6% | 85.4% | 45.4% | 60.1% | 27 | 55.4% | 63.4% |
+    | v22_xl @ 420M (final), first 100 problems only | 1% | 27% | – | – | – | – | – |
+
+    400M and the final policy were not given the full benchmark: in-training held was 26% and
+    0%, and the 100-problem check above settles it. **`policies/v22_xl.npz` (the final
+    policy) is broken; don't use it.** The 340M checkpoint is saved as
+    `policies/v22_xl-340M.npz`.
+  - **Behind-the-base sweep** (held, of 510; per speed 0.2 … 1.0, of 102): **340M 332** (52,
+    66, 72, 73, 69); 380M 259 (43, 50, 60, 60, 46). Parent 303.
+  - **Start-on-target probe** (340M; 380M in brackets): behind stays held 14/26 [16] at speed
+    1.0 and 17/26 [16] at 0.5; front 53/59 [41] and 54/59 [46]. Parent: 19, 19, 54, 57.
+  - **Overhead circle per checkpoint** (`circle_laps.py`, per lap): 280M 20–71 mm (swings
+    −93…110°); from 300M most checkpoints sit on the −110° side and reach over (300–360M:
+    16–62 mm, best 360M 16–23 mm); 380–420M swing again (24–77 mm). It never stopped flipping.
+  - **Training curves, the collapse** (10M bins):
+
+    | steps | lr | `std` | `approx_kl` | `clip_fraction` | `env/success_rate` | `ep_rew_mean` | eval held (single evals) |
+    |---|---|---|---|---|---|---|---|
+    | 260M | 2.9e-4 | 0.0099 | 0.019 | 0.149 | 0.315 | −322 | 66–78 |
+    | 300M | 2.2e-4 | 0.0091 | 0.030 | 0.146 | 0.309 | −304 | 72–80 |
+    | 340M | 1.4e-4 | 0.0084 | 0.031 | 0.143 | 0.309 | −335 | 70–80 |
+    | 370M | 8.4e-5 | 0.0080 | 0.028 | 0.151 | 0.280 | −332 | 66–70 |
+    | 390M | 4.7e-5 | 0.0077 | 0.030 | 0.168 | 0.174 | −504 | 44 |
+    | 410M | 9.4e-6 | 0.0073 | 0.020 | 0.147 | 0.015 | −1120 | 0 |
+
+    `eval/flips_per_s` went from 0 to ~3 from 390M. The stochastic training policy collapsed
+    as well (success 0.31 → 0.015), so it isn't only the deterministic eval.
+  - **The weights carry it, not the observation normalisation.** Swapping `obs_mean` /
+    `obs_var` between the 380M and 420M checkpoints (first 100 problems, home, 1.0): 380M
+    weights hold 53% with either normalisation, 420M weights 0–1% with either.
+- **Rules applied (v22_xl):**
+  - *The policy we report:* **340M** (highest overall held of the benchmarked checkpoints:
+    70.6% against 57.6% at 380M and a collapsed 400M / final).
+  - *Fine-tuning was worth it: passes by the letter, but not for the reason planned.* Against
+    v22_long's final policy, overall held is −0.4 points (bar: not more than 5 lower) and the
+    sweep +29 (bar: more than 16 higher). At 340M the rate was still half its starting value,
+    so this is "80M more steps at a moderate rate", the same kind of gain as 200 → 260M
+    (+22 on the sweep). It says nothing for the decay, whose tail destroyed the policy.
+- **Observations (v22_xl):**
+  - **My premise was wrong: the falling rate did not make the updates smaller.** The KL early
+    stop (SB3 stops an update's passes once `approx_kl` > 1.5 × target_kl = 0.03) was the
+    real limit on each update, not the rate. At a high rate the cap is reached after a few
+    of the 40 minibatch steps (10 epochs × 4); at a low rate more steps run before it.
+    So `approx_kl` stayed at ~0.03 from 300M to 400M while the rate fell 8×, and `std` kept
+    falling at the same pace as at constant rate. Only in the last ~10M (rate < 1e-5) did the
+    KL drop below the cap. I didn't see this coming when planning.
+  - **Why it collapsed rather than plateaued is not known.** Two explanations fit and this
+    run can't separate them: (a) something about many small steps per batch at a low rate
+    (more passes over the same 32k transitions before the KL stop); (b) `std` getting small:
+    the decline started at `std` ≈ 0.0080, lower than any constant-rate run has reached.
+    `clip_fraction` rising (0.14 → 0.19) while KL stays at the cap fits a policy whose
+    noise is so small that tiny mean changes move many samples' probability ratios past the
+    clip. v24_xl (same schedule, ~110M behind) is the replication; a resume of v24 at a
+    constant rate would separate (a) from (b).
+  - **The 50-problem in-training eval lagged the damage.** At 380M it still read 66–68%
+    held, while the 500-problem benchmark had already dropped to 57.6% and the training
+    `env/success_rate` had started falling at ~370M. Watch `env/success_rate` and
+    `ep_rew_mean` for the onset.
+  - Expectation wrong on every count: predicted +3–6 overall, got −0.4 at best and a
+    collapse at the end; predicted late checkpoints barely differing, got the largest
+    changes of the run.
+- **Results, v24_xl:** (pending)
 
 ## Candidate ideas (not scheduled)
 
