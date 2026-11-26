@@ -38,6 +38,7 @@ from so101ik.training import (  # noqa: E402
     DEVICE,
     ENVS_PER_WORKER,
     EvalLogger,
+    GradStepLogger,
     N_WORKERS,
     PPO_KWARGS,
     SuccessLogger,
@@ -158,11 +159,13 @@ def main() -> None:
           f"lr {model.learning_rate} {lr_note}, starting at step {model.num_timesteps:,}, "
           f"reward {reward}", flush=True)
 
-    # Callbacks: training-time averages every rollout, a deterministic benchmark eval every
-    # EVAL_EVERY steps (TensorBoard "eval/..." graphs), and, for a zero-bias policy, keeping its
-    # "zero error" input in step with the normalization (does nothing otherwise).
+    # Callbacks: training-time averages every rollout, the gradient steps each update took
+    # ("train/grad_steps"), a deterministic benchmark eval every EVAL_EVERY steps (TensorBoard
+    # "eval/..." graphs), and, for a zero-bias policy, keeping its "zero error" input in step
+    # with the normalization (does nothing otherwise).
     run_dir.mkdir(parents=True, exist_ok=True)
-    callbacks = CallbackList([ZeroErrorSync(), SuccessLogger(), EvalLogger(workdir=run_dir)])
+    callbacks = CallbackList([ZeroErrorSync(), SuccessLogger(), GradStepLogger(),
+                              EvalLogger(workdir=run_dir)])
 
     try:
         model.learn(total_timesteps=args.steps, callback=callbacks, tb_log_name="ppo",

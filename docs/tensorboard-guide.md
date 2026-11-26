@@ -42,8 +42,9 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
 | `entropy_loss` | −(policy randomness); mirrors `std` | — | — |
 | `explained_variance` | How well the critic predicts returns (1 = perfect) | 0.7–0.95 | ≤ 0: advantages are noise |
 | `value_loss` | Critic's squared error, in units that keep rescaling | Noisy, bounded | Runaway growth. Read `explained_variance` instead. |
-| `approx_kl` | How much one update changed the policy | ~0.005–0.03 | > 0.05 regularly: updates too big |
-| `clip_fraction` | Share of samples hitting PPO's ±20% clip | ~0.05–0.3 | > 0.4: most of each update is thrown away |
+| `approx_kl` | How much one update changed the policy. SB3 logs the mean over the minibatches of the update's *last epoch* only, so it reads higher when the update ran more epochs | ~0.005–0.03 | > 0.05 regularly: updates too big |
+| `clip_fraction` | Share of samples whose probability ratio is outside 1 ± 0.2 (either side, gradient switched off or not), averaged over every minibatch the update ran | ~0.05–0.3 | > 0.4: most of each update is thrown away |
+| `grad_steps` | Gradient steps the update actually took, of at most 40 (10 epochs × 4 minibatches); the KL early stop ends it sooner. Ours (`GradStepLogger`), from v22_const on | A few to 40 | Always 1–2: the KL cap stops every update at once (steps too big for the current σ) |
 | `policy_gradient_loss` | −(PPO's clipped objective), advantages normalized per batch | Small, negative, noisy | Not a progress measure. Drifting *toward 0* while KL/clip rise = clipping is eating the updates |
 | `loss` | Actor + 0.5 × critic loss (last minibatch) | — | Ignore; targets change every update, unlike supervised learning |
 | `learning_rate`, `clip_range` | Settings (3e-4, 0.2) | Flat | — |

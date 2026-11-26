@@ -10,8 +10,8 @@ from so101ik import env as env_module
 from so101ik.env import EPISODE_TICKS
 from so101ik.batched_vec_env import BatchedSubprocVecEnv
 from so101ik.env import REWARDS
-from so101ik.training import (EvalLogger, LinearDecay, make_model, make_vec_env,
-                               resume_run, save_run, set_lr_decay)
+from so101ik.training import (EvalLogger, GradStepLogger, LinearDecay, make_model,
+                               make_vec_env, resume_run, save_run, set_lr_decay)
 from so101ik.zero_bias import ZeroBiasPolicy, ZeroErrorSync
 
 
@@ -125,6 +125,33 @@ def test_lr_decay_on_a_new_run_waits_for_its_start(tmp_path):
     model.learn(total_timesteps=1024, callback=_RecordLearningRate(used))
 
     np.testing.assert_allclose(used, [3e-4, 3e-4, 1.5e-4, 0.0], atol=1e-12)
+    venv.close()
+
+
+def test_grad_step_logger_counts_every_pass_when_nothing_stops_the_update():
+    """With no KL stop, each update takes n_epochs x (rollout / minibatch) steps: 2 x 4 = 8."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1)
+    model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=2,
+                       target_kl=None)
+    logger = GradStepLogger()
+
+    model.learn(total_timesteps=768, callback=logger)
+
+    assert logger.history == [8, 8, 8]
+    venv.close()
+
+
+def test_grad_step_logger_sees_the_kl_stop_end_an_update_early():
+    """With a tiny KL cap, an update stops after its first step (the first minibatch is measured
+    before any step, so its KL is exactly 0 and always passes)."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1)
+    model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=2,
+                       target_kl=1e-9)
+    logger = GradStepLogger()
+
+    model.learn(total_timesteps=768, callback=logger)
+
+    assert logger.history == [1, 1, 1]
     venv.close()
 
 

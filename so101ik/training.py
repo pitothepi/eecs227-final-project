@@ -10,6 +10,7 @@ The pieces, in the order they're used:
 * ``make_model``: the PPO learner with a 2x256 MLP actor (the policy) and a separate 2x256 MLP
   critic (the value function, used only during training to judge how good a state is).
 * ``SuccessLogger``: puts the env's ``success`` and ``pos_err`` into TensorBoard.
+* ``GradStepLogger``: puts the number of gradient steps each update took into TensorBoard.
 * ``export_policy``: writes the actor's weights and the normalization statistics to an .npz file
   that ``controllers.PolicyController`` runs with numpy alone (no torch on the real-arm side).
 
@@ -316,6 +317,73 @@ class SuccessLogger(BaseCallback):
         self.logger.record("env/success_rate", float(np.mean(self._success)))
         self.logger.record("env/pos_err_mm", 1000 * float(np.mean(self._pos_err)))
         self.logger.record("env/action_change", float(np.mean(self._action_change)))
+
+
+
+class GradStepLogger(BaseCallback):
+    """Log how many gradient steps each PPO update actually took (TensorBoard
+    ``train/grad_steps``).
+
+    An update may take up to n_epochs x (rollout size / batch_size) steps (10 x 4 = 40 with
+    PPO_KWARGS), but SB3 abandons it as soon as the KL to the rollout policy passes
+    1.5 x target_kl. So this count shows what limited each update: a few steps = the KL cap
+    stopped it quickly (each step was big); 40 = it ran every pass (each step was small, or
+    the KL never reached the cap). SB3 itself only prints the epoch it stopped in, and only
+    with verbose=1.
+
+    Attributes:
+        history: Steps taken by each finished update, oldest first (for tests and scripts).
+    """
+
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.history: list[int] = []
+        self._steps = 0
+        self._epochs_seen = 0
+        self._hook = None
+
+
+    def _on_training_start(self) -> None:
+        # PyTorch calls this hook after every optimizer.step(), i.e. once per gradient step.
+        optimizer = self.model.policy.optimizer
+        self._hook = optimizer.register_step_post_hook(self._count_step)
+
+        # SB3 counts epochs run in _n_updates (it carries over on a resumed run).
+        self._epochs_seen = self.model._n_updates
+
+
+    def _count_step(self, optimizer, args, kwargs) -> None:
+        """Hook: called by PyTorch after each optimizer step (arguments unused)."""
+        self._steps += 1
+
+
+    def _on_step(self) -> bool:
+        return True
+
+
+    def _on_rollout_start(self) -> None:
+        # SB3 runs an update between one rollout and the next, so arriving here after the
+        # first rollout means an update has just finished.
+        self._record_if_updated()
+
+
+    def _on_training_end(self) -> None:
+        # The last update finishes after the last rollout.
+        self._record_if_updated()
+        self._hook.remove()
+
+
+    def _record_if_updated(self) -> None:
+        """Log the step count of the update that just finished (if one did) and reset it."""
+        if self.model._n_updates == self._epochs_seen:
+            return  # no update since the last check (this is the first rollout)
+
+        self.history.append(self._steps)
+        self.logger.record("train/grad_steps", self._steps)
+
+        self._steps = 0
+        self._epochs_seen = self.model._n_updates
 
 
 

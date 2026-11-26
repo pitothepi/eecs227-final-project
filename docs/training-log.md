@@ -133,6 +133,7 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v22_long | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v22 + 100M (→ 260M), reachable, no glides, voxel | 8192 | 1.0 | 0 |
 | v22_xl | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v22_long + 160M (→ 420M), lr 3e-4 → 0 linearly, reachable, no glides, voxel | 8192 | 1.0 | 0 |
 | v24_xl | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v24 + 160M (→ 320M), lr 3e-4 → 0 linearly, reachable, no glides | 8192 | 1.0 | 0.25 |
+| v22_const | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v22_long + 160M (→ 420M), constant lr 3e-4, reachable, no glides, voxel; logs `train/grad_steps` | 8192 | 1.0 | 0 |
 
 ---
 
@@ -1494,20 +1495,32 @@ out-of-distribution):
     (+22 on the sweep). It says nothing for the decay, whose tail destroyed the policy.
 - **Observations (v22_xl):**
   - **My premise was wrong: the falling rate did not make the updates smaller.** The KL early
-    stop (SB3 stops an update's passes once `approx_kl` > 1.5 × target_kl = 0.03) was the
-    real limit on each update, not the rate. At a high rate the cap is reached after a few
-    of the 40 minibatch steps (10 epochs × 4); at a low rate more steps run before it.
-    So `approx_kl` stayed at ~0.03 from 300M to 400M while the rate fell 8×, and `std` kept
-    falling at the same pace as at constant rate. Only in the last ~10M (rate < 1e-5) did the
-    KL drop below the cap. I didn't see this coming when planning.
-  - **Why it collapsed rather than plateaued is not known.** Two explanations fit and this
-    run can't separate them: (a) something about many small steps per batch at a low rate
-    (more passes over the same 32k transitions before the KL stop); (b) `std` getting small:
-    the decline started at `std` ≈ 0.0080, lower than any constant-rate run has reached.
-    `clip_fraction` rising (0.14 → 0.19) while KL stays at the cap fits a policy whose
-    noise is so small that tiny mean changes move many samples' probability ratios past the
-    clip. v24_xl (same schedule, ~110M behind) is the replication; a resume of v24 at a
-    constant rate would separate (a) from (b).
+    stop (SB3 abandons an update once the KL to the rollout policy passes 1.5 × target_kl =
+    0.03) limits each update, not the rate. An update may take up to 40 minibatch steps (10
+    epochs × 4); at a high rate the cap ends it after a few, at a low rate more steps run
+    before it, so each update moves the policy about as far either way. `std` kept falling
+    at its usual pace. I didn't see this coming when planning.
+  - **Corrected 2026-11-26 (user's questions): how to read `approx_kl` and `clip_fraction`
+    here.** I first read "`approx_kl` stays at 0.03 while the rate falls 8×" and "`clip_fraction`
+    rises" as the policy behaving differently. SB3's code says otherwise: `approx_kl` is the
+    mean over the minibatches of the update's *last epoch* only (the list is reset every
+    epoch), and `clip_fraction` is the mean over every minibatch the update ran, including the
+    first, measured before any step at exactly 0. So both read higher whenever an update runs
+    longer, with the same end state. The rise from 0.019 (stopping in the first epoch) to 0.03
+    (stopping in a later one) is evidence that low-rate updates ran more epochs, nothing more.
+    I also argued "small σ makes tiny mean changes push many ratios past the clip". That is
+    wrong: for a Gaussian the spread of the ratio depends only on Δμ / σ, which the KL cap
+    already fixes; at a fixed average KL a *higher* clip fraction would mean the movement is
+    spread more evenly over states, not concentrated in a few.
+  - **Why it collapsed is not known; small σ is now the leading suspect.** Candidates:
+    (a) many passes over the same 32k transitions at a low rate fit that batch's noise;
+    (b) `std` getting small: the decline started at `std` ≈ 0.0080, lower than any
+    constant-rate run has reached. (a) is weak: the PPO paper's MuJoCo setup ran ~320
+    minibatch steps per update (10 epochs, minibatch 64) without collapsing, and RSL-RL's
+    adaptive scheme (used by PolicyIK) always runs a fixed number of passes and adapts the
+    rate instead. PolicyIK also uses an entropy bonus (0.01), which would hold σ up. The test
+    is v22_const below: v22_long continued at a constant rate, with the steps per update
+    logged.
   - **The 50-problem in-training eval lagged the damage.** At 380M it still read 66–68%
     held, while the 500-problem benchmark had already dropped to 57.6% and the training
     `env/success_rate` had started falling at ~370M. Watch `env/success_rate` and
@@ -1555,11 +1568,10 @@ out-of-distribution):
     16 higher). Overall held and behind-the-base held at 1.0 both went slightly *down*. **v24
     @ 160M stays the best policy overall**, and v22_xl @ 340M the best behind the base.
 - **Observations (v24_xl, and both runs together):**
-  - **The collapse is reproducible and tied to the schedule.** In both runs
-    `env/success_rate` starts falling when the rate reaches ~1e-4 (about 2/3 of the way through
-    the decay) and the policy is gone by the end, while `approx_kl` stays at the cap. Both
-    also had `std` ≈ 0.0077–0.0080 at the onset, so "rate" and "small σ" are still not
-    separated; v24 at a constant rate from 160M would do it.
+  - **The collapse is reproducible.** In both runs `env/success_rate` starts falling when the
+    rate reaches ~1e-4 (about 2/3 of the way through the decay) and the policy is gone by the
+    end. Both also had `std` ≈ 0.0077–0.0080 at the onset, so "low rate" and "small σ" are
+    still not separated; v22_const (constant rate) does that.
   - **Fine-tuning bought nothing that survives the noise** in either run. The first 80M of
     each (rate 3e-4 → 1.5e-4) behaved like plain extra training: small changes, sweep up
     by 17–29, overall flat. The planned benefit, small and stable late updates, never
@@ -1570,9 +1582,44 @@ out-of-distribution):
   Don't use either `_xl` final policy.
 - **Next steps (not scheduled):** if fine-tuning comes back, decay `target_kl` (or the clip
   range) along with the rate, since that's what actually limits each update, and save
-  model.zip checkpoints too so a run can be restarted from before a collapse. A
-  constant-rate resume of v24 would tell whether the collapse comes from the low rate or the
-  small σ.
+  model.zip checkpoints too so a run can be restarted from before a collapse. Whether the
+  collapse comes from the low rate or the small σ: v22_const, next.
+
+## v22_const: v22_long continued at a constant rate, to find what collapsed the `_xl` runs — branch `main`
+
+- **Date:** 2026-11-26 (user's request).
+- **Goal:** separate the two explanations for the v22_xl / v24_xl collapse. Both runs
+  collapsed when the rate reached ~1e-4 *and* `std` reached ~0.0078–0.0080, so they can't
+  tell "low rate" from "small σ". Here the rate stays at 3e-4 while `std` keeps shrinking
+  with training. Also log how many gradient steps each update really takes, so "a low rate
+  means more passes per update" is measured instead of inferred.
+- **Changes vs. the parent (v22_long @ 260M):** none to the environment, reward or PPO
+  settings; same 160M as v22_xl but the rate stays constant. New in the code:
+  `training.GradStepLogger` puts the gradient steps of each update (of at most 40) into
+  TensorBoard as `train/grad_steps` (counted with a PyTorch hook on `optimizer.step()`;
+  tests pin 8 of 8 with no KL stop and 1 with a tiny cap). It replaces SB3's `verbose=1`,
+  which only prints the epoch it stopped in, plus a ~25-line table every update.
+- **Config:** `apps/train.py --resume runs/v22_long --name v22_const --steps 160000000`
+  (260M → 420M, constant 3e-4). Check after launch: `train/learning_rate` flat at 3e-4,
+  `train/grad_steps` appears.
+- **"Collapse" means:** `env/success_rate` (10M mean) below 0.20 (it sits at ~0.31 when
+  healthy), or in-training eval held below 30% in three evals in a row.
+- **Decision rules (written before any results):**
+  - *It collapses:* the low rate is cleared; small σ (or something else that grows with
+    training) is the suspect. Record `std` and `train/grad_steps` at the onset. The next fix
+    to try would be holding σ up (PolicyIK's entropy bonus), not touching the rate.
+  - *No collapse and `std` gets to 0.0075 or below* (past where v22_xl had already
+    collapsed): small σ alone doesn't do it; the low rate is implicated. Compare
+    `train/grad_steps` with v22_xl's regime (inferred: many steps per update at low rate).
+  - *No collapse but `std` stays above 0.0078:* inconclusive on σ; says only that 160M more at
+    3e-4 is safe.
+  - If it doesn't collapse, benchmark the usual set on 340M, 380M and the final policy; the
+    reported policy is the one with the highest overall held (home, 1.0), ties within 2
+    points broken by the sweep, compared with v22_xl @ 340M.
+- **Expectations (to be wrong about):** a collapse, at about the same `std` (~0.008, around
+  360–390M), so small σ is the culprit: a weak guess, ~55%. `train/grad_steps` small at
+  3e-4 (2–6: the KL cap ends most updates in the first epoch), and creeping up as σ shrinks.
+- **Results:** (pending)
 
 ## Candidate ideas (not scheduled)
 
