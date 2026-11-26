@@ -187,3 +187,40 @@ def test_close_disables_torque_on_error(tmp_path):
 
     torque_offs = [w for w in bus.byte_writes if w[1] == ADDR_TORQUE_ENABLE and w[2] == 0]
     assert {w[0] for w in torque_offs} == set(JOINT_IDS + [GRIPPER_ID])
+
+
+class InstantServoBus(FakeBus):
+    """A FakeBus whose servos reach every goal at once (positions = last goal written)."""
+
+
+    def write_positions(self, raw: dict[int, int]) -> None:
+        super().write_positions(raw)
+        self.positions.update(raw)
+
+
+def test_run_loop_drives_the_real_arm_toward_a_target(tmp_path):
+    """run_loop on a RealArm (fake bus) moves the gripper toward a reachable target, and close()
+    afterwards leaves torque off."""
+    from so101ik.controllers import make_controller
+    from so101ik.kinematics import HOME_Q, Kinematics, Target
+    from so101ik.loop import run_loop
+
+    kin = Kinematics()
+    bus = InstantServoBus(mid_positions())
+    arm = make_arm(tmp_path, bus)
+    arm.enable()
+
+    # Start from HOME_Q (as the first command, so the instant servos go there), target = a pose
+    # a little away from it.
+    arm.write_q_cmd(HOME_Q)
+    goal_q = HOME_Q + np.array([0.2, 0.1, -0.1, 0.1, 0.0])
+    target = Target(pos=kin.fk(goal_q)[0], pitch=0.0, roll=0.0, w_pitch=0.0, w_roll=0.0)
+    start_error = np.linalg.norm(kin.fk(arm.read_q())[0] - target.pos)
+
+    rows = run_loop(arm, make_controller("tuned", kin), lambda t: target, ticks=60)
+    arm.close(park_seconds=0.1)
+
+    assert len(rows) == 60
+    assert np.linalg.norm(rows[-1]["err"][:3]) < 0.1 * start_error
+    torque_offs = [w for w in bus.byte_writes if w[1] == ADDR_TORQUE_ENABLE and w[2] == 0]
+    assert {w[0] for w in torque_offs} >= set(JOINT_IDS + [GRIPPER_ID])
