@@ -1515,7 +1515,64 @@ out-of-distribution):
   - Expectation wrong on every count: predicted +3–6 overall, got −0.4 at best and a
     collapse at the end; predicted late checkpoints barely differing, got the largest
     changes of the run.
-- **Results, v24_xl:** (pending)
+- **Results, v24_xl** (finished 2026-11-26; benchmarks at low priority, 4 workers). **The
+  collapse repeated**, at the same point of the schedule.
+  - **Reach benchmark** (500 problems, held, same columns as above):
+
+    | | home 1.0 | reached, home 1.0 | full-orientation, home 1.0 | front, home 1.0 | behind base, home 1.0 (of 51) | random 1.0 | home 0.3 |
+    |---|---|---|---|---|---|---|---|
+    | **v24 @ 160M (parent)** | **78.6%** | 84.6% | 72.3% | **85.3%** | **22** | **73.4%** | 77.2% |
+    | v24_xl @ 240M | 76.8% | 86.0% | **73.1%** | 84.4% | 19 | **73.4%** | **79.4%** |
+    | v24_xl @ 280M | 75.6% | **86.2%** | 71.5% | 83.2% | 18 | 70.0% | 75.0% |
+    | v24_xl @ 320M (final), first 100 problems only | 6% | 42% | – | – | – | – | – |
+
+    300M and the final policy not fully benchmarked (in-training held 64 → 34% at 298–304M,
+    6% at the end). **`policies/v24_xl.npz` (the final policy) is broken; don't use it.** The
+    240M checkpoint is saved as `policies/v24_xl-240M.npz`.
+  - **Behind-the-base sweep** (held, of 510; per speed 0.2 … 1.0, of 102): **240M 231** (46,
+    52, 53, 46, 34); 280M 178 (36, 38, 40, 31, 33). Parent 214.
+  - **Start-on-target probe** (240M; 280M in brackets): behind stays held 18/26 [15] at speed
+    1.0 and 23/26 [19] at 0.5; front 58/59 [58] and 59/59 [57]. Parent: 18, 21, 58, 58.
+  - **Overhead circle per checkpoint:** 9–33 mm per lap from 180M to 300M (best 180M, 10–19
+    mm), worst laps 60–81 mm; the final policy 30–49 mm. Less flipping between levels than
+    v22_xl, but no checkpoint is clearly better than the parent's 14–17 mm.
+  - **Training curves** (10M bins), the same shape as v22_xl's, ~110M earlier in absolute
+    steps and at the same rate:
+
+    | steps | lr | `std` | `approx_kl` | `clip_fraction` | `env/success_rate` | `ep_rew_mean` |
+    |---|---|---|---|---|---|---|
+    | 240M | 1.4e-4 | 0.0081 | 0.030 | 0.134 | 0.405 | +60 |
+    | 260M | 1.0e-4 | 0.0077 | 0.028 | 0.138 | 0.379 | +28 |
+    | 280M | 6.6e-5 | 0.0074 | 0.029 | 0.144 | 0.335 | −40 |
+    | 300M | 2.8e-5 | 0.0070 | 0.030 | 0.185 | 0.129 | −343 |
+    | 310M | 9.4e-6 | 0.0067 | 0.020 | 0.145 | 0.034 | −645 |
+
+- **Rules applied (v24_xl):**
+  - *The policy we report:* **240M** (76.8% vs 75.6% at 280M is a tie within 2 points; the
+    sweep breaks it, 231 vs 178).
+  - *Fine-tuning was worth it: passes by one, which is noise.* Against v24's final policy,
+    overall held is −1.8 points (bar: not more than 5 lower) and the sweep +17 (bar: more than
+    16 higher). Overall held and behind-the-base held at 1.0 both went slightly *down*. **v24
+    @ 160M stays the best policy overall**, and v22_xl @ 340M the best behind the base.
+- **Observations (v24_xl, and both runs together):**
+  - **The collapse is reproducible and tied to the schedule.** In both runs
+    `env/success_rate` starts falling when the rate reaches ~1e-4 (about 2/3 of the way through
+    the decay) and the policy is gone by the end, while `approx_kl` stays at the cap. Both
+    also had `std` ≈ 0.0077–0.0080 at the onset, so "rate" and "small σ" are still not
+    separated; v24 at a constant rate from 160M would do it.
+  - **Fine-tuning bought nothing that survives the noise** in either run. The first 80M of
+    each (rate 3e-4 → 1.5e-4) behaved like plain extra training: small changes, sweep up
+    by 17–29, overall flat. The planned benefit, small and stable late updates, never
+    happened, because the KL cap and not the rate sets the update size.
+  - Expectation wrong again: predicted +3–6 points overall, measured −1.8 at best.
+- **What this means for the report:** report v24 @ 160M as the main policy (78.6% held
+  overall, sweep 214) and v22_xl @ 340M as the behind-the-base specialist (70.6%, sweep 332).
+  Don't use either `_xl` final policy.
+- **Next steps (not scheduled):** if fine-tuning comes back, decay `target_kl` (or the clip
+  range) along with the rate, since that's what actually limits each update, and save
+  model.zip checkpoints too so a run can be restarted from before a collapse. A
+  constant-rate resume of v24 would tell whether the collapse comes from the low rate or the
+  small σ.
 
 ## Candidate ideas (not scheduled)
 

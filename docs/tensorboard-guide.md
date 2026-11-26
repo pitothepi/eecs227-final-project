@@ -110,8 +110,8 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
   other side (loses the target for over a second). One update can flip it. Read it as "which
   strategy is it on", and check with `runs/analysis/circle_laps.py` (base angle range per lap),
   not with the smoothed curve.
-- **Late collapse while the learning rate decays** (v22_xl, 370–420M; v24_xl starting the
-  same way): `train/approx_kl` sits at the early-stop cap (~0.03) even as
+- **Late collapse while the learning rate decays** (v22_xl, 370–420M; v24_xl, 260–320M, the
+  same at the same rate, ~1e-4 at the onset): `train/approx_kl` sits at the early-stop cap (~0.03) even as
   `train/learning_rate` falls 8×, `std` keeps shrinking at its usual pace, then
   `train/clip_fraction` rises (0.14 → 0.19), `env/success_rate` and `rollout/ep_rew_mean`
   fall off a cliff, and `eval/flips_per_s` jumps to ~3. KL stuck at the cap means the rate
