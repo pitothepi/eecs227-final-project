@@ -134,6 +134,7 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v22_xl | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v22_long + 160M (→ 420M), lr 3e-4 → 0 linearly, reachable, no glides, voxel | 8192 | 1.0 | 0 |
 | v24_xl | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v24 + 160M (→ 320M), lr 3e-4 → 0 linearly, reachable, no glides | 8192 | 1.0 | 0.25 |
 | v22_const | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v22_long + 160M (→ 420M), constant lr 3e-4, reachable, no glides, voxel; logs `train/grad_steps` | 8192 | 1.0 | 0 |
+| v22_ent | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | as v22_const + entropy bonus 0.005 | 8192 | 1.0 | 0 |
 
 ---
 
@@ -1619,6 +1620,52 @@ out-of-distribution):
 - **Expectations (to be wrong about):** a collapse, at about the same `std` (~0.008, around
   360–390M), so small σ is the culprit: a weak guess, ~55%. `train/grad_steps` small at
   3e-4 (2–6: the KL cap ends most updates in the first epoch), and creeping up as σ shrinks.
+- **Results:** (pending)
+
+## v22_ent: v22_const plus an entropy bonus tuned to hold σ at a safe level — branch `main`
+
+- **Date:** 2026-11-26 (user's request), launched alongside v22_const.
+- **Goal:** if small σ is what collapsed the `_xl` runs, holding σ above ~0.008 should prevent
+  it. The user preferred a bonus to a hard floor: let σ shrink to a balance point, and put that
+  point at a safe level. Paired with v22_const (same 260M checkpoint, same constant rate),
+  which is the control; not perfectly clean, since σ starts moving from the first update.
+- **Calibration (`runs/analysis/entropy_balance.py`):** on v22_long @ 260M, with every noise
+  std rescaled by one factor to a chosen mean (shape kept), the derivative of PPO's policy
+  loss along "all stds × e^α", over 40 rollouts of 4,096 transitions each. The entropy loss
+  has derivative exactly −5 (one per joint) along that direction, so the bonus that holds σ
+  there is that derivative / 5:
+
+  | mean σ | bonus that holds σ |
+  |---|---|
+  | 0.0099 (as trained) | −0.001 ± 0.005 |
+  | 0.0125 | +0.0066 ± 0.006 |
+  | 0.015 | +0.0065 ± 0.007 |
+  | 0.020 | +0.0133 ± 0.006 |
+
+  So 0.005 should settle σ around 0.012–0.014 and PolicyIK's 0.01 around 0.017 (the level
+  v22 had at ~100M). The reward's size doesn't matter (advantages are normalized per
+  minibatch, here and in RSL-RL); how hard our own reward pushes σ down does. Caveats: the
+  policy adapts to its σ, so the curve will move; and at the trained σ the static push is ~0
+  although σ was still shrinking ~2% per 10M, so something this measurement doesn't see
+  (later steps in an update, Adam's handling of noise) also pulls σ down. The balance
+  point may come out lower than predicted.
+- **Changes vs. v22_const:** `--ent-coef 0.005` (new flag in `apps/train.py`; a resumed model
+  otherwise keeps its saved 0).
+- **Config:** `apps/train.py --resume runs/v22_long --name v22_ent --steps 160000000
+  --ent-coef 0.005` (260M → 420M, constant 3e-4). Check after launch: the startup line says
+  "entropy bonus 0.005".
+- **Decision rules (written before any results; "collapse" as for v22_const):**
+  - *v22_const collapses, v22_ent doesn't:* small σ is the cause, and a bonus of this size
+    is the fix for long runs.
+  - *Both collapse:* σ isn't the cause (or not the only one).
+  - *Neither collapses:* nothing learned about the collapse; compare the benchmarks.
+  - *Calibration check:* if v22_ent's `std` still falls below 0.009, the bonus was too weak to
+    test the idea; say so rather than read the outcome as evidence.
+  - If it doesn't collapse, benchmark the usual set on 340M, 380M and the final policy;
+    reported policy by the usual rule, compared with v22_const and v22_xl @ 340M.
+- **Expectations (to be wrong about):** `std` rises from 0.0099 to ~0.012 within ~40M and then
+  stays flat; no collapse (only if σ is the culprit, ~55%); overall held within ±3 points of
+  v22_long, possibly a little worse at holding still (more noise while training).
 - **Results:** (pending)
 
 ## Candidate ideas (not scheduled)

@@ -114,6 +114,11 @@ def parse_args() -> argparse.Namespace:
                         "default: constant. Give the same numbers again when resuming")
     p.add_argument("--lr-decay-steps", type=int, default=None,
                    help="steps over which the learning rate falls to 0 (with --lr-decay-start)")
+    p.add_argument("--ent-coef", type=float, default=None,
+                   help="entropy bonus: a steady push to keep the action noise from shrinking. "
+                        "sigma settles where the reward's push down balances it (measured on "
+                        "v22_long: ~0.005 settles near 0.012-0.014, 0.01 near 0.017). Default: "
+                        "PPO_KWARGS's 0 for a new run, the saved value when resuming")
     p.add_argument("--resume", type=Path, default=None,
                    help="continue training a saved run (e.g. runs/v1); --steps are then *extra* steps")
 
@@ -147,6 +152,9 @@ def main() -> None:
         set_lr_decay(model, args.steps, args.lr_decay_start, args.lr_decay_steps)
         lr_note = f"decaying to 0 from step {args.lr_decay_start:,} over {args.lr_decay_steps:,}"
 
+    if args.ent_coef is not None:
+        model.ent_coef = args.ent_coef
+
     reward = venv.get_attr("reward_weights")[0]
     print(f"training on {model.device}, {venv.num_envs} envs, obs {venv.get_attr('obs_layout')[0]}, "
           f"actions {venv.get_attr('action_mode')[0]}, squash {venv.get_attr('squash')[0]}, "
@@ -156,7 +164,8 @@ def main() -> None:
           f"behind practice {venv.get_attr('behind_practice')[0]}, "
           f"sampling {venv.get_attr('sampling')[0]}, glides {venv.get_attr('glides')[0]}, "
           f"reachable {venv.get_attr('reachable')[0]}, "
-          f"lr {model.learning_rate} {lr_note}, starting at step {model.num_timesteps:,}, "
+          f"lr {model.learning_rate} {lr_note}, entropy bonus {model.ent_coef}, "
+          f"starting at step {model.num_timesteps:,}, "
           f"reward {reward}", flush=True)
 
     # Callbacks: training-time averages every rollout, the gradient steps each update took
