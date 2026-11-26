@@ -129,6 +129,8 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v21 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable, no glides | 8192 | 1.0 | 0 |
 | v22 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable, no glides, voxel | 8192 | 1.0 | 0 |
 | v23 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable | 8192 | 1.0 | 0.25 |
+| v24 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable, no glides | 8192 | 1.0 | 0.25 |
+| v22_long | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v22 + 100M (→ 260M), reachable, no glides, voxel | 8192 | 1.0 | 0 |
 
 ---
 
@@ -1249,9 +1251,51 @@ out-of-distribution):
   - v21's front start-on-target is 59/59, but 10 of 59 front targets have a largest gain over 1
     (overshoot per tick). It still holds them; watch for jitter on the real arm.
   - All of these are single seeds, but every adopted effect is several times the seed gap.
+  - Watching the new policies in the visualizer (user, 2026-11-25): they reach places faster
+    than the tuned DLS controller, along more direct routes. Not measured yet; time-to-reach
+    and path length against DLS would make it a number for the report.
 - **Next:** combine the two winners: **v24 = v21 + `--behind-practice 0.25`** (reachable, no
   glides, behind practice), 160M. Then either a second seed of v24, or v22 continued to
   ~260M to see if voxel sampling catches up on the front (it was still climbing).
+
+## v24 and v22_long: the two winners combined; voxel sampling given more time — branch `experiments`
+
+- **Date:** 2026-11-25, launched side by side (user's request). Both under `nice -n 19` so the
+  PC stays usable (see Infrastructure notes); costs nothing while the machine is idle.
+- **Goal:**
+  - **v24:** v21 (no glides) was best overall and v23 (behind practice) best at staying on
+    target behind the base. Do they add up?
+  - **v22_long:** v22 (voxel sampling) was by far the best behind the base but 24 points
+    behind v21 overall, and still climbing steeply at 160M (26 → 53% held from 100M). Does it
+    catch up in front of the base with more training, without losing its lead behind?
+- **Changes:**
+  - v24 vs v21: `--behind-practice 0.25`. (Equivalently v23 + `--no-glides`.)
+  - v22_long vs v22: none. Resumed from `runs/v22` at 160M (same model, optimizer and
+    normalization statistics; new environments, seed 0), saved under a new name so the 160M
+    run stays as it is.
+- **Config:**
+  - v24: `apps/train.py --obs multi_w --reward v3_smooth --sde --squash --near --action-mode
+    expo --zero-bias --workers 8 --envs-per-worker 32 --batch-size 8192 --limit-margin 1.0
+    --reachable --no-glides --behind-practice 0.25 --steps 160000000 --name v24`, seed 0.
+  - v22_long: `apps/train.py --resume runs/v22 --name v22_long --steps 100000000` (→ 260M;
+    with `--resume`, `--steps` are extra steps).
+- **Measurements:** as for v20–v23 (`eval_reach` home + random at speeds 0.3 and 1.0; the
+  behind-the-base speed sweep, 510 trials; the start-on-target probe at 0.5 and 1.0; tracking
+  evals averaged over the last 10 checkpoints). v24 at 100M and 160M; v22_long at 200M and 260M.
+- **Decision rules (written before any results):**
+  - *v24 becomes the new baseline* if overall held (speed 1.0, home) is within 5 points of
+    v21's 76.2% **and** the behind-the-base sweep beats v21's 121 by more than 16. It "adds up"
+    fully if the sweep also reaches v23's 191 (within 16) and start-on-target behind is within
+    3 of v23's 22/26.
+  - *Voxel sampling is adopted* if v22_long at 260M holds within 5 points of the best
+    joint-sampled run overall (v21, or v24 if it wins) while keeping its sweep lead (more than
+    16 above that run). It gets 100M more training than they did, so a win here says "voxel
+    sampling needs ~1.6× the training", not "voxel sampling is free". If v22_long is still
+    climbing at 260M and short of the bar, record the trend and decide then.
+- **Expectations (to be wrong about):** v24 ~75% overall and ~180–200 on the sweep, i.e. the
+  gains mostly add. v22_long climbs to 65–70% overall by 260M and keeps a sweep of 250+, short
+  of the overall bar but close.
+- **Results:** (pending)
 
 ## Candidate ideas (not scheduled)
 
