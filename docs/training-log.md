@@ -1620,7 +1620,69 @@ out-of-distribution):
 - **Expectations (to be wrong about):** a collapse, at about the same `std` (~0.008, around
   360–390M), so small σ is the culprit: a weak guess, ~55%. `train/grad_steps` small at
   3e-4 (2–6: the KL cap ends most updates in the first epoch), and creeping up as σ shrinks.
-- **Results:** (pending)
+- **Results** (finished 2026-11-26; benchmarks at low priority, 4 workers, alongside v22_ent).
+  **No collapse.**
+  - **Training curves** (20M bins):
+
+    | steps | `std` | `train/grad_steps` | `approx_kl` | `clip_fraction` | `env/success_rate` | `ep_rew_mean` |
+    |---|---|---|---|---|---|---|
+    | 260M | 0.0098 | 3.07 | 0.019 | 0.151 | 0.310 | −306 |
+    | 300M | 0.0090 | 2.95 | 0.018 | 0.151 | 0.333 | −282 |
+    | 340M | 0.0084 | 2.83 | 0.018 | 0.151 | 0.326 | −309 |
+    | 380M | 0.0079 | 2.78 | 0.018 | 0.152 | 0.344 | −267 |
+    | 400M | 0.0077 | 2.73 | 0.018 | 0.151 | 0.347 | −253 |
+
+    Final `std` 0.0076. `train/learning_rate` flat at 3e-4. In-training eval held 64–80%
+    throughout, flips 0.
+  - **Reach benchmark** (500 problems, held, same columns as v24's table):
+
+    | | home 1.0 | reached, home 1.0 | full-orientation, home 1.0 | front, home 1.0 | behind base, home 1.0 (of 51) | random 1.0 | home 0.3 |
+    |---|---|---|---|---|---|---|---|
+    | v22_long @ 260M (parent) | **71.0%** | 82.4% | **66.2%** | **75.1%** | 29 | **66.0%** | 77.0% |
+    | v22_const @ 340M | 69.6% | 84.2% | 58.5% | 71.6% | 37 | 63.6% | 76.6% |
+    | v22_const @ 380M | 69.8% | 85.6% | 62.3% | 72.7% | 33 | 64.6% | 75.0% |
+    | **v22_const @ 420M** | 70.0% | **86.8%** | 59.2% | 71.3% | **39** | 65.0% | **80.0%** |
+    | v22_xl @ 340M | 70.6% | 85.8% | 62.3% | 73.0% | 37 | 67.0% | 74.4% |
+    | v24 @ 160M (main policy) | 78.6% | 84.6% | 72.3% | 85.3% | 22 | 73.4% | 77.2% |
+
+  - **Behind-the-base sweep** (held, of 510; per speed 0.2 … 1.0, of 102): 340M 347 (61, 73,
+    73, 75, 65); 380M 350 (66, 75, 76, 70, 63); **420M 386** (71, 77, 82, 82, 74). Parent 303,
+    v22_xl @ 340M 332, v24 214.
+  - **Start-on-target probe** (420M; 340M, 380M in brackets): behind stays held 22/26 [21, 20]
+    at speed 1.0 and 22/26 [19, 21] at 0.5; front 48/59 [46, 49] and 53/59 [53, 58]. Parent:
+    19, 19, 54, 57.
+  - **Overhead circle per checkpoint:** keeps flipping (13–86 mm per lap); the final policy is
+    on a good side (18–24 mm, base 83–110°).
+- **Rules applied:**
+  - *Collapse:* none. `std` reached 0.0076, below both collapse onsets (0.0080 in v22_xl,
+    0.0077 in v24_xl), while training success *rose* (0.31 → 0.35). By the letter, 0.0076
+    falls between the two "no collapse" rules (≤ 0.0075: low rate implicated; > 0.0078:
+    inconclusive), a gap I left when writing them. Read honestly: it's past both onsets
+    and healthy, so **small σ alone doesn't cause the collapse; the low rate is implicated.**
+  - *The policy we report:* **420M** (340M, 380M and 420M are within 2 points overall: 69.6,
+    69.8, 70.0; the sweep breaks the tie, 386). It is the new behind-the-base specialist,
+    replacing v22_xl @ 340M: same overall, +54 on the sweep. v24 @ 160M stays the main policy.
+- **Observations:**
+  - **My σ expectation was wrong** (I guessed ~55% for a collapse near σ 0.008). So was my
+    earlier downgrading of the low-rate explanation: the low rate is now the main suspect.
+  - **`train/grad_steps` tracks σ, as the KL math predicts.** Adam moves each weight by about
+    the rate per step, so each step shifts the mean action by a roughly fixed amount, and
+    KL ∝ (shift / σ)². Steps before the 0.03 cap then grow like σ / rate. Here σ × 0.79 →
+    steps × 0.89 (3.07 → 2.73), and in v22_ent σ × 1.06 → steps × 1.07. My guess that steps
+    would *creep up* as σ shrank had the direction backwards.
+  - **What that says about the `_xl` runs (extrapolated, not measured):** at the collapse
+    onset (rate ≈ 1e-4) updates would have taken ~9 steps, about 2 passes over the batch;
+    all 40 only below ~2e-5. Standard PPO runs 10 passes, so "too many passes" looks weak as
+    the cause of the onset. The other low-rate candidate, the critic (same rate) falling
+    behind, isn't supported by v22_xl's value loss or explained variance either. **The
+    mechanism is open.** The test would be a constant 1e-4 from v22_long (parked: the user
+    called the training experiments good enough on 2026-11-26).
+  - **The practical rule:** don't decay the learning rate under a KL cap. To fine-tune, lower
+    the KL target instead, or use an adaptive rate (PolicyIK / RSL-RL), which raises the rate
+    whenever the KL is small and so never sits in this regime.
+  - **Voxel sampling keeps gaining behind the base with training** (sweep 255 → 303 → 386 over
+    160 → 260 → 420M) while overall stays at ~70%; the front gap to v24 (71 vs 85%) doesn't
+    close. 160M of extra training bought +83 on the sweep and nothing overall.
 
 ## v22_ent: v22_const plus an entropy bonus tuned to hold σ at a safe level — branch `main`
 
