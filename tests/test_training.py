@@ -174,6 +174,21 @@ def test_eval_logger_keeps_a_policy_per_evaluation(tmp_path):
     venv.close()
 
 
+def test_eval_logger_on_a_resumed_run_waits_for_the_next_multiple(tmp_path):
+    """A run resumed past many eval points evaluates once at the next multiple, not once per step."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1)
+    model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=1)
+    model.learn(total_timesteps=1024)  # stands in for the earlier run: 4 eval points passed
+    evaluator = EvalLogger(every_steps=256, n_problems=1, workdir=tmp_path)
+
+    model.learn(total_timesteps=512, callback=evaluator, reset_num_timesteps=False)
+
+    # Evaluations at 1,280 and 1,536 steps (the second is also the final one: same file).
+    saved = sorted(p.name for p in (tmp_path / "checkpoints").glob("*.npz"))
+    assert saved == ["000001280.npz", "000001536.npz"]
+    venv.close()
+
+
 def test_saved_run_remembers_sampling_glides_and_reachable(tmp_path, monkeypatch, small_pool):
     """A run with voxel sampling, no glides and reachable segments records all three; resuming keeps them."""
     monkeypatch.setattr(env_module, "load_pose_pool", lambda margin: small_pool)

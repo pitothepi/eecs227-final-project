@@ -322,6 +322,13 @@ class EvalLogger(BaseCallback):
         return rms
 
 
+    def _on_training_start(self) -> None:
+        # A resumed run starts at its saved step count (e.g. 160M), not 0. Without this, the
+        # first check would find 2M, 4M, ... all "due" and evaluate once per step to catch up.
+        evals_already_passed = self.num_timesteps // self.every_steps
+        self._next_eval = (evals_already_passed + 1) * self.every_steps
+
+
     def _on_step(self) -> bool:
         if self.num_timesteps >= self._next_eval:
             self._next_eval += self.every_steps

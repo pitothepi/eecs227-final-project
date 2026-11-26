@@ -1260,8 +1260,11 @@ out-of-distribution):
 
 ## v24 and v22_long: the two winners combined; voxel sampling given more time — branch `experiments`
 
-- **Date:** 2026-11-25, launched side by side (user's request). Both under `nice -n 19` so the
-  PC stays usable (see Infrastructure notes); costs nothing while the machine is idle.
+- **Date:** 2026-11-25 ~21:40, launched side by side (user's request), at normal priority.
+  Two earlier launches were thrown away: the first died in a WSL restart two minutes in; the
+  second ran under `nice -n 19` and was restarted when the user wanted the runs faster (an
+  unprivileged user can't raise priority back). That restart also showed the resume eval bug
+  (Infrastructure notes), fixed before this launch.
 - **Goal:**
   - **v24:** v21 (no glides) was best overall and v23 (behind practice) best at staying on
     target behind the base. Do they add up?
@@ -1382,8 +1385,23 @@ out-of-distribution):
   in the repo). `gain_probe.py` was rebuilt and checked against a logged result (v15 @ 100M:
   12/26 and 53/59, exact; the wrong-way count differs by 1, since the target is now placed
   exactly on the gripper). Lesson: analysis scripts we rely on should live in the repo.
-- **2026-11-25: the post-run benchmarks (16 workers) made the PC unusable for the user.** Run
-  them under `nice -n 19` (and/or fewer workers) when someone is using the machine.
+- **2026-11-25: the post-run benchmarks (16 workers) made the PC unusable for the user**, and
+  broke the DisplayLink dock's display. Likely reason: WSL2 is given all 18 logical CPUs by
+  default and shares them with Windows. Sixteen benchmark workers are pure CPU at 100% each
+  (training workers spend part of each rollout waiting on the GPU, so they load the CPU less),
+  which starves Windows. DisplayLink compresses the screen image on the CPU, so it fails
+  first. Remedies: run benchmarks with fewer workers (≤ 12) or under `nice -n 19` when someone
+  is using the machine; for a lasting fix, `processors=14` under `[wsl2]` in
+  `%UserProfile%\.wslconfig` leaves 4 threads to Windows (needs `wsl --shutdown`).
+- **A resumed run re-ran every missed eval, one per step** (found 2026-11-25 on v22_long; v18_long
+  and v19_long had it too). `EvalLogger` started counting at 2M even when the run resumed at
+  160M, so the first ~80 steps each ran a full eval and wrote a checkpoint (~10 min lost, 80
+  junk checkpoints and TensorBoard points at 160.00–160.01M). Fix: `_on_training_start` sets
+  the next eval to the next multiple of 2M after the resumed step count; regression test.
+- **Repeated a known mistake when stopping runs** (2026-11-25): `pkill -INT -f "python
+  apps/train.py"` signalled the workers as well, so the saves failed half-way (as in the
+  note above). The runs were being thrown away, so nothing was lost; next time signal only
+  the main `python` process.
 
 Things that cost time and are worth remembering.
 
