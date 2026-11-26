@@ -1298,7 +1298,55 @@ out-of-distribution):
 - **Expectations (to be wrong about):** v24 ~75% overall and ~180–200 on the sweep, i.e. the
   gains mostly add. v22_long climbs to 65–70% overall by 260M and keeps a sweep of 250+, short
   of the overall bar but close.
-- **Results:** (pending)
+- **Results, v22_long** (finished 2026-11-26; benchmarks at low priority, 6 workers, scripts
+  now in `runs/analysis/` so a WSL restart can't wipe them):
+  - **Reach benchmark, home start** (500 problems):
+
+    | | held, speed 1.0 | reached, 1.0 | full-orientation held, 1.0 (of 130, mixed included) | behind base held, 1.0 (of 51) | held, speed 0.3 |
+    |---|---|---|---|---|---|
+    | v22 @ 160M | 52.6% | 79.0% | 34.6% | 21 | 73% |
+    | v22_long @ 200M | 68.2% | 84.4% | 56.9% | 32 | 75.0% |
+    | v22_long @ 260M | **71.0%** | **82.4%** | 66.2% | **29** | **77.0%** |
+    | v21 @ 160M (best joint-sampled) | 76.2% | 82.6% | 70.8% | 10 | 77% |
+
+    Random starts, speed 1.0: 61.8% (200M), 66.0% (260M); v21 73.8%. In front of the base
+    only (429 problems, home, 1.0): v21 86.0%, v22_long 75.1%. (The full-orientation column
+    is the one the v20–v23 table used: every problem with both angles fully weighted,
+    impossible "mixed" ones included. The benchmark printout's "full, reachable" row leaves
+    those out: v21 81.7%, v22_long 76.1%. I first copied the wrong one here; v21 re-run
+    2026-11-26 reproduces its logged 76.2% / 10 of 51 exactly.)
+  - **Behind-the-base speed sweep** (held, of 510; per speed 0.2 … 1.0, of 102): 160M 255;
+    200M 281 (49, 53, 61, 63, 55); **260M 303** (54, 61, 70, 66, 52). v21: 121, v23: 191.
+  - **Start-on-target probe** (260M; 200M in brackets): behind stays held 19/26 [18] at speed
+    1.0 and 19/26 [20] at 0.5; front 54/59 [49] and 57/59 [53]. Wrong-way gain behind 16/26
+    [8] at 1.0, 10/26 [7] at 0.5.
+  - **Training curves** (means over 20M windows): in-training held 52 (140–160M) → 67
+    (180–200M) → 74 (240–260M); square tracking 22 → 17 → 12 mm (v21: 13); overhead circle
+    42 → 29 → 65 mm (single evals range 26–77; v21: 47). `std` 0.0145 → 0.0103, flips/s ≈ 0.
+- **Rule applied (v22_long, provisional until v24 finishes):** against v21, overall held is
+  5.2 points lower (the bar was 5) and the sweep is 182 higher (the bar was 16). **By the
+  letter it misses, by 0.2 points**, well inside the 10-point seed noise. On every other row it
+  ties or wins at the
+  edges: equal at speed 0.3 (77 vs 77) and far ahead behind the base (sweep 2.5×). In front of
+  the base at speed 1.0 it is clearly behind (75 vs 86%). If v24 wins its rules, the comparison is against v24.
+- **Observations (v22_long):**
+  - My expectation was about right overall (65–70% predicted, 71% measured) and too low
+    behind the base (250+ predicted, 303 measured).
+  - **The climb is flattening.** 160 → 200M: +15.6 points overall, +26 on the sweep; 200 →
+    260M: +2.8 and +22. Most of the catch-up took ~40M extra steps, so "voxel sampling needs
+    ~1.25–1.6× the training" is the honest summary.
+  - v21's remaining lead is spread evenly over the front of the base, about 5 points in
+    every orientation group (reachable, home, 1.0: position 90 vs 87, partial 82 vs 76, full
+    82 vs 76, mixed 47 vs 43), so it isn't one kind of target. That fits the sampling: the
+    benchmark is drawn by joint sampling and has about twice as many front targets per litre
+    as voxel training gives the policy.
+  - The wrong-way-gain count is not a reliable signal by itself: at 260M it rose to 16/26 at
+    speed 1.0 while on-target holding stayed at 19/26 (one eigenvalue of a 3×3 gain matrix
+    can be slightly negative and still be corrected over a few ticks by the others). Rank on
+    "stays held".
+  - The overhead circle jumps between evals (26 to 77 mm); judge it on the benchmark-style
+    trace, not the 10-eval average, before reading anything into it.
+- **Results, v24:** (pending)
 
 ## Candidate ideas (not scheduled)
 
