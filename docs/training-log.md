@@ -1344,8 +1344,20 @@ out-of-distribution):
     speed 1.0 while on-target holding stayed at 19/26 (one eigenvalue of a 3×3 gain matrix
     can be slightly negative and still be corrected over a few ticks by the others). Rank on
     "stays held".
-  - The overhead circle jumps between evals (26 to 77 mm); judge it on the benchmark-style
-    trace, not the 10-eval average, before reading anything into it.
+  - **The overhead circle got worse after ~220M, because the policy switched strategy, not
+    because it lost skill** (user spotted it; `runs/analysis/circle_laps.py`, 3 laps from home
+    per checkpoint). The circle passes 3 cm in front of the base axis. Tuned DLS stays on one
+    side (base 79–103°) and reaches over the top: 8.8 mm. The good checkpoints do the same
+    (v22_long 180–220M: base 60–111°, 21–28 mm per lap; v21 @ 124M: 7–13 mm). From 228M most
+    checkpoints instead swing the base right round to the other limit (−110°), which takes
+    over a second at full speed and loses the target: 50–83 mm per lap, worst 210–270 mm. The
+    choice flips from one update to the next: 260.000M swings (77 mm in-training eval) and the
+    final policy one update later doesn't (22–26 mm). v21 shows the same thing late (140–160M:
+    swings, 42–70 mm). Likely cause: reaching practice behind the base teaches "turn the base
+    toward a target on the other side", and with no glides nothing teaches the tracking
+    answer. The final `policies/v22_long.npz` happens to be on the good side. Not fixing it
+    now; if the overhead circle matters for the report, the simplest test is glides back at a
+    small share.
 - **Results, v24:** (pending)
 
 ## Candidate ideas (not scheduled)

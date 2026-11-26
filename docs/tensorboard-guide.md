@@ -103,6 +103,13 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
   badly at 100M (15% vs 67%) but is still climbing steeply at the end. Don't judge such a run
   at the step count that suits an easier mix; its benchmark at 160M was the best of all
   behind the base.
+- **Overhead circle flipping between two levels** (all runs; v22_long and v21 late in
+  training): `eval/overhead_circle_rms_mm` jumps between ~10–30 mm and ~50–80 mm from one eval to
+  the next, and its average drifts up late in a run. This is two strategies, not noise: stay on
+  one side of the base and reach over the top (good, like DLS), or swing the base ~200° to the
+  other side (loses the target for over a second). One update can flip it. Read it as "which
+  strategy is it on", and check with `runs/analysis/circle_laps.py` (base angle range per lap),
+  not with the smoothed curve.
 - **Two seeds look alike, the benchmark doesn't** (v15 @ 100M vs v17, same config): the
   curves overlap (`eval/held_pct` ~55–57 at 100M for both, `std` within 10%), yet on the
   500-problem benchmark v17 holds 48% against 62%. The in-training eval has only 50 problems,
