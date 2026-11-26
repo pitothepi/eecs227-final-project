@@ -131,6 +131,8 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v23 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable | 8192 | 1.0 | 0.25 |
 | v24 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable, no glides | 8192 | 1.0 | 0.25 |
 | v22_long | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v22 + 100M (→ 260M), reachable, no glides, voxel | 8192 | 1.0 | 0 |
+| v22_xl | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v22_long + 160M (→ 420M), lr 3e-4 → 0 linearly, reachable, no glides, voxel | 8192 | 1.0 | 0 |
+| v24_xl | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v24 + 160M (→ 320M), lr 3e-4 → 0 linearly, reachable, no glides | 8192 | 1.0 | 0.25 |
 
 ---
 
@@ -1359,6 +1361,52 @@ out-of-distribution):
     now; if the overhead circle matters for the report, the simplest test is glides back at a
     small share.
 - **Results, v24:** (pending)
+
+## v22_xl and v24_xl: the two favourites fine-tuned with a decaying learning rate — branch `experiments`
+
+- **Date:** 2026-11-26. v22_xl launched first; v24_xl as soon as v24 finishes (user's request).
+- **Goal:** (user's request) give the two favourite setups another 160M each "to really fine
+  tune them". v22_long's last stretch at a constant rate (200 → 260M: +2.8 points overall,
+  +22 on the sweep) was flattening, and one update could flip the overhead-circle strategy.
+  A rate falling to 0 makes the late updates small, the usual way to finish a PPO run.
+- **Changes vs. the parent:** none to the environment or reward. The learning rate falls
+  linearly from 3e-4 to 0 over the 160M extra steps (`training.LinearDecay`, new). The clip
+  range (0.2) and the KL early stop (target 0.02) stay as they are. An entropy bonus was
+  considered and not used: the random targets and starts already do the exploring, the
+  action-rate penalty deliberately pushes the noise down, and a larger σ would make each
+  update *bigger* under the KL limit (KL grows like (Δμ / σ)²).
+- **Why linear to 0:** the most common PPO schedule. The PPO paper decays the rate linearly
+  for Atari (its MuJoCo runs used a constant 3e-4, as we have so far); OpenAI Baselines does it
+  by default; "The 37 Implementation Details of PPO" (Huang et al. 2022) and "Implementation
+  Matters in Deep RL" (Engstrom et al. 2020) list it as one of the details that matter.
+  Constant-then-decay, as here, is the usual way to fine-tune.
+- **Gotcha avoided:** SB3 passes a schedule `1 − steps / total`, and on a resumed run `total`
+  includes the earlier steps. A plain "3e-4 × progress" would have started v22_xl at 3e-4 ×
+  (1 − 260/420) ≈ 1.1e-4. `LinearDecay` works in the run's own step count instead; tests pin
+  the resumed case (3/4, 2/4, 1/4, 0 of the rate over four updates).
+- **Config:**
+  - v22_xl: `apps/train.py --resume runs/v22_long --name v22_xl --steps 160000000
+    --lr-decay-start 260000000 --lr-decay-steps 160000000` (260M → 420M).
+  - v24_xl: `apps/train.py --resume runs/v24 --name v24_xl --steps 160000000
+    --lr-decay-start 160000000 --lr-decay-steps 160000000` (160M → 320M).
+  - Check right after launch: `train/learning_rate` starts at 3e-4 and falls in a line.
+- **Measurements:** the usual set (`eval_reach` home + random at 0.3 and 1.0; behind-the-base
+  sweep; start-on-target probe; tracking), on the final policy and on checkpoints at +80M,
+  +120M and +140M. Also the overhead circle per checkpoint (`runs/analysis/circle_laps.py`),
+  since its strategy flips.
+- **Decision rules (written before any results):**
+  - *Fine-tuning was worth it* for a run if, against its parent's final policy, overall held
+    (speed 1.0, home) rises by more than 5 points **or** the sweep by more than 16, and
+    neither falls by more than that. This can't separate "decaying rate" from "more steps";
+    v22_long's 200 → 260M (constant rate: +2.8 / +22 in 60M) is the only comparison for
+    plain continuation.
+  - *The policy we report* from each run is the benchmarked checkpoint with the highest
+    overall held (speed 1.0, home), ties (within 2 points) broken by the sweep, not
+    automatically the last one.
+- **Expectations (to be wrong about):** +3–6 points overall and +20–40 on the sweep for each;
+  late checkpoints barely differ from each other (small updates), so the overhead circle stops
+  flipping, on whichever strategy it happens to hold at ~380M / ~280M.
+- **Results:** (pending)
 
 ## Candidate ideas (not scheduled)
 
