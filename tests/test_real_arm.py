@@ -1,0 +1,189 @@
+"""RealArm and the tick <-> radian mapping, tested against an in-memory fake servo bus.
+
+No hardware: FakeBus stands in for the serial bus and records every write, so the tests can
+check what the arm *would* have been told (above all: no jump at startup, torque always off at
+the end).
+"""
+
+import json
+
+import numpy as np
+import pytest
+
+from so101ik.arm import (ADDR_TORQUE_ENABLE, GRIPPER_ID, JOINT_IDS, RealArm, load_calibration,
+                         rad_to_ticks, ticks_to_rad)
+
+#: The user's LeRobot calibration (2026-11), so the ranges are realistic.
+CALIBRATION = {
+    "shoulder_pan": {"id": 1, "drive_mode": 0, "homing_offset": 1771, "range_min": 716, "range_max": 3469},
+    "shoulder_lift": {"id": 2, "drive_mode": 0, "homing_offset": -1228, "range_min": 874, "range_max": 3299},
+    "elbow_flex": {"id": 3, "drive_mode": 0, "homing_offset": 2013, "range_min": 951, "range_max": 3182},
+    "wrist_flex": {"id": 4, "drive_mode": 0, "homing_offset": 1870, "range_min": 895, "range_max": 3242},
+    "wrist_roll": {"id": 5, "drive_mode": 0, "homing_offset": 2020, "range_min": 0, "range_max": 4095},
+    "gripper": {"id": 6, "drive_mode": 0, "homing_offset": 1288, "range_min": 1511, "range_max": 3046},
+}
+
+#: A mapping with a flipped joint and offsets, so the tests exercise both.
+MAPPING = {"sign": [1, -1, 1, -1, 1], "offset": [0.0, 0.1, -0.2, 0.0, 0.05], "rest_q": None}
+
+
+class FakeBus:
+    """Test stand-in for the servo bus: raw positions per id, plus a log of every write."""
+
+
+    def __init__(self, positions: dict[int, int]):
+        self.positions = dict(positions)
+        self.position_writes: list[dict[int, int]] = []
+        self.byte_writes: list[tuple[int, int, int]] = []
+        self.fail_next_reads = 0
+        self.fail_position_writes = False
+
+
+    def read_positions(self, ids: list[int]) -> dict[int, int] | None:
+        if self.fail_next_reads > 0:
+            self.fail_next_reads -= 1
+            return None
+
+        return {i: self.positions[i] for i in ids}
+
+
+    def write_positions(self, raw: dict[int, int]) -> None:
+        if self.fail_position_writes:
+            raise RuntimeError("serial write failed")
+
+        self.position_writes.append(dict(raw))
+
+
+    def write_byte(self, servo_id: int, address: int, value: int) -> None:
+        self.byte_writes.append((servo_id, address, value))
+
+
+    def close(self) -> None:
+        pass
+
+
+def mid_positions() -> dict[int, int]:
+    """Raw positions near the middle of every servo's range (id -> ticks)."""
+    return {cal["id"]: (cal["range_min"] + cal["range_max"]) // 2 for cal in CALIBRATION.values()}
+
+
+def make_arm(tmp_path, bus: FakeBus) -> RealArm:
+    """A RealArm on the fake bus, with the test calibration and mapping written to files."""
+    calib_path = tmp_path / "calib.json"
+    calib_path.write_text(json.dumps(CALIBRATION))
+    mapping_path = tmp_path / "mapping.json"
+    mapping_path.write_text(json.dumps(MAPPING))
+
+    return RealArm(port="fake", calib_path=calib_path, mapping_path=mapping_path, bus=bus)
+
+
+def test_ticks_rad_roundtrip(tmp_path):
+    """rad_to_ticks(ticks_to_rad(raw)) gives back raw, across each joint's whole range."""
+    calib_path = tmp_path / "calib.json"
+    calib_path.write_text(json.dumps(CALIBRATION))
+    cal = load_calibration(calib_path)
+
+    for fraction in np.linspace(0.0, 1.0, 23):
+        raw = np.round(cal.range_min + fraction * (cal.range_max - cal.range_min)).astype(int)
+        q = ticks_to_rad(raw, cal, MAPPING)
+        np.testing.assert_array_equal(rad_to_ticks(q, cal, MAPPING), raw)
+
+
+def test_mid_range_is_zero(tmp_path):
+    """At the middle of a servo's calibrated range, the joint angle equals the mapping offset."""
+    calib_path = tmp_path / "calib.json"
+    calib_path.write_text(json.dumps(CALIBRATION))
+    cal = load_calibration(calib_path)
+
+    mid = (cal.range_min + cal.range_max) / 2
+
+    np.testing.assert_allclose(ticks_to_rad(mid, cal, MAPPING), MAPPING["offset"], atol=1e-12)
+
+
+def test_command_is_clipped_to_the_calibrated_range(tmp_path):
+    """A joint command far past a limit becomes that servo's range_min or range_max, never beyond."""
+    calib_path = tmp_path / "calib.json"
+    calib_path.write_text(json.dumps(CALIBRATION))
+    cal = load_calibration(calib_path)
+
+    high = rad_to_ticks(np.full(5, 10.0), cal, MAPPING)
+    low = rad_to_ticks(np.full(5, -10.0), cal, MAPPING)
+
+    assert np.all(np.minimum(high, low) == cal.range_min)
+    assert np.all(np.maximum(high, low) == cal.range_max)
+
+
+def test_first_command_equals_measured(tmp_path):
+    """enable() first commands exactly the positions it read (arm and gripper), so nothing jumps."""
+    bus = FakeBus(mid_positions())
+    bus.positions[3] += 400
+    arm = make_arm(tmp_path, bus)
+
+    arm.enable()
+
+    assert bus.position_writes[0] == {i: bus.positions[i] for i in JOINT_IDS + [GRIPPER_ID]}
+
+
+def test_write_before_enable_raises(tmp_path):
+    """Sending a command before enable() is a programming error, not a silent move."""
+    arm = make_arm(tmp_path, FakeBus(mid_positions()))
+
+    with pytest.raises(RuntimeError):
+        arm.write_q_cmd(np.zeros(5))
+
+
+def test_read_failure_holds_last_q(tmp_path):
+    """Two failed reads in a row (one retry) return the last good q and count one failure."""
+    bus = FakeBus(mid_positions())
+    arm = make_arm(tmp_path, bus)
+    q_good = arm.read_q()
+
+    bus.positions[1] += 300
+    bus.fail_next_reads = 2
+    q_held = arm.read_q()
+
+    np.testing.assert_array_equal(q_held, q_good)
+    assert arm.read_failures == 1
+
+
+def test_one_failed_read_is_retried(tmp_path):
+    """A single failed read is retried at once and returns the fresh value, counting no failure."""
+    bus = FakeBus(mid_positions())
+    arm = make_arm(tmp_path, bus)
+    q_before = arm.read_q()
+
+    bus.positions[1] += 300
+    bus.fail_next_reads = 1
+    q_after = arm.read_q()
+
+    assert q_after[0] != q_before[0]
+    assert arm.read_failures == 0
+
+
+def test_close_parks_at_the_start_pose_then_disables_torque(tmp_path):
+    """With no rest_q, close() moves back to where enable() found the arm, then turns torque off."""
+    bus = FakeBus(mid_positions())
+    arm = make_arm(tmp_path, bus)
+    arm.enable()
+    start = bus.position_writes[0]
+
+    arm.write_q_cmd(arm.read_q() + 0.2)
+    arm.close(park_seconds=0.1)
+
+    assert bus.position_writes[-1] == start
+    torque_offs = [w for w in bus.byte_writes if w[1] == ADDR_TORQUE_ENABLE and w[2] == 0]
+    assert {w[0] for w in torque_offs} == set(JOINT_IDS + [GRIPPER_ID])
+
+
+def test_close_disables_torque_on_error(tmp_path):
+    """If parking fails (a serial error), close() still turns torque off on every servo."""
+    bus = FakeBus(mid_positions())
+    arm = make_arm(tmp_path, bus)
+    arm.enable()
+    bus.fail_position_writes = True
+
+    with pytest.raises(RuntimeError):
+        arm.close(park_seconds=0.1)
+
+    torque_offs = [w for w in bus.byte_writes if w[1] == ADDR_TORQUE_ENABLE and w[2] == 0]
+    assert {w[0] for w in torque_offs} == set(JOINT_IDS + [GRIPPER_ID])
