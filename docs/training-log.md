@@ -1360,7 +1360,45 @@ out-of-distribution):
     answer. The final `policies/v22_long.npz` happens to be on the good side. Not fixing it
     now; if the overhead circle matters for the report, the simplest test is glides back at a
     small share.
-- **Results, v24:** (pending)
+- **Results, v24** (finished 2026-11-26; benchmarks at low priority, 4 workers, alongside
+  v22_xl and v24_xl training):
+  - **Reach benchmark** (500 problems, held; full orientation = of 130, mixed included; front
+    = 429 problems with the target in front of the base):
+
+    | | home 1.0 | reached, home 1.0 | full-orientation, home 1.0 | front, home 1.0 | behind base, home 1.0 (of 51) | random 1.0 | home 0.3 |
+    |---|---|---|---|---|---|---|---|
+    | v24 @ 100M | 73.6% | 81.6% | 64.6% | 80.2% | 20 | 70.2% | 76.4% |
+    | **v24 @ 160M** | **78.6%** | **84.6%** | **72.3%** | 85.3% | 22 | 73.4% | 77.2% |
+    | v21 @ 160M | 76.2% | 82.6% | 70.8% | **86.0%** | 10 | 73.8% | 77.0% |
+    | v23 @ 160M | 73.6% | 77.0% | 66.2% | – | 19 | – | – |
+    | v22_long @ 260M | 71.0% | 82.4% | 66.2% | 75.1% | **29** | 66.0% | 77.0% |
+
+  - **Behind-the-base sweep** (held, of 510; per speed 0.2 … 1.0, of 102): 100M 203
+    (35, 43, 41, 44, 40); **160M 214** (43, 43, 47, 41, 40). v21 121, v23 191, v22_long 303.
+  - **Start-on-target probe** (160M; 100M in brackets): behind stays held 18/26 [19] at speed
+    1.0 and 21/26 [23] at 0.5; front 58/59 [57] and 58/59 [58]. Wrong-way gain behind 9/26 [8].
+  - **Training curves** (140–160M means): in-training held 76.8, reached 87.2 (best of all
+    runs), square 13.1 mm, overhead circle 35.5 mm, `std` 0.0106, flips 0.
+  - **Overhead circle per checkpoint** (`circle_laps.py`): flips strategy like the others.
+    100M swings (44–54 mm per lap), 120M doesn't (9–16 mm), 140–156M swing or wander
+    (26–51 mm), the final 160M policy doesn't swing (14–17 mm, base 56–111°).
+- **Rules applied (v24):**
+  - *New baseline: pass.* Overall held 78.6% vs v21's 76.2% (bar: no more than 5 below), sweep
+    214 vs 121 (bar: more than 16 above). **v24 is the new baseline.**
+  - *"Adds up fully": almost.* Sweep 214 beats v23's 191, but start-on-target behind is 18/26
+    against v23's 22/26 (bar: within 3), a miss by one. At speed 0.5 it is within 3 (21 vs 24).
+  - *v22_long against the new baseline: fails.* Overall 71.0% vs 78.6% is 7.6 points lower
+    (bar 5); the sweep is far higher (303 vs 214). **Voxel sampling isn't adopted as the
+    default;** v22_long stays the behind-the-base specialist, and both go on to fine-tuning
+    (v22_xl, v24_xl) as the user asked.
+- **Observations (v24):**
+  - Expectation about right (75% / 180–200 predicted; 78.6% / 214 measured).
+  - The gains over v21 are almost all behind the base. In front, with random starts and at
+    speed 0.3, v24 and v21 tie (85 vs 86%, 73 vs 74%, 77 vs 77%). So behind practice with no
+    glides costs nothing in front and buys +93 on the sweep.
+  - The ranking behind the base is now: v22_long (voxel, 303) > v24 (214) > v23 (191) > v21
+    (121). Behind practice alone gets two thirds of what even sampling does, at no cost in
+    front.
 
 ## v22_xl and v24_xl: the two favourites fine-tuned with a decaying learning rate — branch `experiments`
 
