@@ -223,6 +223,78 @@ def make_model(
     )
 
 
+class LinearDecay:
+    """A learning rate that is constant until ``decay_start``, then falls in a straight line to
+    0 over ``decay_steps`` (and stays 0 after).
+
+    Linear decay to 0 is the usual PPO schedule (the PPO paper's Atari runs, OpenAI Baselines,
+    RL Zoo): late updates make small, careful changes, which suits fine-tuning. Steps are the
+    run's own step count (e.g. 260M), so the same numbers mean the same schedule for a new run
+    and for a resumed one.
+
+    The catch this class handles: SB3 doesn't pass the step count to a schedule, only
+    ``progress_remaining = 1 - steps / total``, where ``total`` is where the current ``learn()``
+    call will end, *including* any earlier steps of a resumed run. So it needs ``total`` to turn
+    that back into a step count.
+    """
+
+
+    def __init__(self, start_lr: float, decay_start: int, decay_steps: int, total_steps: int):
+        """Set up the schedule.
+
+        Args:
+            start_lr: Learning rate before the decay starts (e.g. 3e-4).
+            decay_start: Step count at which the decay begins.
+            decay_steps: Steps over which the rate falls from ``start_lr`` to 0; must be > 0.
+            total_steps: Step count at which the current ``learn()`` call ends (the model's
+                step count when it starts plus the steps it adds). SB3's ``total_timesteps``.
+
+        Raises:
+            ValueError: If ``decay_steps`` is not positive.
+        """
+        if decay_steps <= 0:
+            raise ValueError(f"decay_steps must be positive, got {decay_steps}")
+
+        self.start_lr = start_lr
+        self.decay_start = decay_start
+        self.decay_steps = decay_steps
+        self.total_steps = total_steps
+
+
+    def at_step(self, step: float) -> float:
+        """The learning rate at a step count (the run's own count, e.g. 300e6)."""
+        fraction_left = 1.0 - (step - self.decay_start) / self.decay_steps
+        fraction_left = min(max(fraction_left, 0.0), 1.0)
+
+        return self.start_lr * fraction_left
+
+
+    def __call__(self, progress_remaining: float) -> float:
+        """The learning rate for SB3's ``progress_remaining`` (1 at step 0, 0 at the end)."""
+        step = (1.0 - progress_remaining) * self.total_steps
+
+        return self.at_step(step)
+
+
+def set_lr_decay(model: PPO, learn_steps: int, decay_start: int, decay_steps: int) -> None:
+    """Give the model a LinearDecay learning rate for its next ``learn()`` call.
+
+    Call just before ``model.learn(learn_steps, ...)``. The rate before the decay is the model's
+    constant ``learning_rate`` (3e-4). Only that call is affected: a saved run that is resumed
+    again goes back to the constant rate unless this is called again (SB3 rebuilds the schedule
+    from ``model.learning_rate`` when loading), so pass the same decay numbers when resuming.
+
+    Args:
+        model: The PPO model, new or resumed, with a constant ``learning_rate``.
+        learn_steps: Environment steps the next ``learn()`` call will add.
+        decay_start: Step count at which the decay begins (e.g. 260_000_000).
+        decay_steps: Steps over which the rate falls to 0 (e.g. 160_000_000).
+    """
+    total_steps = model.num_timesteps + learn_steps
+    model.lr_schedule = LinearDecay(float(model.learning_rate), decay_start, decay_steps,
+                                    total_steps)
+
+
 class SuccessLogger(BaseCallback):
     """Log the env's ``success`` rate, mean ``pos_err`` (mm) and mean ``action_change`` (the
     jitter metric: how much the action changes per tick) to TensorBoard each rollout."""

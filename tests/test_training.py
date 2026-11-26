@@ -3,12 +3,15 @@
 import json
 
 import numpy as np
+import pytest
+from stable_baselines3.common.callbacks import BaseCallback
 
 from so101ik import env as env_module
 from so101ik.env import EPISODE_TICKS
 from so101ik.batched_vec_env import BatchedSubprocVecEnv
 from so101ik.env import REWARDS
-from so101ik.training import EvalLogger, make_model, make_vec_env, resume_run, save_run
+from so101ik.training import (EvalLogger, LinearDecay, make_model, make_vec_env,
+                               resume_run, save_run, set_lr_decay)
 from so101ik.zero_bias import ZeroBiasPolicy, ZeroErrorSync
 
 
@@ -64,6 +67,87 @@ def test_resume_continues_where_it_left_off(tmp_path):
         np.testing.assert_array_equal(p_old.detach().numpy(), p_new.detach().numpy())
     venv.close()
     resumed_venv.close()
+
+
+def test_linear_decay_is_constant_then_falls_to_zero_and_stays():
+    """With decay from step 260 over 160: 3e-4 before 260, half at 340, 0 at 420 and after."""
+    schedule = LinearDecay(start_lr=3e-4, decay_start=260, decay_steps=160, total_steps=500)
+
+    np.testing.assert_allclose(schedule.at_step(0), 3e-4)
+    np.testing.assert_allclose(schedule.at_step(260), 3e-4)
+    np.testing.assert_allclose(schedule.at_step(340), 1.5e-4)
+    np.testing.assert_allclose(schedule.at_step(420), 0.0, atol=1e-12)
+    np.testing.assert_allclose(schedule.at_step(500), 0.0, atol=1e-12)
+
+
+def test_linear_decay_reads_sb3_progress_as_a_step_count():
+    """SB3's progress_remaining (1 - step / total) is turned back into the step it stands for."""
+    schedule = LinearDecay(start_lr=3e-4, decay_start=260, decay_steps=160, total_steps=420)
+
+    progress_at_340 = 1.0 - 340 / 420
+
+    np.testing.assert_allclose(schedule(progress_at_340), schedule.at_step(340))
+
+
+def test_linear_decay_rejects_a_zero_length_decay():
+    """A decay over 0 steps is an error, not a division by zero."""
+    with pytest.raises(ValueError):
+        LinearDecay(start_lr=3e-4, decay_start=0, decay_steps=0, total_steps=100)
+
+
+def test_lr_decay_on_a_resumed_run_starts_at_the_old_rate(tmp_path):
+    """Resumed at 1,024 and decayed over the next 1,024, the updates use 3/4, 2/4, 1/4 and 0 of
+    3e-4 (not a fraction of that already, as a plain "lr x progress" schedule would)."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1)
+    model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=1)
+    model.learn(total_timesteps=1024)
+    save_run(model, venv, tmp_path)
+    resumed, resumed_venv = resume_run(tmp_path, n_workers=1, envs_per_worker=1, device="cpu")
+
+    set_lr_decay(resumed, learn_steps=1024, decay_start=1024, decay_steps=1024)
+    used = []
+    resumed.learn(total_timesteps=1024, reset_num_timesteps=False,
+                  callback=_RecordLearningRate(used))
+
+    # One update per 256-step rollout; SB3 sets the rate just after each rollout is collected.
+    np.testing.assert_allclose(used, [2.25e-4, 1.5e-4, 0.75e-4, 0.0], atol=1e-12)
+    venv.close()
+    resumed_venv.close()
+
+
+def test_lr_decay_on_a_new_run_waits_for_its_start(tmp_path):
+    """A new run with decay from step 512 over 512 keeps 3e-4 for its first two updates, then falls."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1)
+    model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=1)
+
+    set_lr_decay(model, learn_steps=1024, decay_start=512, decay_steps=512)
+    used = []
+    model.learn(total_timesteps=1024, callback=_RecordLearningRate(used))
+
+    np.testing.assert_allclose(used, [3e-4, 3e-4, 1.5e-4, 0.0], atol=1e-12)
+    venv.close()
+
+
+class _RecordLearningRate(BaseCallback):
+    """Test helper: after each update, note the learning rate the optimizer just used."""
+
+
+    def __init__(self, used: list):
+        super().__init__()
+        self.used = used
+
+
+    def _on_rollout_start(self) -> None:
+        if self.model.num_timesteps > self.model._num_timesteps_at_start:
+            self.used.append(self.model.policy.optimizer.param_groups[0]["lr"])
+
+
+    def _on_step(self) -> bool:
+        return True
+
+
+    def _on_training_end(self) -> None:
+        self.used.append(self.model.policy.optimizer.param_groups[0]["lr"])
 
 
 def test_eval_logger_evaluates_periodically(tmp_path):

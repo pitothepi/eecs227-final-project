@@ -46,6 +46,7 @@ from so101ik.training import (  # noqa: E402
     make_vec_env,
     resume_run,
     save_run,
+    set_lr_decay,
 )
 from so101ik.zero_bias import ZeroBiasPolicy, ZeroErrorSync  # noqa: E402
 
@@ -106,10 +107,20 @@ def parse_args() -> argparse.Namespace:
                    help="give each jump-and-hold target time to arrive first: 1.5x the fastest "
                         "travel time plus the usual hold (see sampling.TRAVEL_SLACK); ignored "
                         "when resuming")
+    p.add_argument("--lr-decay-start", type=int, default=None,
+                   help="step count (the run's own, e.g. 260000000) at which the learning rate "
+                        "starts falling linearly from 3e-4 to 0 (see training.LinearDecay); "
+                        "default: constant. Give the same numbers again when resuming")
+    p.add_argument("--lr-decay-steps", type=int, default=None,
+                   help="steps over which the learning rate falls to 0 (with --lr-decay-start)")
     p.add_argument("--resume", type=Path, default=None,
                    help="continue training a saved run (e.g. runs/v1); --steps are then *extra* steps")
 
-    return p.parse_args()
+    args = p.parse_args()
+    if (args.lr_decay_start is None) != (args.lr_decay_steps is None):
+        p.error("--lr-decay-start and --lr-decay-steps go together")
+
+    return args
 
 
 def main() -> None:
@@ -130,6 +141,11 @@ def main() -> None:
         model = make_model(venv, tensorboard_log=str(run_dir), device=args.device, sde=args.sde,
                            zero_bias=args.zero_bias, seed=args.seed, batch_size=args.batch_size)
 
+    lr_note = "constant"
+    if args.lr_decay_start is not None:
+        set_lr_decay(model, args.steps, args.lr_decay_start, args.lr_decay_steps)
+        lr_note = f"decaying to 0 from step {args.lr_decay_start:,} over {args.lr_decay_steps:,}"
+
     reward = venv.get_attr("reward_weights")[0]
     print(f"training on {model.device}, {venv.num_envs} envs, obs {venv.get_attr('obs_layout')[0]}, "
           f"actions {venv.get_attr('action_mode')[0]}, squash {venv.get_attr('squash')[0]}, "
@@ -139,6 +155,7 @@ def main() -> None:
           f"behind practice {venv.get_attr('behind_practice')[0]}, "
           f"sampling {venv.get_attr('sampling')[0]}, glides {venv.get_attr('glides')[0]}, "
           f"reachable {venv.get_attr('reachable')[0]}, "
+          f"lr {model.learning_rate} {lr_note}, starting at step {model.num_timesteps:,}, "
           f"reward {reward}", flush=True)
 
     # Callbacks: training-time averages every rollout, a deterministic benchmark eval every
