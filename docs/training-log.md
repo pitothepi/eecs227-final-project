@@ -1728,7 +1728,49 @@ out-of-distribution):
 - **Expectations (to be wrong about):** `std` rises from 0.0099 to ~0.012 within ~40M and then
   stays flat; no collapse (only if σ is the culprit, ~55%); overall held within ±3 points of
   v22_long, possibly a little worse at holding still (more noise while training).
-- **Results:** (pending)
+- **Results** (finished 2026-11-26; benchmarks at low priority, 4 workers). **No collapse.**
+  - **Training curves** (40M bins): `std` 0.0101 → 0.0104 → 0.0106 → 0.0107, final 0.0109
+    (still creeping up, ~+0.0001 per 20M); `train/grad_steps` 3.08 → 3.31 (rising with σ, as in
+    v22_const's table); `approx_kl` 0.019 → 0.023; `env/success_rate` 0.30–0.32 throughout;
+    `ep_rew_mean` −319 → −274. In-training eval held 58–80%.
+  - **Reach benchmark** (500 problems, held, same columns as v24's table):
+
+    | | home 1.0 | reached, home 1.0 | full-orientation, home 1.0 | front, home 1.0 | behind base, home 1.0 (of 51) | random 1.0 | home 0.3 |
+    |---|---|---|---|---|---|---|---|
+    | v22_long @ 260M (parent) | 71.0% | 82.4% | 66.2% | 75.1% | 29 | 66.0% | 77.0% |
+    | v22_ent @ 340M | 68.0% | 84.2% | 59.2% | 74.8% | 17 | 62.6% | 74.6% |
+    | **v22_ent @ 380M** | **76.6%** | 86.0% | **72.3%** | **80.0%** | 35 | **69.0%** | 77.4% |
+    | v22_ent @ 420M (final) | 65.4% | 86.0% | 44.6% | 71.1% | 19 | 60.2% | 77.2% |
+    | v22_const @ 420M (control) | 70.0% | 86.8% | 59.2% | 71.3% | **39** | 65.0% | **80.0%** |
+    | v24 @ 160M (main policy) | 78.6% | 84.6% | 72.3% | 85.3% | 22 | 73.4% | 77.2% |
+
+  - **Behind-the-base sweep** (held, of 510): 340M 212; **380M 340** (62, 70, 75, 69, 64); 420M
+    253. Control 386, parent 303, v24 214.
+  - **Start-on-target probe** (380M; 340M, 420M in brackets): behind stays held 19/26 [10, 14]
+    at 1.0 and 21/26 [14, 20] at 0.5; front 52/59 [55, 55] and 56/59 [57, 56].
+  - **Overhead circle per checkpoint:** 15–73 mm per lap, still flipping; the final policy is
+    on a good side (15–24 mm).
+- **Rules applied:**
+  - *Neither collapses* (v22_const didn't either): the pair says nothing more about the
+    collapse.
+  - *Calibration check:* `std` stayed above 0.009 (it rose, to 0.0109), so the bonus did hold
+    σ up. It settled lower than predicted (0.012–0.014): the static measurement over-estimated
+    the balance point, as its caveat warned.
+  - *The policy we report:* **380M** (76.6%, more than 2 points above the others).
+- **Observations:**
+  - **The checkpoints swing far more than v22_const's**: overall 68.0 → 76.6 → 65.4 and
+    full-orientation 59 → 72 → 45 over 80M, against 69.6 / 69.8 / 70.0 for the control. A
+    possible reason, not tested: the KL cap limits the mean's move to a fixed number of σ,
+    so a larger σ allows larger moves in real units, and each update changes the policy more.
+  - **380M is the best balance of any run** (2 points below v24 overall, ~+126 on the sweep),
+    but it is the best of three noisy checkpoints, so some of that is selection luck. Its
+    neighbours 40M either side are 9–11 points worse. Treat it as a candidate, not a finding.
+  - My expectations: σ rose but less than predicted; no collapse (right, but for the wrong
+    reason); "overall within ±3 of v22_long" wrong both ways (+5.6 at 380M, −5.6 at 420M).
+  - **Training experiments stop here** (user, 2026-11-26: "good enough for now"; on to the
+    real arm). Policies for the arm: v24 @ 160M (main, `policies/v24.npz`), v22_const @ 420M
+    (behind the base, `policies/v22_const.npz`), and v22_ent @ 380M as a candidate
+    (`policies/v22_ent-380M.npz`).
 
 ## Candidate ideas (not scheduled)
 
