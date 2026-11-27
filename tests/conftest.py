@@ -1,13 +1,23 @@
-"""Shared test helpers."""
+"""Shared test helpers.
+
+pytest loads this file before every test, so it imports only numpy-level modules at the top.
+The sim helpers import MuJoCo inside the function that needs it: that way the real-arm and
+teleop tests still run on native Windows, where MuJoCo isn't installed.
+"""
+
+from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
 
 from so101ik.obs import obs_dim
-from so101ik.sampling import PosePool, build_pose_qs, make_pool, sample_valid_q
-from so101ik.sim import SimArm
+
+if TYPE_CHECKING:  # for the type hints only; never imported at run time
+    from so101ik.sampling import PosePool
+    from so101ik.sim import SimArm
 
 #: Hidden layer width of the tiny stand-in policy. Real exports use 64 or more.
 TINY_HIDDEN = 8
@@ -15,6 +25,8 @@ TINY_HIDDEN = 8
 
 def valid_q(arm: SimArm, rng: np.random.Generator) -> np.ndarray:
     """A random collision-free joint pose with the gripper above the floor (see sampling.py)."""
+    from so101ik.sampling import sample_valid_q
+
     return sample_valid_q(arm, rng)
 
 
@@ -77,6 +89,9 @@ def tiny_policy_dir(tmp_path: Path) -> Path:
 @pytest.fixture
 def small_pool() -> PosePool:
     """A tiny voxel-balanced pose pool (the real one has 500k poses and takes a minute to build)."""
+    from so101ik.sampling import build_pose_qs, make_pool
+    from so101ik.sim import SimArm
+
     sim = SimArm()
     q = build_pose_qs(sim, 40, margin=1.0, seed=2)
     positions = np.array([sim.kin.task(qi)[:3] for qi in q])
