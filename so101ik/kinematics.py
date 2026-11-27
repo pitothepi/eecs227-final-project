@@ -62,6 +62,10 @@ Z_WORLD = np.array([0.0, 0.0, 1.0])
 #: Used as the starting pose for tests, traces and simulated teleop.
 HOME_Q = np.array([0.0, -1.35, 0.889, 0.961, 0.0])
 
+#: The orientation weights a Target is given in training and offered in the playground's
+#: dropdowns: 0 = don't care, 0.1 = mild preference, 1 = full weight.
+WEIGHT_CHOICES = (0.0, 0.1, 1.0)
+
 
 @dataclass(frozen=True)
 class Target:

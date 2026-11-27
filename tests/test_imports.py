@@ -50,3 +50,23 @@ def test_so101play_sets_it_before_numpy_loads():
             "print('numpy' in sys.modules, os.environ['OPENBLAS_NUM_THREADS'])")
 
     assert run_python(code) == "False 1"
+
+
+def test_playground_real_session_needs_no_mujoco():
+    """With mujoco blocked, so101play.session imports and a Session drives a stub real arm."""
+    code = (
+        "import sys\n"
+        "sys.modules['mujoco'] = None\n"
+        "from pathlib import Path\n"
+        "from so101ik.kinematics import HOME_Q\n"
+        "from so101play.session import Session\n"
+        "class StubArm:\n"
+        "    realtime = True\n"
+        "    read_failures = 0\n"
+        "    def read_q(self): return HOME_Q.copy()\n"
+        "    def write_q_cmd(self, q_cmd): pass\n"
+        "Session(Path('policies'), real_arm=StubArm()).tick()\n"
+        "print('ok')\n"
+    )
+
+    assert run_python(code) == "ok"

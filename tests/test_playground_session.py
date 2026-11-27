@@ -6,9 +6,10 @@ import time
 import numpy as np
 import pytest
 
-from so101ik.arm import CONTROL_HZ
+from so101ik.arm import CONTROL_HZ, JOINT_IDS, rad_to_ticks
 from so101ik.controllers import DLSController, PolicyController, step_limit
-from so101ik.kinematics import Target
+from so101ik.gamepad import clamp_to_workspace
+from so101ik.kinematics import HOME_Q, Target
 from so101play.session import (
     MAX_ARMS,
     N_JOINTS,
@@ -22,6 +23,9 @@ from so101play.session import (
     find_policies,
     run_realtime,
 )
+
+# The fake servo bus (pytest puts tests/ on the import path).
+from test_real_arm import InstantServoBus, make_arm, mid_positions
 
 #: A comfortably reachable point, ~9 cm from where the gripper rests.
 REACHABLE = np.array([0.25, 0.08, 0.12])
@@ -486,3 +490,130 @@ def test_frame_has_one_entry_per_arm(tiny_policy_dir):
     assert frame.arms[1].geom_positions.shape == (2, 3)
     assert frame.arms[1].geom_wxyzs.shape == (2, 4)
     assert frame.arms[1].trail.shape == (3, 3)
+
+
+# --- the real arm (on a fake servo bus) -------------------------------------------------------
+
+
+class CountingBus(InstantServoBus):
+    """An InstantServoBus that also counts position reads (one serial round trip each)."""
+
+
+    def __init__(self, positions: dict[int, int]):
+        super().__init__(positions)
+        self.reads = 0
+
+
+    def read_positions(self, ids: list[int]) -> dict[int, int] | None:
+        self.reads += 1
+        return super().read_positions(ids)
+
+
+@pytest.fixture
+def real_arm(tmp_path):
+    """An enabled RealArm on a counting fake bus, its servos near mid-range (gripper up high)."""
+    arm = make_arm(tmp_path, CountingBus(mid_positions()))
+    arm.enable()
+
+    return arm
+
+
+@pytest.fixture
+def real_arm_at_home(tmp_path):
+    """An enabled RealArm on a counting fake bus, resting at HOME_Q (inside the teleop workspace)."""
+    bus = CountingBus(mid_positions())
+    arm = make_arm(tmp_path, bus)
+    home_ticks = rad_to_ticks(HOME_Q, arm.cal, arm.mapping)
+    bus.positions.update(dict(zip(JOINT_IDS, (int(t) for t in home_ticks))))
+    arm.enable()
+
+    return arm
+
+
+def test_real_session_runs_one_arm_and_refuses_more(tiny_policy_dir, real_arm):
+    """A real-arm session has exactly one arm; add_rig is refused."""
+    session = Session(tiny_policy_dir, real_arm=real_arm)
+
+    assert session.real and len(session.rigs) == 1
+    with pytest.raises(ValueError):
+        session.add_rig("tuned")
+    assert len(session.rigs) == 1
+
+
+def test_real_session_refuses_reset_to_rest(tiny_policy_dir, real_arm):
+    """A real arm can't be teleported: reset_to_rest raises and nothing is written."""
+    session = Session(tiny_policy_dir, real_arm=real_arm)
+    writes = len(real_arm._bus.position_writes)
+
+    with pytest.raises(RuntimeError):
+        session.reset_to_rest()
+
+    assert len(real_arm._bus.position_writes) == writes
+
+
+def test_real_session_starts_paused_and_sends_nothing(tiny_policy_dir, real_arm):
+    """A real-arm session starts paused: ticks send no command until the user resumes."""
+    session = Session(tiny_policy_dir, real_arm=real_arm)
+    writes = len(real_arm._bus.position_writes)
+
+    assert session.paused
+    assert not session.tick()
+    assert len(real_arm._bus.position_writes) == writes
+
+
+def test_real_session_holds_the_measured_pose_when_resumed(tiny_policy_dir, real_arm_at_home):
+    """Resumed with the gripper inside the workspace, the first ticks command exactly the pose enable() found."""
+    session = Session(tiny_policy_dir, real_arm=real_arm_at_home)
+    session.set_paused(False)
+
+    for _ in range(3):
+        session.tick()
+
+    bus = real_arm_at_home._bus
+    assert len(bus.position_writes) == 4  # enable() + 3 ticks
+    assert bus.position_writes[-1] == bus.position_writes[0]
+
+
+def test_real_session_clamps_targets_to_the_workspace(tiny_policy_dir, real_arm):
+    """A target 0.6 m out at table height becomes the nearest workspace point, in target and target_fn."""
+    session = Session(tiny_policy_dir, real_arm=real_arm)
+    far = np.array([0.6, 0.0, 0.0])
+
+    session.set_paused(False)
+    session.set_target(Target(pos=far))
+    session.tick()
+
+    expected = clamp_to_workspace(far)
+    np.testing.assert_allclose(session.target.pos, expected)
+    np.testing.assert_allclose(session.target_fn(0.0).pos, expected)
+
+
+def test_sim_session_does_not_clamp_targets(tiny_policy_dir):
+    """In the sim a target outside the teleop workspace is kept as given (no change for the sim)."""
+    session = Session(tiny_policy_dir)
+    far = np.array([0.6, 0.0, 0.0])
+
+    session.set_target(Target(pos=far))
+    session.tick()
+
+    np.testing.assert_array_equal(session.target.pos, far)
+
+
+def test_real_session_reads_the_bus_once_per_tick(tiny_policy_dir, real_arm):
+    """One tick = one serial read; drawing a frame and the readout add none."""
+    session = Session(tiny_policy_dir, real_arm=real_arm)
+    session.set_paused(False)
+    bus = real_arm._bus
+    before = bus.reads
+
+    session.tick()
+    session.frame([0, 1])
+    session.status()
+
+    assert bus.reads - before == 1
+
+
+def test_real_session_reports_read_failures(tiny_policy_dir, real_arm):
+    """The status carries the real arm's read-failure count; a sim session reports None."""
+    assert Session(tiny_policy_dir, real_arm=real_arm).status().read_failures == 0
+    assert Session(tiny_policy_dir).status().read_failures is None

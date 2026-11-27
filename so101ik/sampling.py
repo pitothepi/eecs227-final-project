@@ -36,7 +36,7 @@ import numpy as np
 
 from so101ik.arm import CONTROL_HZ
 from so101ik.controllers import MAX_JOINT_SPEED
-from so101ik.kinematics import HOME_Q, Kinematics, Target, wrap
+from so101ik.kinematics import HOME_Q, WEIGHT_CHOICES, Kinematics, Target, wrap
 from so101ik.sim import SimArm
 
 #: Fraction of each joint's range used for random poses. <1 keeps poses away from hard stops.
@@ -50,9 +50,8 @@ MIN_HEIGHT = 0.03
 #: Probability that a target is "mixed" (position and orientation from different poses).
 MIXED_PROB = 0.2
 
-#: Possible orientation weights, and how often each is drawn (independently for pitch and roll).
-#: 0 = don't care, 0.1 = mild preference, 1 = full weight.
-WEIGHT_CHOICES = (0.0, 0.1, 1.0)
+#: How often each orientation weight in WEIGHT_CHOICES (0, 0.1, 1; defined in kinematics) is
+#: drawn, independently for pitch and roll.
 WEIGHT_PROBS = (0.3, 0.2, 0.5)
 
 #: Range of Target.speed (fraction of MAX_JOINT_SPEED) drawn for each target.

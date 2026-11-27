@@ -18,6 +18,13 @@ swap an arm's controller, give a new target stream, pause, or teleport back to r
 "reset to rest" restarts anything; the other changes keep each arm and its ``q_cmd`` exactly
 where they are.
 
+A session can also drive the **real arm** (``real_arm=``): then it has exactly that one arm,
+can't teleport it ("reset to rest" is refused), starts paused (resuming is the go-ahead to
+move), and keeps every target inside the teleop
+workspace (``so101ik.gamepad.WORKSPACE``), so nothing the GUI sends can ask for a pose near the
+table or the base column. The sim is only built when there is no real arm, so this mode needs no
+MuJoCo (it runs on native Windows).
+
 The browser GUI calls these methods from its own threads while ``run_realtime`` ticks in
 another, so every public ``Session`` method takes ``self.lock`` first. ``Rig`` methods don't
 lock: only the session calls them, already holding the lock.
@@ -28,15 +35,15 @@ Read next: ``gui.py`` (the browser side).
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
 
-from so101ik.arm import CONTROL_HZ
+from so101ik.arm import CONTROL_HZ, Arm
 from so101ik.controllers import DLS_PRESETS, Controller, DLSController, PolicyController, apply_dq
+from so101ik.gamepad import clamp_to_workspace
 from so101ik.kinematics import HOME_Q, JOINT_NAMES, Kinematics, Target
-from so101ik.sim import SimArm
 from so101ik.trajectories import TargetFn
 from so101play.meshes import geom_poses
 
@@ -181,11 +188,14 @@ class Status:
         paused: Whether the simulation is paused.
         tick_hz: Measured control ticks per second (should be close to CONTROL_HZ).
         rigs: One row per arm, in slot order.
+        read_failures: Real arm only: serial reads that failed twice in a row so far (the
+            last good reading was used instead). None in the sim.
     """
 
     paused: bool
     tick_hz: float
     rigs: list[RigStatus]
+    read_failures: int | None = None
 
 
 @dataclass
@@ -218,41 +228,66 @@ class Frame:
     arms: list[ArmFrame]
 
 
+def make_sim_arm():
+    """A new headless simulated arm at rest.
+
+    MuJoCo is imported here, not at the top of the module, so a real-arm session never needs it.
+
+    Returns:
+        The SimArm.
+    """
+    from so101ik.sim import SimArm
+
+    return SimArm(q0=REST_Q)
+
+
 class Rig:
-    """One arm: its simulation, commanded joints, controller, trail and readout history.
+    """One arm: the arm itself, commanded joints, controller, trail and readout history.
 
     Not thread-safe on its own: the owning ``Session`` calls it while holding its lock.
 
     Attributes:
         slot: Which arm, 0..MAX_ARMS-1 (0 = the first arm, which can't be removed).
-        arm: The simulated arm (headless).
+        arm: The arm it drives: a headless SimArm, or the real arm.
+        real: True when ``arm`` is the real arm.
         kin: Its kinematics.
+        q: The last measured joint angles, shape (5,), radians (what the drawing, trail and
+            readout use, so the real arm is read once per tick).
         q_cmd: Commanded joint angles, shape (5,), radians.
         controller_name: Dropdown name of the current controller.
         controller: The current controller.
         trail: Recent gripper positions, each shape (3,), metres.
     """
 
-    def __init__(self, slot: int, choice: str, policies_dir: Path):
-        """Build an arm at rest with the chosen controller.
+    def __init__(self, slot: int, choice: str, policies_dir: Path, arm: Arm | None = None):
+        """Build an arm with the chosen controller: a sim arm at rest, or the given real arm.
 
         Args:
             slot: Which arm this is (see ``slot`` above).
             choice: Controller choice (see ``controller_choices``).
             policies_dir: Folder holding exported policies.
+            arm: An enabled real arm to drive, or None for a new headless SimArm at rest.
 
         Raises:
             FileNotFoundError: If choice is a policy file that doesn't exist.
             ValueError: If the policy can't run with this code.
         """
         self.slot = slot
-        self.arm = SimArm(q0=REST_Q)
-        self.kin = self.arm.kin
+        self.real = arm is not None
+        self.arm = arm if self.real else make_sim_arm()
+        self.kin = Kinematics() if self.real else self.arm.kin
         self.controller_name = choice
         self.controller = build_controller(choice, self.kin, Path(policies_dir))
         self.trail = deque(maxlen=TRAIL_POINTS)
 
-        self.reset_to_rest()
+        if not self.real:
+            self.reset_to_rest()
+            return
+
+        # The real arm stays exactly where it is: the first command is the measured pose.
+        self.q = self.arm.read_q()
+        self.q_cmd = self.q.copy()
+        self._clear_history()
 
 
     def use_controller(self, choice: str, controller: Controller) -> None:
@@ -269,12 +304,23 @@ class Rig:
 
 
     def reset_to_rest(self) -> None:
-        """Teleport to REST_Q, command REST_Q, clear the controller's memory and the trail."""
+        """Teleport to REST_Q, command REST_Q, clear the controller's memory and the trail.
+
+        Raises:
+            RuntimeError: On the real arm (a jump to rest would be a full-speed move).
+        """
+        if self.real:
+            raise RuntimeError("the real arm can't be teleported to rest")
+
         self.arm.reset(REST_Q)
+        self.q = self.arm.read_q()
         self.q_cmd = REST_Q.copy()
         self.controller.reset()
+        self._clear_history()
 
-        # Readout history.
+
+    def _clear_history(self) -> None:
+        """Forget the trail and the readout's step history."""
         self.trail.clear()
         self._flips = deque(maxlen=CONTROL_HZ)  # flips on each of the last CONTROL_HZ ticks
         self._prev_dq = np.zeros(N_JOINTS)
@@ -293,9 +339,14 @@ class Rig:
         self.q_cmd = apply_dq(self.q_cmd, dq, self.kin)
         self.arm.write_q_cmd(self.q_cmd)
 
+        # The pose to draw and measure. In the sim, reading again after the physics step is
+        # free and shows where the arm got to. On the real arm, reuse this tick's reading:
+        # each read is a serial round trip, and one per tick is the budget.
+        self.q = q if self.real else self.arm.read_q()
+
         # Bookkeeping for the readout and the trail.
         self.record_step(dq)
-        self.trail.append(self.arm.site_pos())
+        self.trail.append(self.kin.fk(self.q)[0])
 
 
     def record_step(self, dq: np.ndarray) -> None:
@@ -318,7 +369,7 @@ class Rig:
         Returns:
             The RigStatus (errors are measured at the current joints).
         """
-        err = self.kin.pose_error(self.arm.read_q(), target)
+        err = self.kin.pose_error(self.q, target)
 
         # Flips per tick, averaged over the window, times ticks per second, per joint.
         ticks_seen = max(len(self._flips), 1)
@@ -346,7 +397,7 @@ class Rig:
         Returns:
             The ArmFrame.
         """
-        positions, wxyzs = geom_poses(self.arm.read_q(), geom_ids)
+        positions, wxyzs = geom_poses(self.q, geom_ids)
         trail = np.array(self.trail).reshape(-1, 3)
 
         return ArmFrame(self.slot, positions, wxyzs, trail)
@@ -358,37 +409,47 @@ class Session:
     Attributes:
         lock: Held by every public method; the GUI and the sim loop run in different threads.
         policies_dir: Folder holding exported policies.
+        real: True when the session drives the real arm (one arm, no teleport, targets clamped).
         rigs: The arms, in slot order. rigs[0] is always the first arm (slot 0).
         kin: Robot kinematics (the same for every arm).
         t: Session clock, seconds of simulated time since launch or the last reset.
-        target_fn: The target stream, a function of t.
+        target_fn: The target stream, a function of t (on the real arm, already clamped to the
+            workspace).
         target: The target used on the last tick (or the starting hold target).
-        paused: When True, tick() does nothing.
+        paused: When True, tick() does nothing. A real-arm session starts paused.
     """
 
-    def __init__(self, policies_dir: Path, controller: str = "tuned"):
-        """Start with one arm at rest, holding still, with the given controller.
+    def __init__(self, policies_dir: Path, controller: str = "tuned", real_arm: Arm | None = None):
+        """Start with one arm holding still, with the given controller.
 
         Args:
             policies_dir: Folder holding exported policies (for policy controller choices).
             controller: The first arm's controller choice (see ``controller_choices``).
+            real_arm: An enabled real arm to drive (it is held where it is), or None for a
+                simulated arm at rest.
         """
         self.lock = threading.Lock()
         self.policies_dir = Path(policies_dir)
-        self.rigs = [Rig(0, controller, self.policies_dir)]
+        self.real = real_arm is not None
+        self.rigs = [Rig(0, controller, self.policies_dir, arm=real_arm)]
         self.kin = self.rigs[0].kin
-        self.paused = False
+
+        # The real arm starts paused: resuming is the user's go-ahead. Even a hold target can
+        # move it, when the gripper rests outside the workspace and the target gets clamped in.
+        self.paused = self.real
         self.t = 0.0
 
         # Only one add_rig at a time, so the slot it picks stays free while the policy loads.
         self._add_lock = threading.Lock()
 
         # Start by holding the gripper where it is (position only), so nothing moves at launch.
-        rest_pos, _ = self.kin.fk(REST_Q)
-        self.set_target(Target(pos=rest_pos))
+        start_pos, _ = self.kin.fk(self.rigs[0].q_cmd)
+        self.set_target(Target(pos=start_pos))
 
         self._tick_times = deque(maxlen=CONTROL_HZ)
-        self.reset_to_rest()
+
+        if not self.real:
+            self.reset_to_rest()
 
 
     # --- the arms ---------------------------------------------------------------------------
@@ -405,9 +466,13 @@ class Session:
             The new arm's slot.
 
         Raises:
-            ValueError: If there are already MAX_ARMS arms, or the policy can't run with this code.
+            ValueError: If there are already MAX_ARMS arms, the session drives the real arm
+                (it runs alone), or the policy can't run with this code.
             FileNotFoundError: If choice is a policy file that doesn't exist.
         """
+        if self.real:
+            raise ValueError("the real arm runs alone: no arms can be added")
+
         with self._add_lock:
             with self.lock:
                 slot = self._free_slot()
@@ -505,15 +570,46 @@ class Session:
 
     # --- the shared goal, clock and pause -----------------------------------------------------
 
+    def clamp_target(self, target: Target) -> Target:
+        """The target this session will really use: on the real arm, moved inside WORKSPACE.
+
+        Args:
+            target: A goal.
+
+        Returns:
+            The same target in the sim; on the real arm, its position clamped with
+            ``gamepad.clamp_to_workspace`` (orientation, weights and speed unchanged).
+        """
+        if not self.real:
+            return target
+
+        return replace(target, pos=clamp_to_workspace(target.pos))
+
+
     def set_target_fn(self, target_fn: TargetFn) -> None:
         """Follow a new target stream from the next tick. Nothing is reset; the clock runs on.
+
+        On the real arm the stream is stored already clamped (``clamp_target``), so the target
+        every tick uses, and any path drawn from ``self.target_fn``, stays in the workspace.
 
         Args:
             target_fn: Target as a function of the session clock, seconds.
         """
+        if self.real:
+            target_fn = self._clamped(target_fn)
+
         with self.lock:
             self.target_fn = target_fn
             self.target = target_fn(self.t)
+
+
+    def _clamped(self, target_fn: TargetFn) -> TargetFn:
+        """A target stream that passes every target through ``clamp_target``."""
+
+        def clamped(t: float) -> Target:
+            return self.clamp_target(target_fn(t))
+
+        return clamped
 
 
     def set_target(self, target: Target) -> None:
@@ -537,7 +633,14 @@ class Session:
 
 
     def reset_to_rest(self) -> None:
-        """Every arm back to rest (see ``Rig.reset_to_rest``), and the clock back to 0."""
+        """Every arm back to rest (see ``Rig.reset_to_rest``), and the clock back to 0.
+
+        Raises:
+            RuntimeError: On the real arm (it can't be teleported; nothing is sent).
+        """
+        if self.real:
+            raise RuntimeError("the real arm can't be teleported to rest")
+
         with self.lock:
             self.t = 0.0
 
@@ -577,8 +680,10 @@ class Session:
         """
         with self.lock:
             rows = [rig.status(self.target) for rig in self.rigs]
+            failures = self.rigs[0].arm.read_failures if self.real else None
 
-            return Status(paused=self.paused, tick_hz=self._tick_hz(), rigs=rows)
+            return Status(paused=self.paused, tick_hz=self._tick_hz(), rigs=rows,
+                          read_failures=failures)
 
 
     def _tick_hz(self) -> float:

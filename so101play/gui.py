@@ -24,8 +24,7 @@ import numpy as np
 import viser
 
 from so101ik.arm import CONTROL_HZ
-from so101ik.kinematics import Target
-from so101ik.sampling import WEIGHT_CHOICES
+from so101ik.kinematics import WEIGHT_CHOICES, Target
 from so101ik.trajectories import DEFAULT_CENTER, DEFAULT_SIZE
 from so101play.meshes import visual_geom_meshes
 from so101play.poses import achievable_rotation, gizmo_to_target, matrix_to_wxyz
