@@ -13,6 +13,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# The browser playground (apps/playground.py) without the sim: enough to drive the real arm
+# from native Windows on ARM (`uv sync --extra viewer`). viser brings trimesh for the meshes.
+viewer = [
+    "viser==1.1.1",
+]
 # Simulation + training. Linux/WSL2 only (MuJoCo has no Windows-on-ARM wheel).
 sim = [
     "mujoco>=3.3",

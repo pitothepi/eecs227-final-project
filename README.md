@@ -56,15 +56,37 @@ uv run python apps/trace.py --arm real --port /dev/ttyACM0 --controller tuned --
 uv run python apps/teleop.py --arm real --port /dev/ttyACM0 --viewer
 ```
 
-### Native Windows (runtime only)
+### Native Windows: the browser playground on the real arm
+
+The playground draws the arm without MuJoCo, so it runs natively on Windows ARM, with a
+gamepad if one is connected. Release the adapter from WSL first (`usbipd detach --busid <X-Y>`)
+so it shows up as a COM port (Device Manager → Ports).
 
 ```powershell
-uv sync                     # no "sim" extra: no MuJoCo or torch
+uv sync --extra viewer      # the runtime + viser; no MuJoCo or torch
 uv run pytest tests/test_imports.py tests/test_real_arm.py tests/test_teleop.py -k "not teleop_loop and not run_loop"
-uv run python apps/teleop.py --arm real --port COM5
+uv run pytest tests/test_playground_pad.py -k open_pad
+uv run python apps/playground.py --arm real --serial COM5
 ```
 
-(The two skipped tests run the simulator.) `--viewer` needs MuJoCo, so it is WSL-only.
+Open http://localhost:8080. The arm starts **paused**, holding still: press Resume (or B on
+the pad) to let it move. One arm only, no "Reset to rest", speed starts at 0.3, and every target
+is kept inside the teleop workspace. Ctrl-C in the terminal parks the arm where it started and
+turns torque off.
+
+| pad | Target mode | Trajectory mode |
+|---|---|---|
+| left stick, triggers | move the target | move the path centre |
+| right stick | pitch / roll of the target | pitch / roll of the path |
+| A | next controller: naive → tuned → `--pad-policies` | same |
+| X | next preset: position → level → full | same |
+| LB / RB | speed −/+ 0.1 | same |
+| Y | switch to Trajectory | switch to Target |
+| B | pause / resume | same |
+
+The headless fallback (no browser) is still there: `uv run python apps/teleop.py --arm real
+--port COM5` (B parks and exits). `--viewer` on `trace.py` / `teleop.py` needs MuJoCo, so it is
+WSL-only. (The skipped tests run the simulator.)
 
 ### Order of the first real-arm session
 
@@ -72,4 +94,4 @@ uv run python apps/teleop.py --arm real --port COM5
    in `so101ik/real_mapping.json` until the sim mirror matches.
 2. `trace.py --arm real` with `--controller tuned` at the default (slow) speed, then the
    policy.
-3. `teleop.py`.
+3. `teleop.py`, or the playground on native Windows (above) to see the arm in the browser.

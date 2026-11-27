@@ -1557,6 +1557,9 @@ sim = [
     { name = "torch" },
     { name = "viser" },
 ]
+viewer = [
+    { name = "viser" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -1576,8 +1579,9 @@ requires-dist = [
     { name = "tensorboard", marker = "extra == 'sim'" },
     { name = "torch", marker = "extra == 'sim'", index = "https://download.pytorch.org/whl/cu130" },
     { name = "viser", marker = "extra == 'sim'", specifier = "==1.1.1" },
+    { name = "viser", marker = "extra == 'viewer'", specifier = "==1.1.1" },
 ]
-provides-extras = ["sim"]
+provides-extras = ["viewer", "sim"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=8" }]
