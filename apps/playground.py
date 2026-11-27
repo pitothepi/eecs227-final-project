@@ -116,10 +116,27 @@ def session_thread_main(session: Session, gui: PlaygroundGui, stop: threading.Ev
     run_realtime(session, stop, gui.draw, before_tick=before_tick)
 
 
+def wait_for_thread(thread: threading.Thread) -> None:
+    """Wait until the session thread has finished, even through more Ctrl-C presses.
+
+    A second Ctrl-C would otherwise cut the wait short, and the arm would park while the last
+    tick may still be talking to the servos.
+
+    Args:
+        thread: The session thread (its stop event already set).
+    """
+    while thread.is_alive():
+        try:
+            thread.join()
+        except KeyboardInterrupt:
+            print("still stopping: waiting for the last tick before parking the arm")
+
+
 def shutdown(stop: threading.Event, thread, gui, arm) -> None:
     """Stop everything, in the order that keeps the real arm safe.
 
-    The session thread stops first (on the real arm: waited for, however long its tick takes),
+    The session thread stops first (on the real arm: waited for, however long its tick takes
+    and however often Ctrl-C is pressed meanwhile),
     then the web server, then the arm parks and torque goes off.
 
     Args:
@@ -129,7 +146,12 @@ def shutdown(stop: threading.Event, thread, gui, arm) -> None:
         arm: The real arm, or None in the sim.
     """
     stop.set()
-    thread.join(timeout=None if arm is not None else SIM_JOIN_TIMEOUT_S)
+
+    if arm is None:
+        thread.join(timeout=SIM_JOIN_TIMEOUT_S)
+    else:
+        wait_for_thread(thread)
+
     gui.stop()
 
     if arm is not None:

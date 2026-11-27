@@ -35,10 +35,16 @@ class Recorder:
     def __init__(self, stop: threading.Event):
         self.stop = stop
         self.log: list = []
+        self.alive = True
+
+
+    def is_alive(self) -> bool:
+        return self.alive
 
 
     def join(self, timeout=None) -> None:
         self.log.append(("join", timeout, self.stop.is_set()))
+        self.alive = False
 
 
     def close(self) -> None:
@@ -127,3 +133,40 @@ def test_playground_starts_and_stops_with_no_pad_and_no_arm():
     everything = "".join(out + err)
     assert "Traceback" not in everything
     assert "pygame" not in everything  # no pygame banner, no SDL/audio noise
+
+
+class SlowThread(Recorder):
+    """A session thread that is still mid-tick when shutdown starts: the first join is cut short
+    by a second Ctrl-C, the next one finds it finished."""
+
+
+    def __init__(self, stop: threading.Event):
+        super().__init__(stop)
+        self.alive = True
+        self.joins = 0
+
+
+    def is_alive(self) -> bool:
+        return self.alive
+
+
+    def join(self, timeout=None) -> None:
+        self.joins += 1
+
+        if self.joins == 1:
+            raise KeyboardInterrupt  # the user pressed Ctrl-C again
+
+        self.alive = False
+        self.log.append("thread finished")
+
+
+def test_a_second_ctrl_c_still_waits_for_the_thread_before_parking(capsys):
+    """Ctrl-C again while shutdown waits for the session thread: it keeps waiting, then parks."""
+    app = load_playground_app()
+    stop = threading.Event()
+    thread = SlowThread(stop)
+
+    app.shutdown(stop, thread, RecordingGui(thread), arm=thread)
+
+    assert thread.log == ["thread finished", "gui.stop", "arm.close"]
+    assert "still stopping" in capsys.readouterr().out

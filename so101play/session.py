@@ -34,6 +34,7 @@ Read next: ``gui.py`` (the browser side).
 
 import threading
 import time
+import zipfile
 from collections import deque
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -109,8 +110,8 @@ def build_controller(choice: str, kin: Kinematics, policies_dir: Path) -> Contro
 
     Raises:
         FileNotFoundError: If choice is a policy file that doesn't exist.
-        ValueError: If the policy can't run with this code (e.g. an export from an older
-            observation layout whose sizes don't match).
+        ValueError: If the policy file can't be read (truncated, incomplete) or can't run with
+            this code (e.g. an export from an older observation layout whose sizes don't match).
     """
     if choice in DLS_PRESETS:
         return DLSController(kin, preset=choice)
@@ -120,7 +121,13 @@ def build_controller(choice: str, kin: Kinematics, policies_dir: Path) -> Contro
     if not path.is_file():
         raise FileNotFoundError(f"no policy file {path}")
 
-    controller = PolicyController(kin, path)
+    # A file can be unreadable as well as mismatched: half-written while training exports it
+    # (BadZipFile, EOFError), missing arrays (KeyError), or deleted a moment ago (OSError).
+    # All become ValueError, which the GUI turns into a message instead of a crash.
+    try:
+        controller = PolicyController(kin, path)
+    except (KeyError, OSError, EOFError, zipfile.BadZipFile) as error:
+        raise ValueError(f"can't read policy {choice}: {error}") from error
 
     # Try one step now, so a mismatched file fails here (where the GUI can say so) instead of
     # crashing the running simulation on its next tick.

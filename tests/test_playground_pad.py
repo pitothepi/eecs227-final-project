@@ -207,3 +207,22 @@ def test_before_tick_runs_even_while_paused(tiny_policy_dir):
 
     assert len(calls) >= 3
     assert session.t == 0.0  # paused: no tick ran
+
+
+@pytest.mark.parametrize("kind", ["truncated", "missing_key"])
+def test_a_on_a_half_written_or_incomplete_policy_is_refused_too(gui, tiny_policy_dir, kind):
+    """A onto a truncated .npz (training still exporting) or one missing arrays: refused with a message, pad kept."""
+    good = (tiny_policy_dir / "a.npz").read_bytes()
+
+    if kind == "truncated":
+        (tiny_policy_dir / "bad.npz").write_bytes(good[: len(good) // 2])
+    else:
+        np.savez(tiny_policy_dir / "bad.npz", W0=np.zeros((2, 2)))
+
+    gui.rescan_policies()
+
+    driver = drive(gui, [(REST, press("a"))], cycle=["tuned", "bad.npz"])
+
+    assert driver.active
+    assert gui.session.rig(0).controller_name == "tuned" == gui.controller.value
+    assert "bad.npz" in gui.controller_message.content
