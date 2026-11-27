@@ -1,6 +1,6 @@
 # Playground on the real arm, with a gamepad: design
 
-Date: 2026-11-27. Status: draft for approval.
+Date: 2026-11-27. Status: approved by the user 2026-11-27 (modify the existing playground; native Windows).
 
 ## Intent
 
@@ -30,7 +30,11 @@ and the report's real-arm section (2026-12-06 deadline, so keep it small).
      continues from. The gizmo is the single source of truth for the setpoint.
 4. Safe on hardware: torque comes on holding the current pose, nothing jumps, targets stay inside
    the teleop `WORKSPACE`, start slow (speed 0.3), park and torque off on exit (also Ctrl-C).
-5. Sim mode keeps working in WSL exactly as before (multi-arm comparison included).
+5. **No regressions (user requirement, 2026-11-27).** With no gamepad and no arm attached,
+   `apps/playground.py` in WSL behaves exactly as before: same GUI, same multi-arm comparison,
+   same startup command, no new required flags, no errors or tracebacks about the missing pad.
+   The existing playground tests pass unchanged (only edits forced by the new `meshes`/`Rig`
+   signatures are allowed, and each one is justified in the plan).
 
 ## Non-goals
 
