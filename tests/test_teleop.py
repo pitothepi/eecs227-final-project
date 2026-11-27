@@ -2,9 +2,10 @@
 workspace. No gamepad needed: the tests feed axis dicts straight to ``integrate``."""
 
 import numpy as np
+import pytest
 
-from so101ik.gamepad import (PRESETS, WORKSPACE, Setpoint, change_speed, integrate, is_moving, next_preset,
-                             to_target)
+from so101ik.gamepad import (PITCH_RATE, PRESETS, ROLL_RATE, WORKSPACE, Setpoint, change_speed,
+                             integrate, is_moving, next_preset, to_target)
 from so101ik.kinematics import Kinematics
 
 #: Every axis at rest (sticks centred, triggers released).
@@ -156,3 +157,15 @@ def test_is_moving_ignores_the_dead_zone():
     assert not is_moving({**REST, "left_x": 0.1, "right_y": -0.1})
     assert is_moving({**REST, "left_y": 0.5})
     assert is_moving({**REST, "right_trigger": 0.3})
+
+
+def test_right_stick_up_tips_the_gripper_down_and_right_rolls_it_negative():
+    """Right stick up for 0.5 s lowers the pitch by PITCH_RATE * 0.5; right lowers the roll by ROLL_RATE * 0.5."""
+    kin = Kinematics()
+    sp = start_setpoint()
+
+    for _ in range(15):
+        sp = integrate(sp, {**REST, "right_y": 1.0, "right_x": 1.0}, DT, kin)
+
+    assert sp.pitch == pytest.approx(-PITCH_RATE * 0.5)
+    assert sp.roll == pytest.approx(-ROLL_RATE * 0.5)

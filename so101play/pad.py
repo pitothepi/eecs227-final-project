@@ -8,7 +8,7 @@ move starts from.
 Controls (Xbox layout; stand behind the arm, facing the way it points at shoulder_pan = 0):
 
     left stick, triggers   move the target (Target mode) or the path centre (Trajectory mode)
-    right stick            pitch / roll of the target, or of the path
+    right stick            pitch (up = tip down) / roll of the target, or of the path
     A                      next controller in the pad list (see ``pad_cycle``)
     X                      next orientation preset: position -> level -> full
     LB / RB                speed down / up by 0.1
