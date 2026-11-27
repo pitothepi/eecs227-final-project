@@ -196,8 +196,12 @@ class Gamepad:
             RuntimeError: If no game controller is connected.
         """
         # Imported here so that `import so101ik.gamepad` needs numpy only. Let the pad be read
-        # while another window (the viewer, the terminal) has focus.
+        # while another window (the viewer, the terminal) has focus. Keep pygame quiet: no
+        # "hello from pygame" banner, and no audio device (never used; in WSL opening one can
+        # print ALSA errors).
         os.environ.setdefault("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1")
+        os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+        os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
         import pygame
         from pygame._sdl2 import controller
 

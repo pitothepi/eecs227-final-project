@@ -711,7 +711,7 @@ class Session:
             return Frame(target=self.target, arms=arms)
 
 
-def run_realtime(session: Session, stop: threading.Event, on_tick=None) -> None:
+def run_realtime(session: Session, stop: threading.Event, on_tick=None, before_tick=None) -> None:
     """Tick a session at CONTROL_HZ in real time until ``stop`` is set (run it in a thread).
 
     Like ``so101ik.loop.run_loop``: if a tick runs late by more than a whole tick (a slow frame,
@@ -722,11 +722,16 @@ def run_realtime(session: Session, stop: threading.Event, on_tick=None) -> None:
         stop: Set this event to end the loop.
         on_tick: Optional callback with no arguments, called after every loop iteration (also
             while paused), e.g. to redraw the scene.
+        before_tick: Optional callback with no arguments, called before every loop iteration
+            (also while paused, so a pad's B can resume), e.g. to read the gamepad.
     """
     period = 1.0 / CONTROL_HZ
     next_time = time.perf_counter()
 
     while not stop.is_set():
+        if before_tick is not None:
+            before_tick()
+
         session.tick()
 
         if on_tick is not None:
