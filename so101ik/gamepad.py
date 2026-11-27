@@ -134,6 +134,23 @@ def integrate(sp: Setpoint, axes: dict, dt: float, kin: Kinematics) -> Setpoint:
     return replace(sp, pos=pos, pitch=pitch, roll=roll)
 
 
+def is_moving(axes: dict) -> bool:
+    """Whether a poll asks the setpoint to move at all (``integrate`` would change it).
+
+    Args:
+        axes: As for ``integrate``.
+
+    Returns:
+        True if any stick is past the dead zone, or one trigger is pressed more than the other.
+    """
+    sticks = ("left_x", "left_y", "right_x", "right_y")
+
+    if any(apply_deadzone(axes[name]) != 0.0 for name in sticks):
+        return True
+
+    return axes["right_trigger"] - axes["left_trigger"] != 0.0
+
+
 def to_target(sp: Setpoint) -> Target:
     """The controller target for a setpoint, with the preset's orientation weights.
 

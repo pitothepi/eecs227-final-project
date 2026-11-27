@@ -6,17 +6,24 @@ import urllib.request
 import numpy as np
 import pytest
 
-from so101ik.kinematics import Target
+from so101ik.arm import CONTROL_HZ, JOINT_IDS, RealArm, rad_to_ticks
+from so101ik.gamepad import WORKSPACE
+from so101ik.kinematics import HOME_Q, Target
 from so101play.gui import (
     ADDED_ARM_OPACITY,
     ARM_TINTS,
+    REAL_START_SPEED,
     PlaygroundGui,
     line_segments,
     pad_front,
     weight_label,
 )
 from so101play.session import MAX_ARMS, REST_Q, TRAIL_POINTS, Session
+from so101play.poses import matrix_to_wxyz, rotation_from_pitch_roll
 from so101play.shapes import PATH_POINTS
+
+# The fake servo bus (pytest puts tests/ on the import path).
+from test_real_arm import InstantServoBus, make_arm, mid_positions
 
 
 def test_weight_labels_are_short():
@@ -308,3 +315,164 @@ def test_rescan_keeps_an_arm_whose_policy_file_was_deleted(gui):
     assert gui.session.rig(1).controller_name == "a.npz"
     assert gui.arm_dropdowns[1].value == "a.npz"
     assert "a.npz" not in gui.arm_dropdowns[0].options
+
+
+# --- the real arm, and the actions the gamepad uses ------------------------------------------
+
+#: Left stick fully forward, everything else at rest (the pad's axes, see gamepad.Gamepad.poll).
+FORWARD = {"left_x": 0.0, "left_y": 1.0, "right_x": 0.0, "right_y": 0.0,
+           "left_trigger": 0.0, "right_trigger": 0.0}
+
+#: A point well inside the teleop workspace, metres.
+INSIDE = (0.25, 0.0, 0.20)
+
+
+def real_arm_at_home(tmp_path) -> RealArm:
+    """An enabled RealArm on a fake bus whose servos rest at HOME_Q (inside the workspace)."""
+    bus = InstantServoBus(mid_positions())
+    arm = make_arm(tmp_path, bus)
+    home_ticks = rad_to_ticks(HOME_Q, arm.cal, arm.mapping)
+    bus.positions.update(dict(zip(JOINT_IDS, (int(t) for t in home_ticks))))
+    arm.enable()
+
+    return arm
+
+
+@pytest.fixture
+def real_gui(tiny_policy_dir, tmp_path):
+    """A viser server on a free port, driving a session on a (fake-bus) real arm; stopped after."""
+    session = Session(tiny_policy_dir, real_arm=real_arm_at_home(tmp_path))
+    playground = PlaygroundGui(session, host="127.0.0.1", port=0)
+    yield playground
+    playground.stop()
+
+
+def nudge_for(gui: PlaygroundGui, axes: dict, seconds: float) -> None:
+    """Feed the same stick input to nudge_goal for this long, at the control rate."""
+    for _ in range(round(seconds * CONTROL_HZ)):
+        gui.nudge_goal(axes, 1.0 / CONTROL_HZ)
+
+
+def test_real_mode_hides_add_arm_and_reset_and_starts_slow(real_gui):
+    """On the real arm "Add arm" and "Reset to rest" are hidden and the speed starts at 0.3."""
+    assert not real_gui.add_arm_button.visible and not real_gui.reset.visible
+    assert real_gui.speed.value == pytest.approx(REAL_START_SPEED)
+
+
+def test_real_mode_starts_paused_with_a_resume_button(real_gui):
+    """The real arm starts paused, so the pause button starts out reading "Resume"."""
+    assert real_gui.session.paused and real_gui.pause.label == "Resume"
+
+
+def test_sim_mode_keeps_add_arm_reset_and_speed(gui):
+    """In the sim nothing changes: both buttons visible, running, speed starts at 0.5."""
+    assert gui.add_arm_button.visible and gui.reset.visible
+    assert gui.speed.value == pytest.approx(0.5)
+    assert not gui.session.paused and gui.pause.label == "Pause"
+
+
+def test_real_mode_readout_shows_read_failures(real_gui):
+    """The real-arm readout names the serial read-failure count; the sim's doesn't."""
+    assert "read failures: 0" in real_gui.readout_markdown(real_gui.session.target)
+
+
+def test_sim_readout_has_no_read_failures(gui):
+    """The sim readout is as before: no read-failure count."""
+    assert "read failures" not in gui.readout_markdown(gui.session.target)
+
+
+def test_real_mode_draws_the_clamped_path(real_gui):
+    """A trajectory centred 0.6 m out: every drawn path point lies inside WORKSPACE."""
+    real_gui.plane_gizmo.position = (0.6, 0.0, 0.2)
+    real_gui.mode.value = "Trajectory"
+    real_gui.set_mode("Trajectory")
+
+    points = np.asarray(real_gui._path_line.points).reshape(-1, 3)
+    radius = np.hypot(points[:, 0], points[:, 1])
+    assert radius.max() <= WORKSPACE["r_max"] + 1e-6  # viser stores line points as float32
+
+
+def test_cycle_controller_goes_round_the_list(gui):
+    """cycle_controller steps arm 1 through the list and wraps; the dropdown follows."""
+    cycle = ["naive", "tuned", "a.npz"]
+
+    gui.cycle_controller(cycle)  # starts on tuned
+    assert gui.session.rig(0).controller_name == "a.npz" == gui.controller.value
+
+    gui.cycle_controller(cycle)
+    assert gui.session.rig(0).controller_name == "naive" == gui.controller.value
+
+
+def test_presets_set_the_weights(gui):
+    """next_preset: position -> level (1, 0, pitch 0) -> full (1, 1) -> position (0, 0), reaching the session."""
+    gui.target_gizmo.wxyz = matrix_to_wxyz(rotation_from_pitch_roll(np.array(INSIDE), 0.5, 0.0))
+    gui.target_gizmo.position = INSIDE
+    gui.push_goal()
+    seen = []
+
+    for _ in range(3):
+        gui.next_preset()
+        target = gui.session.target
+        seen.append((gui.preset, gui.w_pitch.value, gui.w_roll.value, target.w_pitch, target.w_roll))
+
+        if gui.preset == "level":
+            assert target.pitch == pytest.approx(0.0, abs=1e-9)
+
+    assert seen == [("level", "1", "0", 1.0, 0.0), ("full", "1", "1", 1.0, 1.0),
+                    ("position", "0", "0", 0.0, 0.0)]
+
+
+def test_step_speed_moves_the_slider_and_the_target(gui):
+    """step_speed(+1) from 0.5 gives 0.6; two steps down give 0.4; the target's speed follows."""
+    gui.step_speed(+1)
+    assert gui.speed.value == pytest.approx(0.6) and gui.session.target.speed == pytest.approx(0.6)
+
+    gui.step_speed(-1)
+    gui.step_speed(-1)
+    assert gui.speed.value == pytest.approx(0.4) and gui.session.target.speed == pytest.approx(0.4)
+
+
+def test_toggle_mode_switches_target_and_trajectory(gui):
+    """toggle_mode goes Target -> Trajectory -> Target, showing the matching gizmo."""
+    gui.toggle_mode()
+    assert gui.mode.value == "Trajectory" and gui.plane_gizmo.visible and not gui.target_gizmo.visible
+
+    gui.toggle_mode()
+    assert gui.mode.value == "Target" and gui.target_gizmo.visible
+
+
+def test_nudge_moves_the_target_gizmo_forward(gui):
+    """Left stick fully up for 1 s (30 nudges) moves the target gizmo +0.10 m in x, and the target with it."""
+    gui.target_gizmo.position = INSIDE
+    gui.push_goal()
+
+    nudge_for(gui, FORWARD, 1.0)
+
+    np.testing.assert_allclose(gui.target_gizmo.position, [0.35, 0.0, 0.20], atol=1e-6)
+    np.testing.assert_allclose(gui.session.target.pos, [0.35, 0.0, 0.20], atol=1e-6)
+
+
+def test_nudge_starts_from_where_the_gizmo_was_dragged(gui):
+    """A drag (setting the gizmo) followed by nudges continues from the dragged position."""
+    gui.target_gizmo.position = INSIDE
+    gui.push_goal()
+    nudge_for(gui, FORWARD, 0.5)
+
+    gui.target_gizmo.position = (0.20, 0.05, 0.25)  # the user drags it somewhere else
+    gui.push_goal()
+    nudge_for(gui, FORWARD, 0.5)
+
+    np.testing.assert_allclose(gui.target_gizmo.position, [0.25, 0.05, 0.25], atol=1e-6)
+
+
+def test_nudge_in_trajectory_mode_moves_the_path_centre(gui):
+    """In Trajectory mode the left stick moves the plane gizmo, not the target gizmo."""
+    gui.plane_gizmo.position = INSIDE
+    gui.mode.value = "Trajectory"
+    gui.set_mode("Trajectory")
+    target_before = np.array(gui.target_gizmo.position)
+
+    nudge_for(gui, FORWARD, 1.0)
+
+    np.testing.assert_allclose(gui.plane_gizmo.position, [0.35, 0.0, 0.20], atol=1e-6)
+    np.testing.assert_array_equal(gui.target_gizmo.position, target_before)

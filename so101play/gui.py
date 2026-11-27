@@ -7,7 +7,13 @@ This module holds no simulation logic. It only
   to the session,
 * adds and removes arms: each arm has an ``ArmView`` (its meshes and trail in the scene, its
   box with a controller dropdown in the panel), all drawn overlaid at the same base, and
-* redraws the arms, trails and readout when the sim loop calls ``draw()`` after each tick.
+* redraws the arms, trails and readout when the sim loop calls ``draw()`` after each tick, and
+* offers the actions a gamepad needs (``cycle_controller``, ``next_preset``, ``step_speed``,
+  ``toggle_mode``, ``nudge_goal``; see ``pad.py``). They change the same widgets and gizmos the
+  mouse does, then run the same handlers, so the pad and the panel always agree.
+
+On the real arm (``session.real``) "Add arm" and "Reset to rest" are hidden, the speed starts
+low, and the readout counts serial read failures.
 
 viser runs widget and gizmo callbacks in its own threads while the sim loop calls ``draw()``
 from another. The session's lock protects the simulation; the GUI's own ``_views_lock`` makes
@@ -24,10 +30,17 @@ import numpy as np
 import viser
 
 from so101ik.arm import CONTROL_HZ
-from so101ik.kinematics import WEIGHT_CHOICES, Target
+from so101ik.gamepad import Setpoint, change_speed, integrate, next_preset
+from so101ik.kinematics import WEIGHT_CHOICES, Target, quat_to_matrix
 from so101ik.trajectories import DEFAULT_CENTER, DEFAULT_SIZE
 from so101play.meshes import visual_geom_meshes
-from so101play.poses import achievable_rotation, gizmo_to_target, matrix_to_wxyz
+from so101play.poses import (
+    achievable_rotation,
+    gizmo_to_target,
+    matrix_to_wxyz,
+    pitch_roll_from_rotation,
+    rotation_from_pitch_roll,
+)
 from so101play.session import MAX_ARMS, TRAIL_POINTS, ArmFrame, Session, controller_choices
 from so101play.shapes import (
     PATH_POINTS,
@@ -40,6 +53,19 @@ from so101play.shapes import (
 
 #: The two ways of giving the arm a goal.
 MODES = ("Target", "Trajectory")
+
+#: Speed slider's starting value (fraction of max joint speed): in the sim, and on the real arm.
+#: The real arm starts slower, as in apps/trace.py and teleop.py: lower = safer first moves.
+SIM_START_SPEED = 0.5
+REAL_START_SPEED = 0.3
+
+#: Pitch and roll weights of each gamepad orientation preset (X cycles them), as in
+#: so101ik.gamepad.to_target: position only; gripper level (pitch 0); the full pose.
+PRESET_WEIGHTS = {
+    "position": (0.0, 0.0),
+    "level": (1.0, 0.0),
+    "full": (1.0, 1.0),
+}
 
 #: Redraw the text readout every this many sim ticks (6 = 5 times a second at 30 Hz). Lower =
 #: livelier numbers but more browser traffic; the 3D scene is redrawn every tick regardless.
@@ -192,6 +218,7 @@ class PlaygroundGui:
         self.session = session
         self.server = viser.ViserServer(host=host, port=port, verbose=False)
         self._ticks_drawn = 0
+        self.preset = "position"  # the gamepad's orientation preset (see next_preset)
 
         # One view per arm, by slot. The lock is held whenever the dict changes and while draw()
         # moves the views' handles, so a view is never drawn while its handles are being removed.
@@ -345,11 +372,16 @@ class PlaygroundGui:
         self._views[0] = ArmView(0, meshes, trail, self.controller, self.controller_message)
 
         with gui.add_folder("Simulation"):
-            self.pause = gui.add_button("Pause")
+            self.pause = gui.add_button("Resume" if self.session.paused else "Pause")
             self.reset = gui.add_button(
                 "Reset to rest",
                 hint="Teleport every arm back to rest. The goal stays.",
             )
+
+        # The real arm runs alone and can't be teleported (the session refuses both anyway).
+        if self.session.real:
+            self.add_arm_button.visible = False
+            self.reset.visible = False
 
         self.controller.on_update(lambda _event: self._on_controller_change(0))
         self.rescan.on_click(lambda _event: self.rescan_policies())
@@ -415,7 +447,7 @@ class PlaygroundGui:
                 min=0.05,
                 max=1.0,
                 step=0.05,
-                initial_value=0.5,
+                initial_value=REAL_START_SPEED if self.session.real else SIM_START_SPEED,
                 hint="Fraction of max joint speed.",
             )
 
@@ -516,7 +548,9 @@ class PlaygroundGui:
         target_fn = make_target_fn(self.plane_gizmo.position, self.plane_gizmo.wxyz, settings)
         self.session.set_target_fn(target_fn)
 
-        self._path_line.points = line_segments(path_points(target_fn, settings.period_s))
+        # Draw the stream the session really follows (on the real arm, clamped to the workspace).
+        drawn = path_points(self.session.target_fn, settings.period_s)
+        self._path_line.points = line_segments(drawn)
         self._marker.visible = False
 
 
@@ -656,6 +690,123 @@ class PlaygroundGui:
         self.push_goal()
 
 
+    # --- actions for the gamepad (pad.py) -----------------------------------------------------
+    #
+    # Each one changes widgets or gizmos exactly as a click or drag would, then runs the same
+    # handler. The handlers are called directly: viser doesn't reliably fire on_update for
+    # changes made from the server side, and running a handler twice is harmless.
+
+    def cycle_controller(self, cycle: list[str]) -> None:
+        """Switch arm 1 to the controller after its current one in ``cycle`` (wrapping round).
+
+        If the current controller isn't in the list, the first entry is next. A choice that
+        can't be used is refused like a dropdown pick: the dropdown snaps back, with a message.
+
+        Args:
+            cycle: Controller choices, e.g. ["naive", "tuned", "v24.npz"] (see pad.pad_cycle).
+        """
+        current = self.session.rig(0).controller_name
+        position = cycle.index(current) + 1 if current in cycle else 0
+
+        self.controller.value = cycle[position % len(cycle)]
+        self._on_controller_change(0)
+
+
+    def next_preset(self) -> None:
+        """Advance to the next orientation preset (position -> level -> full) and apply it.
+
+        Sets the pitch and roll weight dropdowns from PRESET_WEIGHTS. "level" also turns the goal
+        to pitch 0: the target gizmo in Target mode (keeping its roll), the pitch slider in
+        Trajectory mode.
+        """
+        self.preset = next_preset(self.preset)
+        w_pitch, w_roll = PRESET_WEIGHTS[self.preset]
+        self.w_pitch.value = weight_label(w_pitch)
+        self.w_roll.value = weight_label(w_roll)
+
+        if self.preset == "level" and self.mode.value == "Trajectory":
+            self.pitch.value = 0
+        elif self.preset == "level":
+            pos, _, roll = self._target_gizmo_pose()
+            self.target_gizmo.wxyz = matrix_to_wxyz(rotation_from_pitch_roll(pos, 0.0, roll))
+
+        self.push_goal()
+
+
+    def step_speed(self, direction: int) -> None:
+        """Move the speed slider one gamepad step (0.1) up (+1) or down (-1), within 0.1..1.
+
+        Args:
+            direction: +1 or -1.
+        """
+        self.speed.value = change_speed(float(self.speed.value), direction)
+        self.push_goal()
+
+
+    def toggle_mode(self) -> None:
+        """Switch between Target and Trajectory mode."""
+        mode = MODES[1] if self.mode.value == MODES[0] else MODES[0]
+        self.mode.value = mode
+        self.set_mode(mode)
+
+
+    def nudge_goal(self, axes: dict, dt: float) -> None:
+        """Move the goal by one tick of stick input (see ``so101ik.gamepad.integrate``).
+
+        Target mode moves the target gizmo (position, pitch and roll). Trajectory mode moves the
+        path centre (the plane gizmo) and the pitch and roll sliders (whole degrees, the
+        sliders' step). ``integrate`` keeps the goal inside the teleop WORKSPACE, so in the sim
+        a goal dragged outside it is pulled back in by the first nudge.
+
+        Args:
+            axes: Stick and trigger values (see ``gamepad.Gamepad.poll``).
+            dt: Tick length, s.
+        """
+        if self.mode.value == "Trajectory":
+            self._nudge_path(axes, dt)
+        else:
+            self._nudge_target(axes, dt)
+
+        self.push_goal()
+
+
+    def _target_gizmo_pose(self) -> tuple[np.ndarray, float, float]:
+        """The target gizmo as (position shape (3,) metres, pitch rad, roll rad)."""
+        pos = np.array(self.target_gizmo.position, dtype=float)
+        rotation = quat_to_matrix(np.array(self.target_gizmo.wxyz, dtype=float))
+        pitch, roll = pitch_roll_from_rotation(rotation, pos)
+
+        return pos, pitch, roll
+
+
+    def _setpoint(self, pos: np.ndarray, pitch: float, roll: float) -> Setpoint:
+        """A gamepad Setpoint at this pose, with the panel's preset and speed."""
+        return Setpoint(pos=pos, pitch=pitch, roll=roll, preset=self.preset,
+                        speed=float(self.speed.value))
+
+
+    def _nudge_target(self, axes: dict, dt: float) -> None:
+        """Target-mode half of ``nudge_goal``: move and turn the target gizmo."""
+        pos, pitch, roll = self._target_gizmo_pose()
+        moved = integrate(self._setpoint(pos, pitch, roll), axes, dt, self.session.kin)
+
+        self.target_gizmo.position = moved.pos
+        rotation = rotation_from_pitch_roll(moved.pos, moved.pitch, moved.roll)
+        self.target_gizmo.wxyz = matrix_to_wxyz(rotation)
+
+
+    def _nudge_path(self, axes: dict, dt: float) -> None:
+        """Trajectory-mode half of ``nudge_goal``: move the plane gizmo, turn the path's sliders."""
+        pos = np.array(self.plane_gizmo.position, dtype=float)
+        pitch = float(np.deg2rad(self.pitch.value))
+        roll = float(np.deg2rad(self.roll.value))
+        moved = integrate(self._setpoint(pos, pitch, roll), axes, dt, self.session.kin)
+
+        self.plane_gizmo.position = moved.pos
+        self.pitch.value = round(float(np.rad2deg(moved.pitch)))
+        self.roll.value = round(float(np.rad2deg(moved.roll)))
+
+
     # --- drawing every tick -------------------------------------------------------------------
 
     def draw(self) -> None:
@@ -716,6 +867,9 @@ class PlaygroundGui:
         """
         status = self.session.status()
         state = "paused" if status.paused else f"running, {status.tick_hz:.0f} / {CONTROL_HZ} Hz"
+
+        if status.read_failures is not None:
+            state += f", read failures: {status.read_failures}"
 
         header = (
             f"| arm | controller | pos mm | pitch deg (w {target.w_pitch:g}) "

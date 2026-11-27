@@ -3,7 +3,7 @@ workspace. No gamepad needed: the tests feed axis dicts straight to ``integrate`
 
 import numpy as np
 
-from so101ik.gamepad import (PRESETS, WORKSPACE, Setpoint, change_speed, integrate, next_preset,
+from so101ik.gamepad import (PRESETS, WORKSPACE, Setpoint, change_speed, integrate, is_moving, next_preset,
                              to_target)
 from so101ik.kinematics import Kinematics
 
@@ -148,3 +148,11 @@ def test_teleop_loop_follows_the_stick_switches_on_a_and_stops_on_b():
 
     assert kin.task(arm.read_q())[0] > x_start + 0.05
     assert state["current"] == 0
+
+
+def test_is_moving_ignores_the_dead_zone():
+    """Sticks inside the dead zone and released triggers are "not moving"; a stick or trigger press is."""
+    assert not is_moving(REST)
+    assert not is_moving({**REST, "left_x": 0.1, "right_y": -0.1})
+    assert is_moving({**REST, "left_y": 0.5})
+    assert is_moving({**REST, "right_trigger": 0.3})

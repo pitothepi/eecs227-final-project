@@ -70,3 +70,30 @@ def test_playground_real_session_needs_no_mujoco():
     )
 
     assert run_python(code) == "ok"
+
+
+def test_playground_gui_real_mode_needs_no_mujoco():
+    """With mujoco blocked, a PlaygroundGui on a stub real arm starts on a free port, draws, and stops."""
+    code = (
+        "import sys\n"
+        "sys.modules['mujoco'] = None\n"
+        "from pathlib import Path\n"
+        "from so101ik.kinematics import HOME_Q\n"
+        "from so101play.gui import PlaygroundGui\n"
+        "from so101play.session import Session\n"
+        "class StubArm:\n"
+        "    realtime = True\n"
+        "    read_failures = 0\n"
+        "    def read_q(self): return HOME_Q.copy()\n"
+        "    def write_q_cmd(self, q_cmd): pass\n"
+        "session = Session(Path('policies'), real_arm=StubArm())\n"
+        "gui = PlaygroundGui(session, host='127.0.0.1', port=0)\n"
+        "session.set_paused(False)\n"
+        "session.tick()\n"
+        "gui.draw()\n"
+        "gui.stop()\n"
+        "print('ok')\n"
+    )
+
+    # viser prints its own banner and a "server stopped" line; "ok" comes last.
+    assert run_python(code).splitlines()[-1] == "ok"
