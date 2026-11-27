@@ -1,9 +1,13 @@
-"""Arm meshes and poses read from the MuJoCo model for the browser (so101play/meshes.py)."""
+"""Arm meshes and poses for the browser, read from the MJCF and STL files (so101play/meshes.py).
+
+The drawing code doesn't use MuJoCo (so it runs on native Windows), so these tests check it
+against MuJoCo: same geoms, and each one in the same place at random poses.
+"""
 
 import mujoco
 import numpy as np
 
-from so101ik.kinematics import HOME_Q, quat_to_matrix
+from so101ik.kinematics import quat_to_matrix
 from so101ik.sim import SimArm, shared_model
 from so101play.meshes import VISIBLE_GROUPS, geom_poses, visual_geom_meshes
 
@@ -21,42 +25,46 @@ PRIMITIVES_XML = """
 </mujoco>
 """
 
+#: How many random poses the MuJoCo comparison checks.
+N_POSES = 5
+
+
+def mujoco_visible_mesh_geoms(model: mujoco.MjModel) -> list[int]:
+    """MuJoCo's ids of the geoms the playground draws (visible groups, meshes), in XML order."""
+    return [
+        g for g in range(model.ngeom)
+        if model.geom_group[g] in VISIBLE_GROUPS and model.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH
+    ]
+
 
 def test_arm_meshes_are_the_visual_geoms():
-    """One mesh per visible, non-plane geom: the SO-101's 17 visual meshes, no collision copies."""
-    model = shared_model()
-    meshes = visual_geom_meshes(model)
-    assert len(meshes) == 17  # 4 on the fixed base + 13 on the moving links
+    """One mesh per visible, non-plane geom: the SO-101's 17 visual meshes, the same ones MuJoCo shows."""
+    meshes = visual_geom_meshes()
 
-    for mesh in meshes:
-        assert model.geom_group[mesh.geom_id] in VISIBLE_GROUPS
-        assert model.geom_type[mesh.geom_id] == mujoco.mjtGeom.mjGEOM_MESH
+    assert len(meshes) == 17 == len(mujoco_visible_mesh_geoms(shared_model()))
+    assert [mesh.geom_id for mesh in meshes] == list(range(17))
 
 
-def test_arm_mesh_arrays_match_the_model():
-    """Each mesh has the model's vertex and face counts, shapes (V, 3) and (F, 3), valid indices."""
-    model = shared_model()
-
-    for mesh in visual_geom_meshes(model):
-        mesh_id = model.geom_dataid[mesh.geom_id]
-        assert mesh.vertices.shape == (model.mesh_vertnum[mesh_id], 3)
-        assert mesh.faces.shape == (model.mesh_facenum[mesh_id], 3)
-        assert mesh.faces.min() >= 0
-        assert mesh.faces.max() < len(mesh.vertices)
+def test_arm_mesh_arrays_are_valid():
+    """Each mesh has (V, 3) float32 vertices and (F, 3) int32 faces with indices in range."""
+    for mesh in visual_geom_meshes():
+        assert mesh.vertices.ndim == 2 and mesh.vertices.shape[1] == 3
+        assert mesh.vertices.dtype == np.float32
+        assert mesh.faces.ndim == 2 and mesh.faces.shape[1] == 3
+        assert mesh.faces.dtype == np.int32
+        assert 0 <= mesh.faces.min() and mesh.faces.max() < len(mesh.vertices)
 
 
 def test_arm_mesh_colors_come_from_materials():
-    """A mesh's colour is its material's RGB, scaled to 0..255."""
-    model = shared_model()
-    mesh = visual_geom_meshes(model)[0]
-    expected = np.round(255 * model.mat_rgba[model.geom_matid[mesh.geom_id], :3])
-    np.testing.assert_array_equal(mesh.color, expected)
+    """A mesh's colour is its material's RGB scaled to 0..255 (first geom: rgba 1 0.82 0.12)."""
+    np.testing.assert_array_equal(visual_geom_meshes()[0].color, [255, 209, 31])
 
 
-def test_primitives_become_meshes_of_the_right_size():
+def test_primitives_become_meshes_of_the_right_size(tmp_path):
     """Box, sphere, capsule and cylinder get meshes with MuJoCo's sizes; planes and group 3 are skipped."""
-    model = mujoco.MjModel.from_xml_string(PRIMITIVES_XML)
-    meshes = {model.geom(mesh.geom_id).name: mesh for mesh in visual_geom_meshes(model)}
+    path = tmp_path / "prims.xml"
+    path.write_text(PRIMITIVES_XML)
+    meshes = {mesh.name: mesh for mesh in visual_geom_meshes(path)}
     assert set(meshes) == {"box", "ball", "pill", "can"}
 
     expected_half_extents = {
@@ -73,15 +81,34 @@ def test_primitives_become_meshes_of_the_right_size():
     np.testing.assert_array_equal(meshes["box"].color, [255, 0, 0])
 
 
-def test_geom_poses_match_mujoco():
-    """geom_poses returns MuJoCo's geom positions and the quaternions of its geom rotations."""
-    arm = SimArm(q0=HOME_Q)
-    ids = [mesh.geom_id for mesh in visual_geom_meshes(arm.model)]
-    positions, wxyzs = geom_poses(arm.data, ids)
-    assert positions.shape == (len(ids), 3)
-    assert wxyzs.shape == (len(ids), 4)
+def world_box(vertices: np.ndarray, position: np.ndarray, rotation: np.ndarray) -> np.ndarray:
+    """Axis-aligned bounding box of vertices placed in the world: shape (2, 3), min then max, metres."""
+    world = vertices @ rotation.T + position
 
-    for row, geom_id in enumerate(ids):
-        np.testing.assert_allclose(positions[row], arm.data.geom_xpos[geom_id])
-        rotation = arm.data.geom_xmat[geom_id].reshape(3, 3)
-        np.testing.assert_allclose(quat_to_matrix(wxyzs[row]), rotation, atol=1e-9)
+    return np.array([world.min(axis=0), world.max(axis=0)])
+
+
+def test_drawn_arm_matches_mujoco_at_random_poses():
+    """At 5 random poses, every visual geom's world-frame bounding box matches MuJoCo's to 0.1 mm."""
+    # Bounding boxes, not vertex by vertex: MuJoCo re-centres each mesh on its centre of mass
+    # (and compensates in the geom pose), and may merge duplicate vertices differently.
+    arm = SimArm()
+    model, data = arm.model, arm.data
+    meshes = visual_geom_meshes()
+    ids = [mesh.geom_id for mesh in meshes]
+    mujoco_ids = mujoco_visible_mesh_geoms(model)
+    rng = np.random.default_rng(0)
+
+    for _ in range(N_POSES):
+        arm.reset(rng.uniform(arm.kin.q_lo, arm.kin.q_hi))
+        positions, wxyzs = geom_poses(arm.read_q(), ids)
+
+        for row, (mesh, g) in enumerate(zip(meshes, mujoco_ids)):
+            ours = world_box(mesh.vertices, positions[row], quat_to_matrix(wxyzs[row]))
+
+            mesh_id = model.geom_dataid[g]
+            start, count = model.mesh_vertadr[mesh_id], model.mesh_vertnum[mesh_id]
+            theirs = world_box(model.mesh_vert[start:start + count], data.geom_xpos[g],
+                               data.geom_xmat[g].reshape(3, 3))
+
+            np.testing.assert_allclose(ours, theirs, atol=1e-4)

@@ -346,7 +346,7 @@ class Rig:
         Returns:
             The ArmFrame.
         """
-        positions, wxyzs = geom_poses(self.arm.data, geom_ids)
+        positions, wxyzs = geom_poses(self.arm.read_q(), geom_ids)
         trail = np.array(self.trail).reshape(-1, 3)
 
         return ArmFrame(self.slot, positions, wxyzs, trail)

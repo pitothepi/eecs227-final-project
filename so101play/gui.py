@@ -230,7 +230,7 @@ class PlaygroundGui:
 
         # The arm's shape: one mesh per visual geom. It is the same for every arm; each arm gets
         # its own copies (see _add_arm_scene), moved every frame.
-        self._meshes = visual_geom_meshes(self.session.rigs[0].arm.model)
+        self._meshes = visual_geom_meshes()
         self._geom_ids = [mesh.geom_id for mesh in self._meshes]
 
         self._target_dot = scene.add_icosphere(
