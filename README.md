@@ -27,3 +27,49 @@ assets/    vendored SO-101 MuJoCo model (see assets/so101/SOURCE.md)
 tests/     pytest suite
 docs/      design spec and implementation plan
 ```
+
+## Real arm
+
+The real-arm code (`so101ik/arm.py`, `so101ik/gamepad.py`, the controllers) needs numpy,
+pyserial, feetech-servo-sdk and pygame-ce only, so it runs in WSL2 and on native Windows ARM.
+The arm's LeRobot calibration is read from
+`~/.cache/huggingface/lerobot/calibration/robots/so_follower/my_awesome_follower_arm.json`
+(override with `--calib`).
+
+### From WSL2 (with the sim mirror)
+
+Pass the USB adapter through with [usbipd-win](https://github.com/dorssel/usbipd-win), from an
+admin PowerShell:
+
+```powershell
+usbipd list
+usbipd bind --busid <X-Y>
+usbipd attach --wsl --busid <X-Y>
+```
+
+Then in WSL (`ls /dev/ttyACM*` should show the port; `sudo chmod 666 /dev/ttyACM0` if access is
+denied):
+
+```bash
+uv run python apps/check_calibration.py --port /dev/ttyACM0       # first: torque off, mirror
+uv run python apps/trace.py --arm real --port /dev/ttyACM0 --controller tuned --period 16 --viewer
+uv run python apps/teleop.py --arm real --port /dev/ttyACM0 --viewer
+```
+
+### Native Windows (runtime only)
+
+```powershell
+uv sync                     # no "sim" extra: no MuJoCo or torch
+uv run pytest tests/test_imports.py tests/test_real_arm.py tests/test_teleop.py -k "not teleop_loop and not run_loop"
+uv run python apps/teleop.py --arm real --port COM5
+```
+
+(The two skipped tests run the simulator.) `--viewer` needs MuJoCo, so it is WSL-only.
+
+### Order of the first real-arm session
+
+1. `check_calibration.py`: with torque off, move each joint by hand and fix `sign` / `offset`
+   in `so101ik/real_mapping.json` until the sim mirror matches.
+2. `trace.py --arm real` with `--controller tuned` at the default (slow) speed, then the
+   policy.
+3. `teleop.py`.
