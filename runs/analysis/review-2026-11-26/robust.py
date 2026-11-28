@@ -214,6 +214,47 @@ class RollFixedKinematics(Kinematics):
         return e
 
 
+class LeadDLS:
+    """DLS that measures its error at q + lead * (q_cmd - q) instead of at q.
+
+    lead = 0 is plain DLS. With a lagging servo, plain DLS keeps adding corrections the arm
+    hasn't shown yet (q_cmd runs ahead of q), and overshoots; lead > 0 counts part of what is
+    already commanded as done. lead = 1 works on q_cmd alone, which ignores the arm entirely
+    (it can't correct sag or friction stopping it short).
+    """
+
+    def __init__(self, inner, lead):
+        self.inner, self.lead, self.kin = inner, lead, inner.kin
+
+    def reset(self):
+        self.inner.reset()
+
+    def step(self, q, q_cmd, target):
+        return self.inner.step(q + self.lead * (q_cmd - q), q_cmd, target)
+
+
+def make_dls(spec: str, kin):
+    """A DLS from "dls:g0.3_d0.1_c0.05_l0.5": gain, damping, error clamp (metres; "none" =
+    off), lead (see LeadDLS). Missing keys keep the "tuned" preset's values (lead 0)."""
+    ctrl = DLSController(kin, "tuned")
+    lead = 0.0
+
+    for part in spec.split("_"):
+        key, value = part[0], part[1:]
+        if key == "g":
+            ctrl.gain = float(value)
+        elif key == "d":
+            ctrl.damping = float(value)
+        elif key == "c":
+            ctrl.max_task_error = None if value == "none" else float(value)
+        elif key == "l":
+            lead = float(value)
+        else:
+            raise ValueError(f"unknown DLS setting {part!r}")
+
+    return LeadDLS(ctrl, lead) if lead else ctrl
+
+
 def load_policy(name: str, kin):
     path = ARGS.scratch / "ckpts" / f"{name[5:]}.npz" if name.startswith("file:") else ARGS.repo / POLICIES[name]
     return PolicyController(kin, path)
@@ -223,6 +264,8 @@ def get_ctrl(name: str, kin):
     if name not in W["ctrls"]:
         if name == "dls":
             ctrl = DLSController(kin, "tuned")
+        elif name.startswith("dls:"):
+            ctrl = make_dls(name[4:], kin)
         elif name == "dls_rollfix":
             ctrl = DLSController(RollFixedKinematics(), "tuned")
         elif name.startswith("pz:"):

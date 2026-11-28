@@ -1972,6 +1972,33 @@ out-of-distribution):
     or `randomized`) matters more than anything else in the queue.**
   - **DLS has a cliff too:** fine on ideal + 33 ms (83%) and fitted (66%), but fitted + 33 ms
     drops it to 0.4%, so ~67 ms total plus a soft servo is past what its gain tolerates.
+    **Retuning fixes it** (2026-11-28, `robust.py` controllers `dls:g…_d…_c…_l…`; output in
+    `runs/analysis/review-2026-11-26/dls_fitted/`). Swept on the *committed* set, fitted
+    servo, then scored on the held-out set:
+    - Sweep 1 (gain, damping 0.1, clamp 0.05): gain 0.1 / 0.15 / 0.2 / 0.3 / 0.4 / 0.5 held
+      54 / 74 / 84 / 86 / 87 / 69%. A plateau at 0.3–0.45. Lower gains are slower (median
+      time to reach 2.0 s at 0.3, 1.7 s at 0.4 and 0.5).
+    - A "lead" variant that measures the error at q + lead (q_cmd − q), counting part of what
+      is commanded as done, is much worse (lead 0.25 / 0.5 / 1: 69 / 33 / 10%): it stops
+      3–13 mm short, because friction leaves the arm short of its command.
+    - Sweep 2 at gain 0.4: damping 0.05 changes nothing, 0.2 costs 16 points. The error clamp
+      (0.03, 0.08, none) moves it by under a point.
+    - Held-out, held % (ideal / ideal + 33 ms / fitted / fitted + 33 ms):
+
+      | DLS | ideal | ideal + 33 ms | fitted | fitted + 33 ms |
+      |---|---|---|---|---|
+      | tuned (gain 0.5) | 83.0 | 83.4 | 66.4 | 0.4 |
+      | gain 0.4 | 82.8 | 83.2 | 83.4 | 19.0 |
+      | **gain 0.3** | 82.2 | 82.2 | **83.0** | **82.8** |
+
+    - **Gain 0.3 is the robust choice:** within a point of its best everywhere, while 0.4 is
+      still on the edge of the cliff with 33 ms more. (Chosen partly on the held-out delay
+      column, a mild peek; 0.3 was already on the committed-set plateau, at 86.0.)
+    - Reached ≈ held for every DLS row: its ~17% failures are targets it never gets to (stuck
+      on joint limits from home), not precision.
+    - **So the bar for v27/v28 on the fitted servo is ~83%, not 66%.** Note retuned DLS also
+      beats every policy on the *ideal* servo (best: v26 81.8). The policies' edge is behind
+      the base (v22_sw holds 58 of 65 there, DLS 32–34).
   - **v26 got to v24's final level in about a third of the steps:** `eval/held_pct` 78 in the
     40–60M bin, where v24 had 20; v24 reached 77 only at 140–160M. `ep_rew_mean` and
     `env/success_rate` (comparable across the option: VecMonitor counts whole episodes) are
@@ -1990,8 +2017,8 @@ out-of-distribution):
 - **Next steps:** continue both for 320M more (v25_long, v26_long, below), then benchmark.
   The servo answer is v27/v28 (v25/v26 trained from scratch on the randomized servo, on the
   other machine): none of these ideal-servo policies works on the fitted servo, so they are
-  the runs to watch. Their bar on the fitted servo is tuned DLS's 66.4%, and DLS should be
-  retuned for the fitted servo first, since "tuned" was tuned on the ideal one.
+  the runs to watch. Their bar on the fitted servo is DLS retuned to gain 0.3: 83.0%, and
+  82.8% with 33 ms more (see the DLS observation above).
 
 ## v25_long and v26_long: v25 and v26 continued for 320M — branch `main`
 
