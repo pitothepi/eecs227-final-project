@@ -1,6 +1,7 @@
 .superpowers/
 .venv/
 runs/*
+policies/*
 __pycache__/
 *.egg-info/
 logs/
