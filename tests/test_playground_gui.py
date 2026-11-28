@@ -7,7 +7,6 @@ import numpy as np
 import pytest
 
 from so101ik.arm import CONTROL_HZ, JOINT_IDS, RealArm, rad_to_ticks
-from so101ik.gamepad import WORKSPACE
 from so101ik.kinematics import HOME_Q, Target
 from so101play.gui import (
     ADDED_ARM_OPACITY,
@@ -323,12 +322,12 @@ def test_rescan_keeps_an_arm_whose_policy_file_was_deleted(gui):
 FORWARD = {"left_x": 0.0, "left_y": 1.0, "right_x": 0.0, "right_y": 0.0,
            "left_trigger": 0.0, "right_trigger": 0.0}
 
-#: A point well inside the teleop workspace, metres.
+#: A comfortably reachable point, metres.
 INSIDE = (0.25, 0.0, 0.20)
 
 
 def real_arm_at_home(tmp_path) -> RealArm:
-    """An enabled RealArm on a fake bus whose servos rest at HOME_Q (inside the workspace)."""
+    """An enabled RealArm on a fake bus whose servos rest at HOME_Q."""
     bus = InstantServoBus(mid_positions())
     arm = make_arm(tmp_path, bus)
     home_ticks = rad_to_ticks(HOME_Q, arm.cal, arm.mapping)
@@ -381,15 +380,15 @@ def test_sim_readout_has_no_read_failures(gui):
     assert "read failures" not in gui.readout_markdown(gui.session.target)
 
 
-def test_real_mode_draws_the_clamped_path(real_gui):
-    """A trajectory centred 0.6 m out: every drawn path point lies inside WORKSPACE."""
+def test_real_mode_draws_the_path_unclamped(real_gui):
+    """A trajectory centred 0.6 m out is drawn, and followed, out there on the real arm too."""
     real_gui.plane_gizmo.position = (0.6, 0.0, 0.2)
     real_gui.mode.value = "Trajectory"
     real_gui.set_mode("Trajectory")
 
     points = np.asarray(real_gui._path_line.points).reshape(-1, 3)
-    radius = np.hypot(points[:, 0], points[:, 1])
-    assert radius.max() <= WORKSPACE["r_max"] + 1e-6  # viser stores line points as float32
+    assert points[:, 0].min() > 0.45
+    assert real_gui.session.target.pos[0] > 0.45
 
 
 def test_cycle_controller_goes_round_the_list(gui):

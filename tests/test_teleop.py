@@ -4,7 +4,7 @@ workspace. No gamepad needed: the tests feed axis dicts straight to ``integrate`
 import numpy as np
 import pytest
 
-from so101ik.gamepad import (PITCH_RATE, PRESETS, ROLL_RATE, WORKSPACE, Setpoint, change_speed,
+from so101ik.gamepad import (PITCH_RATE, PRESETS, ROLL_RATE, Setpoint, change_speed,
                              integrate, is_moving, next_preset, to_target)
 from so101ik.kinematics import Kinematics
 
@@ -20,9 +20,9 @@ def start_setpoint() -> Setpoint:
     return Setpoint(pos=np.array([0.25, 0.0, 0.20]), pitch=0.0, roll=0.0, preset="position", speed=1.0)
 
 
-def test_setpoint_clamped_to_workspace():
-    """Holding every stick and trigger at full for 100 s, either way, keeps the setpoint inside
-    WORKSPACE, the pitch within ±90° and the roll within the wrist-roll joint's range."""
+def test_orientation_limited_but_position_is_not():
+    """Holding every stick and trigger at full for 100 s, either way, takes the position far
+    outside WORKSPACE, but keeps pitch within ±90° and roll within the wrist-roll joint's range."""
     kin = Kinematics()
 
     for sign in (1.0, -1.0):
@@ -33,9 +33,8 @@ def test_setpoint_clamped_to_workspace():
         for _ in range(int(100 / DT)):
             sp = integrate(sp, axes, DT, kin)
 
-        radius = np.hypot(sp.pos[0], sp.pos[1])
-        assert WORKSPACE["r_min"] - 1e-9 <= radius <= WORKSPACE["r_max"] + 1e-9
-        assert WORKSPACE["z_min"] - 1e-9 <= sp.pos[2] <= WORKSPACE["z_max"] + 1e-9
+        # 100 s at 0.10 m/s: about 10 m along each axis.
+        assert np.all(np.abs(sp.pos) > 5.0)
         assert abs(sp.pitch) <= np.pi / 2 + 1e-9
         assert kin.q_lo[4] - 1e-9 <= sp.roll <= kin.q_hi[4] + 1e-9
 

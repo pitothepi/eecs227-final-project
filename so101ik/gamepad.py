@@ -2,8 +2,9 @@
 
 The setpoint is a gripper pose (x, y, z, pitch, roll) plus which orientation to care about
 (the "preset") and a speed fraction. Each control tick, ``integrate`` moves it by the stick
-deflections times a rate, and clamps it to a safe workspace; ``to_target`` turns it into the
-``Target`` the controllers take. ``Gamepad`` reads an Xbox-style pad through pygame-ce's SDL
+deflections times a rate, and limits its orientation (the position is unlimited; teleop.py
+clamps it with ``clamp_to_workspace``); ``to_target`` turns it into the ``Target`` the
+controllers take. ``Gamepad`` reads an Xbox-style pad through pygame-ce's SDL
 game-controller API, which names buttons and axes the same way on every platform.
 
 Axis directions assume you stand behind the arm, facing the way it points at shoulder_pan = 0
@@ -22,10 +23,11 @@ import numpy as np
 
 from so101ik.kinematics import Kinematics, Target
 
-#: Where the setpoint may go: a ring around the base (radius r, metres, in the horizontal
-#: plane) between two heights z (metres above the base). Keeps targets away from the base
-#: column, the table and beyond reach. Larger = more reachable poses, but more chance of
-#: commanding something the arm can't reach (DLS then strains at the joint limits).
+#: Where teleop.py lets the setpoint go (the playground doesn't clamp): a ring around the base
+#: (radius r, metres, in the horizontal plane) between two heights z (metres above the base).
+#: Keeps targets away from the base column, the table and beyond reach. Larger = more reachable
+#: poses, but more chance of commanding something the arm can't reach (DLS then strains at the
+#: joint limits).
 WORKSPACE = {"r_min": 0.10, "r_max": 0.38, "z_min": 0.05, "z_max": 0.40}
 
 #: Stick deflections smaller than this count as 0 (sticks never rest exactly at centre).
@@ -109,7 +111,9 @@ def clamp_to_workspace(pos: np.ndarray) -> np.ndarray:
 
 
 def integrate(sp: Setpoint, axes: dict, dt: float, kin: Kinematics) -> Setpoint:
-    """Move the setpoint by one tick of stick input, then clamp it.
+    """Move the setpoint by one tick of stick input, then limit pitch and roll.
+
+    The position is not limited, so it can be steered out of the arm's reach.
 
     Left stick: x/y; triggers: z (right up, left down); right stick: pitch (y) and roll (x).
 
@@ -129,7 +133,7 @@ def integrate(sp: Setpoint, axes: dict, dt: float, kin: Kinematics) -> Setpoint:
 
     # Position: standing behind the arm, "right" is -y.
     velocity = LINEAR_SPEED * np.array([forward, -right, up])
-    pos = clamp_to_workspace(sp.pos + velocity * dt)
+    pos = sp.pos + velocity * dt
 
     # Orientation, kept within what the wrist can do.
     pitch = sp.pitch + PITCH_STICK_SIGN * PITCH_RATE * apply_deadzone(axes["right_y"]) * dt

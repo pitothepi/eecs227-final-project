@@ -179,6 +179,7 @@ def teleop_loop(arm, display, pad: Gamepad, state: dict, kin: Kinematics, sp: Se
         if not handle_buttons(pressed, sp, state):
             return
         sp = integrate(sp, axes, dt, kin)
+        sp.pos = clamp_to_workspace(sp.pos)
         target = to_target(sp)
 
         # One controller step, added to the command.

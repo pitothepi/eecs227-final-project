@@ -70,8 +70,9 @@ uv run python apps/playground.py --arm real --serial COM5
 ```
 
 Open http://localhost:8080. The arm starts **paused**, holding still: press Resume (or B on
-the pad) to let it move. One arm only, no "Reset to rest", speed starts at 0.3, and every target
-is kept inside the teleop workspace. Ctrl-C in the terminal parks the arm where it started and
+the pad) to let it move. One arm only, no "Reset to rest", speed starts at 0.3. Targets are **not**
+limited to a workspace (only joint limits apply), so a goal below the table or inside the base
+will drive the arm into it. Ctrl-C in the terminal parks the arm where it started and
 turns torque off.
 
 | pad | Target mode | Trajectory mode |

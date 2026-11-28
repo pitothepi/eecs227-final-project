@@ -28,7 +28,7 @@ NO_BUTTONS = {name: False for name in ("a", "b", "x", "y", "lb", "rb")}
 #: The A list the tests cycle through (tiny_policy_dir holds a.npz and b.npz).
 CYCLE = ["naive", "tuned", "a.npz"]
 
-#: A point well inside the teleop workspace, metres.
+#: A comfortably reachable point, metres.
 INSIDE = (0.25, 0.0, 0.20)
 
 DT = 1.0 / CONTROL_HZ
@@ -135,7 +135,7 @@ def test_left_stick_drives_the_target(gui):
 
 def test_sticks_at_rest_leave_a_dragged_goal_alone(gui):
     """With the sticks centred, the pad never overwrites where the mouse put the target."""
-    gui.target_gizmo.position = (0.6, 0.0, 0.02)  # dragged outside the workspace, in the sim
+    gui.target_gizmo.position = (0.6, 0.0, 0.02)  # dragged out of reach
     gui.push_goal()
 
     drive(gui, [(REST, NO_BUTTONS)] * 5)

@@ -20,9 +20,9 @@ where they are.
 
 A session can also drive the **real arm** (``real_arm=``): then it has exactly that one arm,
 can't teleport it ("reset to rest" is refused), starts paused (resuming is the go-ahead to
-move), and keeps every target inside the teleop
-workspace (``so101ik.gamepad.WORKSPACE``), so nothing the GUI sends can ask for a pose near the
-table or the base column. The sim is only built when there is no real arm, so this mode needs no
+move). Targets are not limited to any workspace: a goal below the table or
+inside the base is passed to the controller as given, and only the joint limits (``apply_dq``)
+bound the command. The sim is only built when there is no real arm, so this mode needs no
 MuJoCo (it runs on native Windows).
 
 The browser GUI calls these methods from its own threads while ``run_realtime`` ticks in
@@ -43,7 +43,6 @@ import numpy as np
 
 from so101ik.arm import CONTROL_HZ, Arm
 from so101ik.controllers import DLS_PRESETS, Controller, DLSController, PolicyController, apply_dq
-from so101ik.gamepad import clamp_to_workspace
 from so101ik.kinematics import HOME_Q, JOINT_NAMES, Kinematics, Target
 from so101ik.trajectories import TargetFn
 from so101play.meshes import geom_poses
@@ -416,12 +415,11 @@ class Session:
     Attributes:
         lock: Held by every public method; the GUI and the sim loop run in different threads.
         policies_dir: Folder holding exported policies.
-        real: True when the session drives the real arm (one arm, no teleport, targets clamped).
+        real: True when the session drives the real arm (one arm, no teleport).
         rigs: The arms, in slot order. rigs[0] is always the first arm (slot 0).
         kin: Robot kinematics (the same for every arm).
         t: Session clock, seconds of simulated time since launch or the last reset.
-        target_fn: The target stream, a function of t (on the real arm, already clamped to the
-            workspace).
+        target_fn: The target stream, a function of t.
         target: The target used on the last tick (or the starting hold target).
         paused: When True, tick() does nothing. A real-arm session starts paused.
     """
@@ -441,8 +439,7 @@ class Session:
         self.rigs = [Rig(0, controller, self.policies_dir, arm=real_arm)]
         self.kin = self.rigs[0].kin
 
-        # The real arm starts paused: resuming is the user's go-ahead. Even a hold target can
-        # move it, when the gripper rests outside the workspace and the target gets clamped in.
+        # The real arm starts paused: resuming is the user's go-ahead to move.
         self.paused = self.real
         self.t = 0.0
 
@@ -577,46 +574,15 @@ class Session:
 
     # --- the shared goal, clock and pause -----------------------------------------------------
 
-    def clamp_target(self, target: Target) -> Target:
-        """The target this session will really use: on the real arm, moved inside WORKSPACE.
-
-        Args:
-            target: A goal.
-
-        Returns:
-            The same target in the sim; on the real arm, its position clamped with
-            ``gamepad.clamp_to_workspace`` (orientation, weights and speed unchanged).
-        """
-        if not self.real:
-            return target
-
-        return replace(target, pos=clamp_to_workspace(target.pos))
-
-
     def set_target_fn(self, target_fn: TargetFn) -> None:
         """Follow a new target stream from the next tick. Nothing is reset; the clock runs on.
-
-        On the real arm the stream is stored already clamped (``clamp_target``), so the target
-        every tick uses, and any path drawn from ``self.target_fn``, stays in the workspace.
 
         Args:
             target_fn: Target as a function of the session clock, seconds.
         """
-        if self.real:
-            target_fn = self._clamped(target_fn)
-
         with self.lock:
             self.target_fn = target_fn
             self.target = target_fn(self.t)
-
-
-    def _clamped(self, target_fn: TargetFn) -> TargetFn:
-        """A target stream that passes every target through ``clamp_target``."""
-
-        def clamped(t: float) -> Target:
-            return self.clamp_target(target_fn(t))
-
-        return clamped
 
 
     def set_target(self, target: Target) -> None:

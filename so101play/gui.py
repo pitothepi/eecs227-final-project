@@ -548,7 +548,7 @@ class PlaygroundGui:
         target_fn = make_target_fn(self.plane_gizmo.position, self.plane_gizmo.wxyz, settings)
         self.session.set_target_fn(target_fn)
 
-        # Draw the stream the session really follows (on the real arm, clamped to the workspace).
+        # Draw the stream the session follows.
         drawn = path_points(self.session.target_fn, settings.period_s)
         self._path_line.points = line_segments(drawn)
         self._marker.visible = False
@@ -755,8 +755,7 @@ class PlaygroundGui:
 
         Target mode moves the target gizmo (position, pitch and roll). Trajectory mode moves the
         path centre (the plane gizmo) and the pitch and roll sliders (whole degrees, the
-        sliders' step). ``integrate`` keeps the goal inside the teleop WORKSPACE, so in the sim
-        a goal dragged outside it is pulled back in by the first nudge.
+        sliders' step). The position is not limited (see ``integrate``).
 
         Args:
             axes: Stick and trigger values (see ``gamepad.Gamepad.poll``).

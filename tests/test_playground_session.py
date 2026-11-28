@@ -8,7 +8,6 @@ import pytest
 
 from so101ik.arm import CONTROL_HZ, JOINT_IDS, rad_to_ticks
 from so101ik.controllers import DLSController, PolicyController, step_limit
-from so101ik.gamepad import clamp_to_workspace
 from so101ik.kinematics import HOME_Q, Target
 from so101play.session import (
     MAX_ARMS,
@@ -520,7 +519,7 @@ def real_arm(tmp_path):
 
 @pytest.fixture
 def real_arm_at_home(tmp_path):
-    """An enabled RealArm on a counting fake bus, resting at HOME_Q (inside the teleop workspace)."""
+    """An enabled RealArm on a counting fake bus, resting at HOME_Q."""
     bus = CountingBus(mid_positions())
     arm = make_arm(tmp_path, bus)
     home_ticks = rad_to_ticks(HOME_Q, arm.cal, arm.mapping)
@@ -562,7 +561,7 @@ def test_real_session_starts_paused_and_sends_nothing(tiny_policy_dir, real_arm)
 
 
 def test_real_session_holds_the_measured_pose_when_resumed(tiny_policy_dir, real_arm_at_home):
-    """Resumed with the gripper inside the workspace, the first ticks command exactly the pose enable() found."""
+    """Resumed without a new target, the first ticks command exactly the pose enable() found."""
     session = Session(tiny_policy_dir, real_arm=real_arm_at_home)
     session.set_paused(False)
 
@@ -574,29 +573,18 @@ def test_real_session_holds_the_measured_pose_when_resumed(tiny_policy_dir, real
     assert bus.position_writes[-1] == bus.position_writes[0]
 
 
-def test_real_session_clamps_targets_to_the_workspace(tiny_policy_dir, real_arm):
-    """A target 0.6 m out at table height becomes the nearest workspace point, in target and target_fn."""
-    session = Session(tiny_policy_dir, real_arm=real_arm)
-    far = np.array([0.6, 0.0, 0.0])
+@pytest.mark.parametrize("real", [False, True])
+def test_session_does_not_clamp_targets(tiny_policy_dir, real_arm, real):
+    """A target 0.6 m out and below the table is kept as given, in the sim and on the real arm."""
+    session = Session(tiny_policy_dir, real_arm=real_arm if real else None)
+    far = np.array([0.6, 0.0, -0.1])
 
     session.set_paused(False)
     session.set_target(Target(pos=far))
     session.tick()
 
-    expected = clamp_to_workspace(far)
-    np.testing.assert_allclose(session.target.pos, expected)
-    np.testing.assert_allclose(session.target_fn(0.0).pos, expected)
-
-
-def test_sim_session_does_not_clamp_targets(tiny_policy_dir):
-    """In the sim a target outside the teleop workspace is kept as given (no change for the sim)."""
-    session = Session(tiny_policy_dir)
-    far = np.array([0.6, 0.0, 0.0])
-
-    session.set_target(Target(pos=far))
-    session.tick()
-
     np.testing.assert_array_equal(session.target.pos, far)
+    np.testing.assert_array_equal(session.target_fn(0.0).pos, far)
 
 
 def test_real_session_reads_the_bus_once_per_tick(tiny_policy_dir, real_arm):

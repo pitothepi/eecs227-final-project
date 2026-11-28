@@ -16,7 +16,8 @@ side-by-side comparison.
 
 On the real arm (``--arm real``): torque comes on holding the current pose and the session
 starts **paused**: press Resume (or B on the pad) to let it move. There is one arm, no "Reset
-to rest", the speed starts at 0.3, and every target is kept inside the teleop workspace. Ctrl-C
+to rest", and the speed starts at 0.3. Targets are NOT limited to a workspace: a goal below the
+table or inside the base will be chased until the joint limits or the hardware stop it. Ctrl-C
 here parks the arm where it started and turns torque off.
 
 A gamepad, if one is connected (any brand, Xbox layout), works in both modes:
