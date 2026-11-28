@@ -10,13 +10,8 @@ dependencies = [
     "pyserial>=3.5",
     "feetech-servo-sdk>=1.0",
     "pygame-ce>=2.5",
-]
-
-[project.optional-dependencies]
-# The browser playground (apps/playground.py) without the sim: enough to drive the real arm
-# from native Windows on ARM (`uv sync --extra viewer`). viser brings trimesh for the meshes.
-viewer = [
     "viser==1.1.1",
+    "matplotlib",
 ]
 # Simulation + training. Linux/WSL2 only (MuJoCo has no Windows-on-ARM wheel).
 sim = [
@@ -25,8 +20,6 @@ sim = [
     "stable-baselines3>=2.4",
     "torch",
     "tensorboard",
-    "matplotlib",
-    "viser==1.1.1",
 ]
 
 [dependency-groups]

@@ -20,7 +20,7 @@ a "t50" one tick (33 ms) later than the sim's means about one tick of extra dela
 ``--hz`` above 30 (real arm only) reads more often, so the times are finer than one tick;
 the command still changes only at the jumps.
 
-Writes one CSV row per reading to ``results/step_<arm>.csv``.
+Writes one CSV row per reading to ``results/step_<arm>_<hz>hz.csv``.
 
 Read next: ``so101ik/step_response.py`` (the plan, the loop and the numbers).
 """
@@ -66,7 +66,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--hz", type=float, default=CONTROL_HZ,
                    help=f"readings per second (real arm only; default {CONTROL_HZ}, at most {MAX_HZ})")
     p.add_argument("--yes", action="store_true", help="don't ask before moving the real arm")
-    p.add_argument("--out", type=Path, default=None, help="CSV path (default results/step_<arm>.csv)")
+    p.add_argument("--out", type=Path, default=None, help="CSV path (default results/step_<arm>_<hz>hz.csv)")
 
     args = p.parse_args()
     if args.arm == "real" and args.port is None:
@@ -112,23 +112,30 @@ def summary_rows(log: dict, events: list, hz: float) -> list[dict]:
         for direction in (+1, -1):
             chosen = [e for e in events if e.joint == joint and np.sign(e.step) == direction]
             metrics = [step_metrics(log, e, hz) for e in chosen]
-            median = {key: float(np.nanmedian([m[key] for m in metrics])) for key in metrics[0]}
+            median = {key: median_of_finite([m[key] for m in metrics]) for key in metrics[0]}
             rows.append({"joint": JOINT_NAMES[joint], "dir": "+" if direction > 0 else "-", **median})
 
     return rows
 
 
+def median_of_finite(values: list[float]) -> float:
+    """Median of the values that aren't NaN (a level never reached), or NaN if none are."""
+    finite = [v for v in values if np.isfinite(v)]
+
+    return float(np.median(finite)) if finite else float("nan")
+
+
 def print_summary(rows: list[dict], log: dict, arm_name: str) -> None:
     """The per-joint table, then the serial read time (real arm)."""
     after = "  ".join(f"{n} tick" for n in TICKS_AFTER)
-    print(f"\n{arm_name}: progress (fraction of the step) after  {after}   time to 10/50/90% (ms)"
-          f"   overshoot  steady error")
+    print(f"\n{arm_name}: progress (fraction of the way) after  {after}   time to 10/50/90% (ms)"
+          f"   overshoot  rests short by (mrad)")
 
     for row in rows:
         progress = "  ".join(f"{row[f'after_{n}']:6.2f}" for n in TICKS_AFTER)
         times = " / ".join(f"{row[k]:3.0f}" for k in ("t10_ms", "t50_ms", "t90_ms"))
         print(f"  {row['joint']:14s} {row['dir']}   {progress}          {times}"
-              f"        {row['overshoot_pct']:4.0f}%      {row['steady_err_pct']:4.0f}%")
+              f"        {row['overshoot_pct']:4.0f}%      {row['steady_gap_mrad']:5.1f}")
 
     # A time can't come out shorter than the first reading after the jump.
     first_ms = 1000 * float(np.diff(log["t_read"]).mean())
@@ -170,7 +177,7 @@ def main() -> None:
     if args.arm == "real":
         print(f"serial reads that failed twice (last reading reused): {arm.read_failures}")
 
-    path = args.out or Path("results") / f"step_{args.arm}.csv"
+    path = args.out or Path("results") / f"step_{args.arm}_{args.hz:g}hz.csv"
     write_csv(log, commands, path)
     print(f"wrote {path}")
 

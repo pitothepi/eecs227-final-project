@@ -69,7 +69,7 @@ def test_an_arm_with_no_delay_shows_its_gain_after_one_tick():
     assert m["after_2"] == pytest.approx(0.75)
     assert m["t50_ms"] == pytest.approx(1000 / CONTROL_HZ)
     assert m["overshoot_pct"] == pytest.approx(0.0)
-    assert abs(m["steady_err_pct"]) < 0.01  # percent; 0.5^20 is left after 20 ticks
+    assert abs(m["steady_gap_mrad"]) < 1e-3  # 0.5^20 of the step is left after 20 ticks
 
 
 def test_one_tick_of_delay_shifts_everything_by_one_tick():
@@ -99,3 +99,34 @@ def test_crossing_time_interpolates_and_reports_never_as_nan():
 
     assert crossing_time(elapsed, progress, 0.4) == pytest.approx(0.25)
     assert np.isnan(crossing_time(elapsed, progress, 0.9))
+
+
+class StickyArm:
+    """A fake arm that jumps to each command at once but stops ``gap`` radians short of it."""
+
+    realtime = False
+
+
+    def __init__(self, q0: np.ndarray, gap: float):
+        self.q = q0.copy()
+        self.gap = gap
+
+
+    def read_q(self) -> np.ndarray:
+        return self.q.copy()
+
+
+    def write_q_cmd(self, q_cmd: np.ndarray) -> None:
+        to_go = np.asarray(q_cmd, dtype=float) - self.q
+        self.q = self.q + to_go - np.sign(to_go) * np.minimum(np.abs(to_go), self.gap)
+
+
+def test_a_joint_that_stops_short_reports_the_gap_not_a_skewed_progress():
+    """Every jump reports the same gap in mrad, and progress against the distance actually left."""
+    commands, events = step_plan(HOME_Q, HOME_Q, [2], 0.1, repeats=2, hold_s=0.5)
+    log = run_plan(StickyArm(HOME_Q, gap=0.02), commands)
+
+    for event in events:
+        m = step_metrics(log, event)
+        assert m["steady_gap_mrad"] == pytest.approx(20.0)
+        assert m["after_1"] == pytest.approx(m["after_3"])  # it doesn't creep afterwards
