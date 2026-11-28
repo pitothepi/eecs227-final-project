@@ -5,9 +5,10 @@ Examples (from the repo root)::
     uv run python apps/step_response.py --arm sim                       # the reference (WSL)
     uv run python apps/step_response.py --arm real --port COM5          # at the arm (Windows)
     uv run python apps/step_response.py --arm real --port COM5 --joints elbow_flex --hz 100
+    uv run python apps/step_response.py --arm real --port COM5 --hz 100 --pose reach
 
-What it does: moves the arm slowly (MOVE_S) to HOME_Q, the pose training and the benchmark
-start from. Then for each joint it jumps the command by +STEP, holds, jumps back, holds, a few
+What it does: moves the arm slowly (MOVE_S) to the test pose (``--pose``, default HOME_Q, the
+pose training and the benchmark start from; see TEST_POSES). Then for each joint it jumps the command by +STEP, holds, jumps back, holds, a few
 times. It logs every reading, and at the end parks the arm where it started and turns torque
 off (also on Ctrl-C). Then it prints, per joint and direction (median over repeats), how
 far along the joint is 1, 2 and 3 control ticks after the jump, and the time to 10 / 50 / 90%.
@@ -20,7 +21,7 @@ a "t50" one tick (33 ms) later than the sim's means about one tick of extra dela
 ``--hz`` above 30 (real arm only) reads more often, so the times are finer than one tick;
 the command still changes only at the jumps.
 
-Writes one CSV row per reading to ``results/step_<arm>_<hz>hz.csv``.
+Writes one CSV row per reading to ``results/step_<arm>_<hz>hz[_<pose>].csv``.
 
 Read next: ``so101ik/step_response.py`` (the plan, the loop and the numbers).
 """
@@ -53,12 +54,25 @@ HOLD_S = 1.5
 #: Highest --hz accepted on the real arm (each tick does one read and one write).
 MAX_HZ = 200
 
+#: Poses the steps can be made from (--pose), joint angles in radians.
+#:   home:  HOME_Q, gripper 22 cm forward and 15 cm up. The shoulder lift holds almost no
+#:          gravity torque here (0.03 N m in the sim); the elbow 0.40.
+#:   reach: gripper 33 cm forward, 15 cm up, level. The shoulder lift holds 14x more (0.34 N m),
+#:          the elbow and wrist about the same. Comparing the two shows whether joints stop
+#:          short because of load (soft servo: the gap grows) or friction (it doesn't).
+TEST_POSES = {
+    "home": HOME_Q,
+    "reach": np.array([0.0, -0.34, 0.96, -0.62, 0.0]),
+}
+
 
 def parse_args() -> argparse.Namespace:
     """Command-line options."""
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--arm", choices=["sim", "real"], default="sim")
     p.add_argument("--port", default=None, help='real arm serial port, e.g. "COM5" or "/dev/ttyACM0"')
+    p.add_argument("--pose", choices=list(TEST_POSES), default="home",
+                   help="pose the steps are made from (see TEST_POSES)")
     p.add_argument("--joints", nargs="+", choices=JOINT_NAMES, default=list(JOINT_NAMES),
                    help="joints to test (default: all five)")
     p.add_argument("--step", type=float, default=STEP, help=f"jump size, rad (at most {MAX_STEP})")
@@ -82,14 +96,14 @@ def parse_args() -> argparse.Namespace:
 
 
 def make_arm(args: argparse.Namespace):
-    """The sim arm at HOME_Q, or the real arm enabled where it rests (after asking)."""
+    """The sim arm at the test pose, or the real arm enabled where it rests (after asking)."""
     if args.arm == "sim":
         from so101ik.sim import SimArm  # here, so the real-arm path never needs MuJoCo
 
-        return SimArm(q0=HOME_Q)
+        return SimArm(q0=TEST_POSES[args.pose])
 
     if not args.yes:
-        input(f"The arm will move to the home pose over a few seconds, then jump each of "
+        input(f"The arm will move to the {args.pose} pose over a few seconds, then jump each of "
               f"{', '.join(args.joints)} by {args.step} rad and back. Clear the space around it, "
               f"then press Enter (Ctrl-C to cancel). ")
 
@@ -167,7 +181,7 @@ def main() -> None:
 
     arm = make_arm(args)
     try:
-        commands, events = step_plan(arm.read_q(), HOME_Q, joints, args.step, args.repeats,
+        commands, events = step_plan(arm.read_q(), TEST_POSES[args.pose], joints, args.step, args.repeats,
                                      HOLD_S, args.hz)
         log = run_plan(arm, commands, args.hz)
     finally:
@@ -177,7 +191,8 @@ def main() -> None:
     if args.arm == "real":
         print(f"serial reads that failed twice (last reading reused): {arm.read_failures}")
 
-    path = args.out or Path("results") / f"step_{args.arm}_{args.hz:g}hz.csv"
+    pose = "" if args.pose == "home" else f"_{args.pose}"
+    path = args.out or Path("results") / f"step_{args.arm}_{args.hz:g}hz{pose}.csv"
     write_csv(log, commands, path)
     print(f"wrote {path}")
 
