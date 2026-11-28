@@ -1,0 +1,12 @@
+500/3000
+1000/3000
+1500/3000
+2000/3000
+2500/3000
+3000/3000
+nominal      file:v22_const_avg10 n=500 reached  86.6 held  76.2  behind held 49/65  flips  2.55  floor eps 1  self eps 5  base eps 0
+nominal      file:v22_ctl_avg10 n=500 reached  86.2 held  72.2  behind held 42/65  flips  3.98  floor eps 2  self eps 5  base eps 0
+nominal      file:v22_sw_avg10 n=500 reached  86.8 held  80.8  behind held 58/65  flips  2.24  floor eps 2  self eps 5  base eps 0
+cmd1         file:v22_const_avg10 n=500 reached  80.8 held  42.4  behind held 20/65  flips  8.25  floor eps 2  self eps 7  base eps 0
+cmd1         file:v22_ctl_avg10 n=500 reached  79.4 held  28.2  behind held 14/65  flips 10.00  floor eps 2  self eps 7  base eps 0
+cmd1         file:v22_sw_avg10 n=500 reached  80.2 held  68.6  behind held 36/65  flips  4.26  floor eps 2  self eps 5  base eps 0

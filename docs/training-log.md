@@ -1918,9 +1918,30 @@ out-of-distribution):
   `heldout_v2.npz`, nominal and 33 ms delay, last 10 checkpoints averaged), against v22 and
   v24 at 160M.
 - **Results** (both finished 2026-11-28 ~10:16, ~14.5 h side by side, ~3,100 fps each).
-  **Both learn faster than their parents; v26 much faster.** The held-out benchmark hasn't
-  been run yet: the user judged both still improving and asked for continuations straight
-  away (below), so the 160M checkpoints are kept and benchmarked with the continuations.
+  **v26 clearly beats v24; v25 is *worse* than v22 nominally. On the fitted servo every
+  policy collapses.**
+  - **Held-out benchmark** (500 problems, home start, full speed, last 10 checkpoints
+    averaged = 144–160M; run 2026-11-28 next to the two continuations, ~13 min per servo at 4
+    workers). Run with `runs/analysis/review-2026-11-26/robust.py --servo ideal|fitted`, a
+    new option (default `ideal`, unchanged numbers): the fitted servo's stiffness, damping,
+    friction and one-tick delay underneath every condition, checked against `SimArm` on 90
+    random commands (identical). Averaged with `avg_ckpts.py`. Output in `ab_v25v26/`.
+    v22_sw's ideal-servo numbers reproduce the logged ones (80.8 nominal; 67.6 vs 68.6 with delay, likely Windows vs. Linux floating
+    point, since the vendored servo equals `IDEAL_ACTUATOR` exactly).
+
+    | held % (behind base held, of 65; flips/s) | ideal | ideal + 33 ms | fitted | fitted + 33 ms |
+    |---|---|---|---|---|
+    | tuned DLS | 83.0 (32; 0.0) | 83.4 (33; 0.0) | **66.4** (12; 0.7) | 0.4 (0; 2.3) |
+    | v22 avg10 @ 160M | 56.6 (28; 3.1) | 35.4 (20; 6.2) | 6.0 (1; 8.2) | 1.4 (0; 8.5) |
+    | **v25** avg10 @ 160M | 48.6 (21; 6.3) | 37.4 (12; 8.4) | 4.2 (0; 13.3) | 3.2 (0; 12.9) |
+    | v24 avg10 @ 160M | 73.4 (30; 2.0) | 52.0 (23; 5.1) | 12.0 (3; 7.1) | 4.6 (3; 7.6) |
+    | **v26** avg10 @ 160M | **81.8** (41; 1.8) | **73.8** (31; 3.6) | 8.2 (0; 8.2) | 4.6 (0; 8.5) |
+    | v22_sw avg10 @ 500M | 80.8 (58; 2.3) | 67.6 (35; 4.3) | 21.4 (2; 8.4) | 12.2 (0; 9.2) |
+
+    Paired on the same problems (bootstrap 95% CI), ideal servo: v26 − v24 **+8.4** [+5.2,
+    +11.6] nominal and **+21.8** [+17.0, +26.6] with delay; v25 − v22 **−8.0** [−12.6, −3.4]
+    nominal and +2.0 [−3.2, +7.2] with delay; v26 − v22_sw +1.0 [−2.0, +4.0] and +6.2 [+2.8,
+    +10.0]. Fitted servo: v26 − v24 −3.8 [−7.2, −0.4]; v26 − v22_sw −13.2 [−17.0, −9.6].
   - **Training curves** (20M bins; parent run on the same steps underneath):
 
     | | `env/success_rate` 0–20 / 40–60 / 140–160M | `eval/held_pct` 40–60 / 140–160M (last) | `ep_rew_mean` 140–160M | `std` at 160M | `value_loss` / `explained_variance` 140–160M |
@@ -1933,6 +1954,24 @@ out-of-distribution):
     (`value_loss` and `explained_variance` don't compare across the option; see the
     TensorBoard guide.)
 - **Observations:**
+  - **v26 at 160M matches v22_sw at 500M** on the ideal servo (81.8 vs 80.8 nominal) and
+    beats it with delay (73.8 vs 67.6), in a third of the steps: the switch fix from step 0
+    helps v24's recipe a lot.
+  - **v25 is the surprise:** −8 points against v22 nominally despite its higher training
+    success rate, with the most thrashing (6.3 flips/s) and by far the most collisions (21
+    self, 11 floor, 8 base episodes; the others have ≤ 7, 2 and 0). The 50-problem eval's
+    flip count (6/s) was a real warning. Untested guess: v25 hasn't left an early aggressive
+    phase that v22 had by 160M, or the voxel recipe needs longer with the option on; v25_long
+    will show which.
+  - **The fitted servo breaks every policy** (4–21% held, 7–13 flips/s), while tuned DLS
+    still holds 66%. That matches what the user saw on the real arm. It's not just the delay:
+    ideal + 33 ms costs v26 only 8 points, while fitted (the same 33 ms plus a soft, damped,
+    stickier servo) costs it 74. A policy trained on a stiff servo that follows its command
+    almost at once overshoots on one that lags by a time constant. All the gains above
+    are on the ideal servo and don't carry over. **The servo experiment (`--actuator fitted`
+    or `randomized`) matters more than anything else in the queue.**
+  - **DLS has a cliff too:** fine on ideal + 33 ms (83%) and fitted (66%), but fitted + 33 ms
+    drops it to 0.4%, so ~67 ms total plus a soft servo is past what its gain tolerates.
   - **v26 got to v24's final level in about a third of the steps:** `eval/held_pct` 78 in the
     40–60M bin, where v24 had 20; v24 reached 77 only at 140–160M. `ep_rew_mean` and
     `env/success_rate` (comparable across the option: VecMonitor counts whole episodes) are
@@ -1949,6 +1988,10 @@ out-of-distribution):
     0.05 → 0.08, v24 0.05 → 0.09); with it, it *falls* (v25 0.021 → 0.013). Added to the
     guide.
 - **Next steps:** continue both for 320M more (v25_long, v26_long, below), then benchmark.
+  The servo answer is v27/v28 (v25/v26 trained from scratch on the randomized servo, on the
+  other machine): none of these ideal-servo policies works on the fitted servo, so they are
+  the runs to watch. Their bar on the fitted servo is tuned DLS's 66.4%, and DLS should be
+  retuned for the fitted servo first, since "tuned" was tuned on the ideal one.
 
 ## v25_long and v26_long: v25 and v26 continued for 320M — branch `main`
 
@@ -1965,9 +2008,10 @@ out-of-distribution):
   - `apps/train.py --resume runs/v26 --name v26_long --steps 320000000 --workers 8 --envs-per-worker 32`
   - Check after launch: the startup line says "switch as time limit True", "actuator ideal",
     "starting at step 160,006,144".
-- **Measurements:** held-out benchmark (`robust.py`, `heldout_v2.npz`, nominal and 33 ms
-  command delay), last 10 checkpoints averaged, at 160M (the parents), at 320M and at 480M,
-  against v22_sw avg10 (80.8 / 68.6) and v24 at 160M.
+- **Measurements:** held-out benchmark (`robust.py --servo ideal|fitted`, `heldout_v2.npz`, nominal and
+  33 ms command delay, on both the ideal and the fitted servo), last 10 checkpoints averaged
+  (`avg_ckpts.py`), at 320M and at 480M, against the 160M parents and v22_sw avg10
+  (table in the v25/v26 entry).
 - **Expectations (to be wrong about):**
   - v26_long holds at least as well as v22_sw by 480M (≥ 80 nominal), with less of a gain
     from 160M on than v25_long (it's already near its plateau).

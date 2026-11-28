@@ -1,6 +1,13 @@
 .superpowers/
 .venv/
 runs/*
+# ...except the 2026-11-26 review's analysis scripts, problem set and results, which other
+# machines need (its throwaway model copies stay out).
+!runs/analysis/
+runs/analysis/*
+!runs/analysis/review-2026-11-26/
+runs/analysis/review-2026-11-26/model_basecol_*/
+runs/analysis/review-2026-11-26/tmp/
 policies/*
 __pycache__/
 *.egg-info/

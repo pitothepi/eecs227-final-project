@@ -1,0 +1,24 @@
+500/6000
+1000/6000
+1500/6000
+2000/6000
+2500/6000
+3000/6000
+3500/6000
+4000/6000
+4500/6000
+5000/6000
+5500/6000
+6000/6000
+ideal  nominal      dls        n=500 reached  83.4 held  83.0  behind held 32/65  flips  0.00  floor eps 0  self eps 4  base eps 0
+ideal  nominal      file:v22_160_avg10 n=500 reached  77.0 held  56.6  behind held 28/65  flips  3.07  floor eps 2  self eps 6  base eps 0
+ideal  nominal      file:v25_160_avg10 n=500 reached  77.0 held  48.6  behind held 21/65  flips  6.25  floor eps 11  self eps 21  base eps 8
+ideal  nominal      file:v24_160_avg10 n=500 reached  80.2 held  73.4  behind held 30/65  flips  2.01  floor eps 2  self eps 4  base eps 0
+ideal  nominal      file:v26_160_avg10 n=500 reached  84.2 held  81.8  behind held 41/65  flips  1.79  floor eps 2  self eps 7  base eps 0
+ideal  nominal      file:v22_sw_avg10 n=500 reached  86.8 held  80.8  behind held 58/65  flips  2.27  floor eps 2  self eps 4  base eps 0
+ideal  cmd1         dls        n=500 reached  83.8 held  83.4  behind held 33/65  flips  0.00  floor eps 0  self eps 4  base eps 0
+ideal  cmd1         file:v22_160_avg10 n=500 reached  74.8 held  35.4  behind held 20/65  flips  6.21  floor eps 3  self eps 6  base eps 0
+ideal  cmd1         file:v25_160_avg10 n=500 reached  75.0 held  37.4  behind held 12/65  flips  8.44  floor eps 13  self eps 20  base eps 10
+ideal  cmd1         file:v24_160_avg10 n=500 reached  78.6 held  52.0  behind held 23/65  flips  5.05  floor eps 1  self eps 7  base eps 0
+ideal  cmd1         file:v26_160_avg10 n=500 reached  80.0 held  73.8  behind held 31/65  flips  3.63  floor eps 6  self eps 7  base eps 0
+ideal  cmd1         file:v22_sw_avg10 n=500 reached  80.6 held  67.6  behind held 35/65  flips  4.32  floor eps 2  self eps 5  base eps 0
