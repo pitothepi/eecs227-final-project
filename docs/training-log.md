@@ -1889,6 +1889,18 @@ out-of-distribution):
   - **Not yet measured:** near-target loop gain (`loop_gain.py`), and the real arm. With delay
     being the real arm's main problem, v22_sw is the policy to try there next.
 
+## v25 and v26: from-scratch run with same settings as v22_sw and v24 — branch `main`
+
+- **Date:** 2026-11-27 
+- **Goal:** continue to test the review's top finding (`runs/analysis/review-2026-11-26/DESIGN.md`, item 1)
+  since the fine tune looked promising. v24 also seems to badly suffer from servo lag, so 
+  seeing if this fix helps would be useful
+- **Config:**
+  - v25: `apps/train.py --obs multi_w --reward v3_smooth --sde --squash --near --action-mode expo --zero-bias --workers 8 --envs-per-worker 32 --batch-size 8192 --limit-margin 1.0 --reachable --steps 160000000 --no-glides --sampling voxel --switch-as-time-limit --name v25`
+  - v26: `apps/train.py --obs multi_w --reward v3_smooth --sde --squash --near --action-mode expo --zero-bias --workers 8 --envs-per-worker 32 --batch-size 8192 --limit-margin 1.0 --reachable --no-glides --behind-practice 0.25 --steps 160000000 --switch-as-time-limit --name v26`
+- TODO: update the rest once usage limit resets
+
+
 ## Candidate ideas (not scheduled)
 
 - **Voxel-balanced sampling, v20 / v21 (user idea, 2026-11-24; built, not yet run).** Uniform
