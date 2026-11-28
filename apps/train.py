@@ -49,6 +49,7 @@ from so101ik.training import (  # noqa: E402
     save_run,
     set_lr_decay,
 )
+from so101ik.switch_time_limit import TargetSwitchAsTimeLimit  # noqa: E402
 from so101ik.zero_bias import ZeroBiasPolicy, ZeroErrorSync  # noqa: E402
 
 #: Threads torch may use for the gradient updates. Measured: 4 -> 5,500 steps/s end to end,
@@ -119,6 +120,12 @@ def parse_args() -> argparse.Namespace:
                         "sigma settles where the reward's push down balances it (measured on "
                         "v22_long: ~0.005 settles near 0.012-0.014, 0.01 near 0.017). Default: "
                         "PPO_KWARGS's 0 for a new run, the saved value when resuming")
+    p.add_argument("--switch-as-time-limit", action=argparse.BooleanOptionalAction, default=None,
+                   help="report each target switch to PPO as a time limit, so the value "
+                        "estimate ends at the old target and the random next target stops "
+                        "adding noise (see so101ik/switch_time_limit.py). Default: off for a "
+                        "new run, the saved setting when resuming (this one may be changed "
+                        "on resume)")
     p.add_argument("--resume", type=Path, default=None,
                    help="continue training a saved run (e.g. runs/v1); --steps are then *extra* steps")
 
@@ -136,14 +143,16 @@ def main() -> None:
 
     if args.resume is not None:
         model, venv = resume_run(args.resume, args.workers, args.envs_per_worker, args.device,
-                                 reward=args.reward, seed=args.seed, tensorboard_log=str(run_dir))
+                                 reward=args.reward, seed=args.seed, tensorboard_log=str(run_dir),
+                                 switch_as_time_limit=args.switch_as_time_limit)
     else:
         venv = make_vec_env(args.workers, args.envs_per_worker, seed=args.seed,
                             reward=args.reward or DEFAULT_REWARD, obs_layout=args.obs,
                             action_mode=args.action_mode, squash=args.squash, near=args.near,
                             raw_bound=args.raw_bound, limit_margin=args.limit_margin,
                             behind_practice=args.behind_practice, sampling=args.sampling,
-                            glides=not args.no_glides, reachable=args.reachable)
+                            glides=not args.no_glides, reachable=args.reachable,
+                            switch_as_time_limit=bool(args.switch_as_time_limit))
         model = make_model(venv, tensorboard_log=str(run_dir), device=args.device, sde=args.sde,
                            zero_bias=args.zero_bias, seed=args.seed, batch_size=args.batch_size)
 
@@ -164,6 +173,7 @@ def main() -> None:
           f"behind practice {venv.get_attr('behind_practice')[0]}, "
           f"sampling {venv.get_attr('sampling')[0]}, glides {venv.get_attr('glides')[0]}, "
           f"reachable {venv.get_attr('reachable')[0]}, "
+          f"switch as time limit {isinstance(venv.venv, TargetSwitchAsTimeLimit)}, "
           f"lr {model.learning_rate} {lr_note}, entropy bonus {model.ent_coef}, "
           f"starting at step {model.num_timesteps:,}, "
           f"reward {reward}", flush=True)

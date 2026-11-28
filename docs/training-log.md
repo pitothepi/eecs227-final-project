@@ -135,6 +135,8 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v24_xl | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v24 + 160M (→ 320M), lr 3e-4 → 0 linearly, reachable, no glides | 8192 | 1.0 | 0.25 |
 | v22_const | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v22_long + 160M (→ 420M), constant lr 3e-4, reachable, no glides, voxel; logs `train/grad_steps` | 8192 | 1.0 | 0 |
 | v22_ent | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | as v22_const + entropy bonus 0.005 | 8192 | 1.0 | 0 |
+| v22_sw | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v22_const + 80M (→ 500M), constant lr 3e-4, reachable, no glides, voxel, **target switch = time limit** | 8192 | 1.0 | 0 |
+| v22_ctl | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v22_const + 80M (→ 500M), as v22_sw without the switch option (control) | 8192 | 1.0 | 0 |
 
 ---
 
@@ -1771,6 +1773,74 @@ out-of-distribution):
     real arm). Policies for the arm: v24 @ 160M (main, `policies/v24.npz`), v22_const @ 420M
     (behind the base, `policies/v22_const.npz`), and v22_ent @ 380M as a candidate
     (`policies/v22_ent-380M.npz`).
+
+## v22_sw and v22_ctl: target switches counted as time limits, an A/B fine-tune — branch `main`
+
+- **Date:** 2026-11-27 (user's request; reopens training after "good enough" on 11-26).
+- **Goal:** test the review's top finding (`runs/analysis/review-2026-11-26/DESIGN.md`, item 1)
+  in training. The target jumps to a new random place ~3 times per episode. PPO's advantage
+  sums the critic's surprises over the next ~20 ticks, and just before a jump that surprise is
+  mostly about where the next random target lands, which no action changes and the critic can't
+  see. Measured on the saved v22_const policy: the 0.5 s before a switch is ~9% of ticks but
+  76% of the advantage variance; the critic explains 47% of real returns (TensorBoard's
+  `explained_variance` shows 0.84 because SB3 scores it against targets built from its own
+  predictions); and 24 batches agreed only 58% of the time (50% = coin flip) on whether to
+  correct more or less strongly near the target. Counted as time limits: 100%, pointing the
+  same way as a control that uses only ticks far from any switch ("correct less strongly").
+  Untested so far: whether training on that cleaner signal makes a better policy.
+- **Why v22_const (user's choice) and not v24 (the review's suggestion):** its checkpoints are
+  the steadiest of any run (69.6 / 69.8 / 70.0 over 80M), so a real change should stand out of
+  the checkpoint noise. Averaged over its last 10 checkpoints it already ties v24 on held-out
+  (76.2 vs 75.2).
+- **Changes vs. the parent (v22_const @ 420M):** v22_sw adds `--switch-as-time-limit`; v22_ctl
+  is the same continuation without it. Nothing else differs: same seed (0), same env settings,
+  same constant 3e-4, launched side by side, so both see the same random targets until their
+  policies drift apart. New in the code:
+  - `ReachEnv.step` puts `info["segment_end_obs"]` on each switch tick: the observation the
+    policy would have got had the old target stayed, built from the *same* noisy sensor
+    reading. (The review's sketch called `_observe()` twice, which would draw fresh noise and
+    shift the random stream. Checked: old and new env give identical observations, rewards
+    and dones over 1,350 ticks, glides and `fine_vel` included.)
+  - `so101ik/switch_time_limit.py`: `TargetSwitchAsTimeLimit`, a VecEnv wrapper between
+    VecMonitor and VecNormalize that turns that into `done` + `TimeLimit.truncated` +
+    `terminal_observation`. PPO then bootstraps from V(old-target observation), exactly as
+    at the 15 s limit. The arm is not reset. VecMonitor sits inside it, so `ep_rew_mean` and
+    `ep_len_mean` still count whole 15 s episodes and stay comparable. Checked in SB3's
+    rollout buffer: with the option, new advantage sums start at each switch (ticks 116, 206,
+    240, …); without it, only at the episode start.
+  - The option is saved in `config.json` and can be changed when resuming.
+  - Side effect: VecNormalize also restarts its running return (used only to scale rewards)
+    at each switch. Its statistics already hold 420M steps, so 80M more barely move them.
+- **Config:**
+  `apps/train.py --resume runs/v22_const --name v22_sw --steps 80000000 --switch-as-time-limit`
+  and `apps/train.py --resume runs/v22_const --name v22_ctl --steps 80000000`
+  (420M → 500M each, ~2 h side by side). Check after launch: v22_sw's startup line says
+  "switch as time limit True", v22_ctl's says False.
+- **How it's judged** (the review's method): the held-out set (`heldout_v2.npz`, 500
+  problems), home start, full speed, held %, **each arm's last 10 checkpoints averaged**
+  (`avg_ckpts.py`, i.e. 480–500M), compared as a paired difference on the same problems. Also
+  reported, with the same rule: held % with 33 ms command delay (`robust.py --conditions
+  cmd1`), behind the base, and the committed benchmark for continuity with older entries.
+  The review chose among ~a dozen candidates on the held-out set, so gaps under ~4 points
+  count as ties.
+- **Decision rules (written before any results):**
+  - *v22_sw ≥ v22_ctl + 4 points, nominal or with delay:* the fix helps. Keep it on for any
+    later run, and v22_sw (averaged) becomes the candidate policy for the arm.
+  - *Within ±4 on both:* no evidence it helps. Record it as a tested negative; the option
+    stays off by default.
+  - *v22_sw ≤ v22_ctl − 4 on either:* it hurts. Record it, and look at what changed (most
+    likely suspect: the policy no longer cares about being well placed for the next target).
+  - The control must not move much from its parent: if v22_ctl's averaged held % differs
+    from v22_const avg10 (76.2) by more than 4, say so, because then 80M at this rate is
+    itself a change and the comparison is weaker.
+- **Expectations (to be wrong about):**
+  - Nominal held: v22_sw +3 over v22_ctl, so only ~50% chance of clearing the 4-point bar.
+  - With 33 ms delay: a clearer gain (~+10), because the cleaned-up gradient says "correct
+    less strongly near the target", which is what delay punishes.
+  - TensorBoard: `train/value_loss` jumps in v22_sw's first updates (the critic's targets
+    change: no more drop at the end of a hold), then `train/explained_variance` ends above
+    v22_ctl's (~0.84), since the unpredictable part is gone. `env/success_rate` rises a
+    little faster in v22_sw. Near-target loop gain (`loop_gain.py`) lower in v22_sw.
 
 ## Candidate ideas (not scheduled)
 

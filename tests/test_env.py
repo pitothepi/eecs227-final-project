@@ -61,6 +61,37 @@ def test_segments_switch_without_reset():
     assert np.max(np.abs(env.sim.read_q() - q_before)) < 0.1
 
 
+def test_switch_tick_reports_what_the_old_target_would_have_shown():
+    """On a switch tick only, info carries the observation of the old target, same arm state."""
+    env = ReachEnv(obs_noise=0.0)
+    env.reset(seed=1)
+    first = env.segment
+    action = np.zeros(5, dtype=np.float32)
+
+    # Every tick before the switch: no extra observation.
+    for _ in range(first.ticks - 1):
+        *_, info = env.step(action)
+        assert "segment_end_obs" not in info
+
+    obs, *_, info = env.step(action)
+
+    expected = policy_obs(env.sim.kin, env.sim.read_q(), env.q_cmd, first.end, action)
+    np.testing.assert_allclose(info["segment_end_obs"], expected, atol=1e-6)
+    assert not np.array_equal(info["segment_end_obs"], obs)  # obs already shows the new target
+
+
+def test_switch_observations_share_one_noisy_reading():
+    """With sensor noise, both observations of a switch tick see the same noisy joint angles."""
+    env = ReachEnv()  # default noise on
+    env.reset(seed=1)
+
+    for _ in range(env.segment.ticks):
+        obs, *_, info = env.step(np.zeros(5, dtype=np.float32))
+
+    # Entries 0-9 are q and q_cmd - q (see obs.policy_obs): sensor-only, target-independent.
+    np.testing.assert_array_equal(info["segment_end_obs"][:10], obs[:10])
+
+
 def test_episode_truncates_at_episode_length():
     """Episodes end (truncated, not terminated) after EPISODE_TICKS steps."""
     env = ReachEnv()

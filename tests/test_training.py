@@ -10,6 +10,7 @@ from so101ik import env as env_module
 from so101ik.env import EPISODE_TICKS
 from so101ik.batched_vec_env import BatchedSubprocVecEnv
 from so101ik.env import REWARDS
+from so101ik.switch_time_limit import TargetSwitchAsTimeLimit
 from so101ik.training import (EvalLogger, GradStepLogger, LinearDecay, make_model,
                                make_vec_env, resume_run, save_run, set_lr_decay)
 from so101ik.zero_bias import ZeroBiasPolicy, ZeroErrorSync
@@ -221,6 +222,25 @@ def test_saved_run_remembers_action_mode(tmp_path):
     assert resumed.use_sde
     venv.close()
     resumed_venv.close()
+
+
+def test_switch_as_time_limit_is_saved_and_can_be_turned_on_when_resuming(tmp_path):
+    """The option trains, is recorded in config.json, and resuming keeps it or overrides it."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1, switch_as_time_limit=True)
+    assert isinstance(venv.venv, TargetSwitchAsTimeLimit)  # VecNormalize(wrapper(VecMonitor))
+    model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=1)
+    model.learn(total_timesteps=512)  # crosses at least one switch
+    save_run(model, venv, tmp_path)
+
+    kept, kept_venv = resume_run(tmp_path, n_workers=1, envs_per_worker=1, device="cpu")
+    off, off_venv = resume_run(tmp_path, n_workers=1, envs_per_worker=1, device="cpu",
+                               switch_as_time_limit=False)
+
+    assert json.loads((tmp_path / "config.json").read_text())["switch_as_time_limit"] is True
+    assert isinstance(kept_venv.venv, TargetSwitchAsTimeLimit)
+    assert not isinstance(off_venv.venv, TargetSwitchAsTimeLimit)
+    for v in (venv, kept_venv, off_venv):
+        v.close()
 
 
 def test_saved_run_remembers_zero_bias(tmp_path):

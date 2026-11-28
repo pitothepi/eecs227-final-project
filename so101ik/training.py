@@ -41,6 +41,7 @@ from so101ik.obs import error_indices
 from so101ik.plots import trace_figure
 from so101ik.sampling import LIMIT_MARGIN
 from so101ik.sim import SimArm
+from so101ik.switch_time_limit import TargetSwitchAsTimeLimit
 from so101ik.trajectories import DEFAULT_CENTER, DEFAULT_SIZE, SCENARIOS, circle, square
 from so101ik.zero_bias import ZeroBiasPolicy
 
@@ -129,6 +130,7 @@ def make_vec_env(
     sampling: str = "joint",
     glides: bool = True,
     reachable: bool = False,
+    switch_as_time_limit: bool = False,
 ) -> VecNormalize:
     """Create n_workers x envs_per_worker ReachEnvs, wrapped in VecMonitor and VecNormalize.
 
@@ -152,6 +154,8 @@ def make_vec_env(
             env.SAMPLING_MODES). "voxel" builds the pose pool on first use (~1 min, cached).
         glides: Include gliding (tracking) segments in the target paths.
         reachable: Give each reach time to arrive before its hold (see env.ReachEnv).
+        switch_as_time_limit: Report each target switch to PPO as a time limit, so the value
+            estimate ends at the old target (see switch_time_limit.py). Training only.
 
     Returns:
         The normalized vectorized environment.
@@ -168,6 +172,11 @@ def make_vec_env(
 
     # VecMonitor records each episode's total reward and length (TensorBoard: rollout/ep_rew_mean).
     venv = VecMonitor(venv)
+
+    # Above VecMonitor (it keeps logging whole episodes), below VecNormalize (it normalizes
+    # the terminal observations this adds).
+    if switch_as_time_limit:
+        venv = TargetSwitchAsTimeLimit(venv)
 
     if vecnorm_path is not None:
         normalized = VecNormalize.load(str(vecnorm_path), venv)
@@ -550,6 +559,7 @@ def save_run(model: PPO, venv: VecNormalize, run_dir: Path) -> None:
         "sampling": venv.get_attr("sampling")[0],
         "glides": bool(venv.get_attr("glides")[0]),
         "reachable": bool(venv.get_attr("reachable")[0]),
+        "switch_as_time_limit": isinstance(venv.venv, TargetSwitchAsTimeLimit),
     }
     (run_dir / "config.json").write_text(json.dumps(config))
 
@@ -562,6 +572,7 @@ def resume_run(
     reward: str | None = None,
     seed: int = 0,
     tensorboard_log: str | None = None,
+    switch_as_time_limit: bool | None = None,
 ) -> tuple[PPO, VecNormalize]:
     """Load a saved run so training can continue from where it stopped.
 
@@ -576,6 +587,9 @@ def resume_run(
         reward: Reward version; None = the one the run was trained with.
         seed: Random seed for the new environments.
         tensorboard_log: Folder for TensorBoard logs, or None.
+        switch_as_time_limit: Report target switches to PPO as time limits (see
+            switch_time_limit.py); None = as the saved run did (off for runs before the
+            option existed). Changing it changes only PPO's bookkeeping, not the env.
 
     Returns:
         ``(model, venv)`` ready for ``model.learn(..., reset_num_timesteps=False)``.
@@ -584,6 +598,8 @@ def resume_run(
     config = json.loads((run_dir / "config.json").read_text())
     if reward is None:
         reward = config["reward"]
+    if switch_as_time_limit is None:
+        switch_as_time_limit = config.get("switch_as_time_limit", False)
 
     venv = make_vec_env(n_workers, envs_per_worker, seed=seed, reward=reward,
                         vecnorm_path=run_dir / "vecnorm.pkl",
@@ -596,7 +612,8 @@ def resume_run(
                         behind_practice=config.get("behind_practice", 0.0),
                         sampling=config.get("sampling", "joint"),
                         glides=config.get("glides", True),
-                        reachable=config.get("reachable", False))
+                        reachable=config.get("reachable", False),
+                        switch_as_time_limit=switch_as_time_limit)
     model = PPO.load(run_dir / "model.zip", env=venv, device=device,
                      tensorboard_log=tensorboard_log)
 

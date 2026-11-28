@@ -294,7 +294,10 @@ class ReachEnv(gym.Env):
                 action that gets squashed (see _executed_action).
 
         Returns:
-            ``(observation, reward, terminated, truncated, info)``.
+            ``(observation, reward, terminated, truncated, info)``. On a tick where the target
+            switches, ``info["segment_end_obs"]`` is the observation the policy would have got
+            if the old target had stayed (same sensor reading). Training can use it to end
+            the value estimate at the switch (see switch_time_limit.py).
         """
         a, raw = self._executed_action(action)
         target = self.target
@@ -318,15 +321,38 @@ class ReachEnv(gym.Env):
         # Advance time, and move the target along its path.
         self.prev_action = a
         self.ticks += 1
-        self.segment_tick += 1
-        if self.segment_tick >= self.segment.ticks:
-            self._start_segment(self.segment.end)
-        else:
-            self.target = segment_target(self.segment, self.segment_tick)
+        old_target = self._advance_target()
 
         truncated = self.ticks >= EPISODE_TICKS  # time limit, not a failure: not "terminated"
 
-        return self._observe(), r, False, truncated, info
+        # Read the (noisy) sensors once. On a switch, build a second observation from the same
+        # reading with the old target: a second read would draw different noise and consume
+        # random numbers, changing every later episode.
+        q, q_prev = self._seen_q()
+        obs = self._obs_for(q, q_prev, self.target)
+        if old_target is not None:
+            info["segment_end_obs"] = self._obs_for(q, q_prev, old_target)
+
+        return obs, r, False, truncated, info
+
+
+    def _advance_target(self) -> Target | None:
+        """Move one tick along the target path, starting the next segment when this one ends.
+
+        Returns:
+            On a switch, the target the old segment would have shown this tick (its end);
+            otherwise None.
+        """
+        self.segment_tick += 1
+
+        if self.segment_tick < self.segment.ticks:
+            self.target = segment_target(self.segment, self.segment_tick)
+            return None
+
+        old_target = segment_target(self.segment, self.segment_tick)
+        self._start_segment(self.segment.end)
+
+        return old_target
 
 
     def _executed_action(self, action: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
@@ -361,10 +387,21 @@ class ReachEnv(gym.Env):
 
 
     def _observe(self) -> np.ndarray:
-        """The policy's observation, with noise on the joint angles it sees.
+        """The policy's observation of the current target, with noise on the joint angles."""
+        q, q_prev = self._seen_q()
 
-        The velocity input (layout "fine_vel") is computed from the two most recent *seen*
-        readings, noise included, exactly as the real arm would from two serial reads.
+        return self._obs_for(q, q_prev, self.target)
+
+
+    def _seen_q(self) -> tuple[np.ndarray, np.ndarray]:
+        """Take one sensor reading: the joint angles the policy sees, noise included.
+
+        Call once per tick: each call draws fresh noise and becomes the next tick's "previous".
+
+        Returns:
+            ``(q, q_prev)``: this reading and the one before it, each shape (5,), radians.
+            The velocity input (layout "fine_vel") comes from these two *seen* readings,
+            exactly as the real arm computes it from two serial reads.
         """
         q = self.sim.read_q()
         if self.obs_noise > 0:
@@ -373,5 +410,19 @@ class ReachEnv(gym.Env):
         q_prev = self._q_seen_before if self._q_seen_before is not None else q
         self._q_seen_before = q
 
-        return policy_obs(self.sim.kin, q, self.q_cmd, self.target, self.prev_action, q_prev,
+        return q, q_prev
+
+
+    def _obs_for(self, q: np.ndarray, q_prev: np.ndarray, target: Target) -> np.ndarray:
+        """The observation for a given sensor reading and target (see obs.policy_obs).
+
+        Args:
+            q: Seen joint angles, shape (5,), radians.
+            q_prev: The reading one tick earlier, shape (5,), radians.
+            target: The target to measure the error to.
+
+        Returns:
+            Observation, shape (obs_dim(self.obs_layout),), float32.
+        """
+        return policy_obs(self.sim.kin, q, self.q_cmd, target, self.prev_action, q_prev,
                           self.obs_layout)
