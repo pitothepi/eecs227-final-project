@@ -141,6 +141,8 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v26 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable, no glides, **target switch = time limit** | 8192 | 1.0 | 0.25 |
 | v25_long | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v25 + 320M (→ 480M), constant lr 3e-4 | 8192 | 1.0 | 0 |
 | v26_long | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v26 + 320M (→ 480M), constant lr 3e-4 | 8192 | 1.0 | 0.25 |
+| v27 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 320M, reachable, no glides, voxel, target switch = time limit, **randomized servo** | 8192 | 1.0 | 0 |
+| v28 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 320M, reachable, no glides, target switch = time limit, **randomized servo** | 8192 | 1.0 | 0.25 |
 
 ---
 
@@ -1972,6 +1974,50 @@ out-of-distribution):
   - v25_long gains more (+10 or so over 160M) and its flips/s comes down.
   - σ keeps shrinking; if `eval/held_pct` drops while σ falls below ~0.005, that's the `_xl`
     collapse again, at a constant rate this time.
+- **Results:** TODO.
+
+## v27 and v28: v25 and v26 on the randomized, fitted servo, 320M — branch `main`
+
+- **Date:** 2026-11-28, launched side by side on the WSL laptop (18 threads), while
+  v25_long/v26_long run on the Windows desktop.
+- **Goal:** the first runs with the servo fitted to the real arm (`so101ik/actuator.py`,
+  `docs/real-arm-characterization.md`). The real STS3215s answer 2–3 ticks later than the
+  vendored sim servo, rise slowly with no overshoot, and stop short. Every policy so far was
+  trained on the stiff, instant servo, and they collapse under a 33–66 ms delay. Training on a
+  servo drawn around the fit each episode (domain randomization) should give a policy that
+  holds on the real arm, which is the sim-to-real fix the characterization doc named.
+- **Changes vs. the parents:**
+  - v27 vs v25: `--actuator randomized` and 320M steps instead of 160M. Otherwise the same
+    (voxel sampling, reachable, no glides, no behind practice, switch as time limit).
+  - v28 vs v26: `--actuator randomized` and 320M instead of 160M. Otherwise the same
+    (behind practice 0.25, reachable, no glides, switch as time limit).
+  - Twice the steps because a laggy, soft servo is a harder control problem and is expected to
+    learn more slowly.
+  - Randomized servo: each episode draws kp 10–20 N m/rad, kv 0.6–1.0 N m s/rad, friction
+    0.06–0.2 N m and a command delay of 20–60 ms (`ACTUATOR_RANGES`, about ±30% around
+    `FITTED_ACTUATOR`).
+- **Config:**
+  - v27: `apps/train.py --obs multi_w --reward v3_smooth --sde --squash --near --action-mode expo --zero-bias --workers 8 --envs-per-worker 32 --batch-size 8192 --limit-margin 1.0 --reachable --steps 320000000 --no-glides --sampling voxel --switch-as-time-limit --actuator randomized --name v27`
+  - v28: `apps/train.py --obs multi_w --reward v3_smooth --sde --squash --near --action-mode expo --zero-bias --workers 8 --envs-per-worker 32 --batch-size 8192 --limit-margin 1.0 --reachable --no-glides --behind-practice 0.25 --steps 320000000 --switch-as-time-limit --actuator randomized --name v28`
+  - Check after launch: each startup line says "actuator randomized" and "switch as time
+    limit True". Expected ~9–11 h side by side (v22_sw/v22_ctl ran at ~9,700 fps each here).
+- **Reading the curves:** these don't compare directly with v25/v26. `env/success_rate` and
+  `ep_rew_mean` come from a laggier arm, and `eval/held_pct` is scored on `FITTED_ACTUATOR`
+  (`training.eval_actuator`), not the ideal servo. Lower numbers than the parents' don't by
+  themselves mean a worse policy.
+- **Measurements:** held-out benchmark (`heldout_v2.npz`, 500 problems, home start, full speed,
+  last 10 checkpoints averaged), against v25_long/v26_long at a similar step count, on (a) the
+  ideal servo nominal and with 33 ms delay, as before, and (b) the fitted servo, for both these
+  runs and their parents. `robust.py` has no fitted-servo condition yet; it needs one first.
+  Then the real arm, which is the measurement that matters.
+- **Expectations (to be wrong about):**
+  - Slower learning than the parents: `env/success_rate` well behind v25/v26 at every step, and
+    v28 still ahead of v27 (as v26 was of v25).
+  - On the fitted servo, v28 beats v26_long by a wide margin (≥ +20 held %), since v26 never saw
+    lag. On the ideal servo, nominal, it gives back a few points against v26_long.
+  - σ settles higher than in the parents (more noise from the servo, so less pressure to
+    shrink it), and the policy's near-target corrections are gentler (fewer `q_cmd`
+    reversals/s).
 - **Results:** TODO.
 
 
