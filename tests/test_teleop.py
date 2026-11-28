@@ -158,13 +158,13 @@ def test_is_moving_ignores_the_dead_zone():
     assert is_moving({**REST, "right_trigger": 0.3})
 
 
-def test_right_stick_up_tips_the_gripper_down_and_right_rolls_it_negative():
-    """Right stick up for 0.5 s lowers the pitch by PITCH_RATE * 0.5; right lowers the roll by ROLL_RATE * 0.5."""
+def test_right_stick_up_tips_the_gripper_up_and_right_rolls_it_positive():
+    """Right stick up for 0.5 s raises the pitch by PITCH_RATE * 0.5; right raises the roll by ROLL_RATE * 0.5."""
     kin = Kinematics()
     sp = start_setpoint()
 
     for _ in range(15):
         sp = integrate(sp, {**REST, "right_y": 1.0, "right_x": 1.0}, DT, kin)
 
-    assert sp.pitch == pytest.approx(-PITCH_RATE * 0.5)
-    assert sp.roll == pytest.approx(-ROLL_RATE * 0.5)
+    assert sp.pitch == pytest.approx(PITCH_RATE * 0.5)
+    assert sp.roll == pytest.approx(ROLL_RATE * 0.5)

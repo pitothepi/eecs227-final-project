@@ -78,7 +78,7 @@ turns torque off.
 | pad | Target mode | Trajectory mode |
 |---|---|---|
 | left stick, triggers | move the target | move the path centre |
-| right stick (up = tip down) | pitch / roll of the target | pitch / roll of the path |
+| right stick (up = tip up) | pitch / roll of the target | pitch / roll of the path |
 | A | next controller: naive → tuned → `--pad-policies` | same |
 | X | next preset: position → level → full | same |
 | LB / RB | speed −/+ 0.1 | same |

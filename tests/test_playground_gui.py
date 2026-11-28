@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from so101ik.arm import CONTROL_HZ, JOINT_IDS, RealArm, rad_to_ticks
+from so101ik.gamepad import PITCH_RATE, ROLL_RATE
 from so101ik.kinematics import HOME_Q, Target, quat_to_matrix
 from so101play.gui import (
     ADDED_ARM_OPACITY,
@@ -18,7 +19,7 @@ from so101play.gui import (
     weight_label,
 )
 from so101play.session import MAX_ARMS, REST_Q, TRAIL_POINTS, Session
-from so101play.poses import matrix_to_wxyz, rotation_from_pitch_roll
+from so101play.poses import matrix_to_wxyz, pitch_roll_from_rotation, rotation_from_pitch_roll
 from so101play.shapes import PATH_POINTS
 
 # The fake servo bus (pytest puts tests/ on the import path).
@@ -553,3 +554,72 @@ def test_rotating_the_gizmo_snaps_out_yaw_on_release(gui):
 
     assert (gui.session.target.pitch, gui.session.target.roll) == pytest.approx((0.0, 0.0), abs=1e-9)
     assert_gizmo_aligned(gui, FRONT, 0.0, 0.0)
+
+
+def test_raw_orientation_leaves_the_gizmo_alone(gui):
+    """With assist off, a moved gizmo keeps its world rotation (pitch and roll are re-read at
+    the new heading) and a yaw stays on release."""
+    gui.assist.value = False
+    place_gizmo(gui, -0.5, 0.0)
+    raw = np.array(gui.target_gizmo.wxyz)
+
+    gui.target_gizmo.position = SIDE
+    gui.push_goal()
+
+    expected = pitch_roll_from_rotation(quat_to_matrix(raw), SIDE)
+    target = gui.session.target
+    assert (target.pitch, target.roll) == pytest.approx(expected)
+    assert abs(target.pitch - (-0.5)) > 0.2
+    np.testing.assert_allclose(gui.target_gizmo.wxyz, raw)
+
+
+def test_turning_assist_back_on_snaps_the_gizmo(gui):
+    """Switching assist back on reads the gizmo where it is, then removes its yaw."""
+    gui.assist.value = False
+    place_gizmo(gui, -0.5, 0.0)
+    gui.target_gizmo.position = SIDE
+    gui.push_goal()
+    raw_target = gui.session.target
+
+    gui.assist.value = True
+    gui.push_goal()
+
+    target = gui.session.target
+    assert (target.pitch, target.roll) == pytest.approx((raw_target.pitch, raw_target.roll))
+    assert_gizmo_aligned(gui, SIDE, raw_target.pitch, raw_target.roll)
+
+
+def test_raw_pad_translation_does_not_touch_the_rotation(gui):
+    """With assist off, the sticks and triggers move the target and leave the gizmo's rotation."""
+    gui.assist.value = False
+    place_gizmo(gui, -0.5, 0.3)
+    raw = np.array(gui.target_gizmo.wxyz)
+    axes = {"left_x": 1.0, "left_y": 0.0, "right_x": 0.0, "right_y": 0.0,
+            "left_trigger": 0.0, "right_trigger": 0.0}
+
+    gui.nudge_goal(axes, 0.5)
+
+    assert gui.target_gizmo.position[1] == pytest.approx(FRONT[1] - 0.05)
+    np.testing.assert_allclose(gui.target_gizmo.wxyz, raw)
+
+
+@pytest.mark.parametrize("stick, axis, sign", [("right_y", 1, -1.0), ("right_x", 0, +1.0)])
+def test_raw_pad_rotation_turns_the_gizmo_without_limits(gui, stick, axis, sign):
+    """With assist off, a right stick turns the gizmo about its own pitch (y) or roll (x) axis,
+    past the limits (3 s at full stick), in the same direction as with assist on."""
+    gui.assist.value = False
+    place_gizmo(gui, 0.0, 0.0)
+    start = quat_to_matrix(np.array(gui.target_gizmo.wxyz))
+    axes = {"left_x": 0.0, "left_y": 0.0, "right_x": 0.0, "right_y": 0.0,
+            "left_trigger": 0.0, "right_trigger": 0.0, stick: 1.0}
+
+    for _ in range(90):
+        gui.nudge_goal(axes, 1.0 / 30)
+
+    # Stick signs are +1: up tips up (-angle about local y), right rolls positive.
+    angle = sign * 3.0 * (PITCH_RATE if stick == "right_y" else ROLL_RATE)
+    half = 0.5 * angle
+    quat = np.zeros(4)
+    quat[0], quat[1 + axis] = np.cos(half), np.sin(half)
+    expected = start @ quat_to_matrix(quat)
+    np.testing.assert_allclose(quat_to_matrix(np.array(gui.target_gizmo.wxyz)), expected, atol=1e-6)

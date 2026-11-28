@@ -39,11 +39,11 @@ LINEAR_SPEED = 0.10
 PITCH_RATE = 1.0
 ROLL_RATE = 1.5
 
-#: Which way the right stick turns the gripper: +1 or -1. -1 for pitch = stick up tips the
-#: gripper down (like a flight stick); -1 for roll = stick right rolls it negative. Flip one
-#: to +1 if that direction feels backwards.
-PITCH_STICK_SIGN = -1.0
-ROLL_STICK_SIGN = -1.0
+#: Which way the right stick turns the gripper: +1 or -1. +1 for pitch = stick up tips the
+#: gripper up; +1 for roll = stick right rolls it positive. Flip one to -1 if that direction
+#: feels backwards.
+PITCH_STICK_SIGN = 1.0
+ROLL_STICK_SIGN = 1.0
 
 #: Orientation presets, cycled with X: position only; gripper level (pitch 0); full pose.
 PRESETS = ("position", "level", "full")
@@ -110,6 +110,22 @@ def clamp_to_workspace(pos: np.ndarray) -> np.ndarray:
     return np.array([x * scale, y * scale, clamped_z])
 
 
+def stick_turn(axes: dict, dt: float) -> tuple[float, float]:
+    """How far the right stick turns the gripper in one tick, before any limits.
+
+    Args:
+        axes: As for ``integrate``.
+        dt: Tick length, s.
+
+    Returns:
+        ``(dpitch, droll)``, radians.
+    """
+    dpitch = PITCH_STICK_SIGN * PITCH_RATE * apply_deadzone(axes["right_y"]) * dt
+    droll = ROLL_STICK_SIGN * ROLL_RATE * apply_deadzone(axes["right_x"]) * dt
+
+    return dpitch, droll
+
+
 def integrate(sp: Setpoint, axes: dict, dt: float, kin: Kinematics) -> Setpoint:
     """Move the setpoint by one tick of stick input, then limit pitch and roll.
 
@@ -136,8 +152,9 @@ def integrate(sp: Setpoint, axes: dict, dt: float, kin: Kinematics) -> Setpoint:
     pos = sp.pos + velocity * dt
 
     # Orientation, kept within what the wrist can do.
-    pitch = sp.pitch + PITCH_STICK_SIGN * PITCH_RATE * apply_deadzone(axes["right_y"]) * dt
-    roll = sp.roll + ROLL_STICK_SIGN * ROLL_RATE * apply_deadzone(axes["right_x"]) * dt
+    dpitch, droll = stick_turn(axes, dt)
+    pitch = sp.pitch + dpitch
+    roll = sp.roll + droll
     pitch = float(np.clip(pitch, -np.pi / 2, np.pi / 2))
     roll = float(np.clip(roll, kin.q_lo[4], kin.q_hi[4]))
 

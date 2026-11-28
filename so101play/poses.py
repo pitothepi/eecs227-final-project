@@ -124,6 +124,30 @@ def rotation_from_pitch_roll(pos: np.ndarray, pitch: float, roll: float) -> np.n
     return np.column_stack([a, b, c])
 
 
+def turn_rotation(R: np.ndarray, dpitch: float, droll: float) -> np.ndarray:
+    """Turn a gripper rotation about its own axes, with no limits and without dropping yaw.
+
+    Pitch turns about the lateral (y) axis and roll about the approach (x) axis. Positive pitch
+    tips the approach axis up, which is a *negative* right-hand turn about y.
+
+    Args:
+        R: Rotation matrix, shape (3, 3), columns ``[approach, lateral, approach x lateral]``.
+        dpitch: Pitch step, radians.
+        droll: Roll step, radians.
+
+    Returns:
+        The turned rotation matrix, shape (3, 3).
+    """
+    cp, sp = np.cos(-dpitch), np.sin(-dpitch)
+    cr, sr = np.cos(droll), np.sin(droll)
+
+    about_y = np.array([[cp, 0.0, sp], [0.0, 1.0, 0.0], [-sp, 0.0, cp]])
+    about_x = np.array([[1.0, 0.0, 0.0], [0.0, cr, -sr], [0.0, sr, cr]])
+
+    # Multiplying on the right turns about the gripper's axes, not the world's.
+    return R @ about_y @ about_x
+
+
 def matrix_to_wxyz(R: np.ndarray) -> np.ndarray:
     """Convert a rotation matrix to a unit quaternion (the inverse of ``quat_to_matrix``).
 

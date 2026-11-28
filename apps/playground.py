@@ -25,7 +25,7 @@ here parks the arm where it started and turns torque off.
 A gamepad, if one is connected (any brand, Xbox layout), works in both modes:
 
     left stick, triggers   move the target (Target mode) or the path centre (Trajectory mode)
-    right stick            pitch (up = tip down) / roll of the target, or of the path
+    right stick            pitch (up = tip up) / roll of the target, or of the path
     A                      next controller: naive -> tuned -> the --pad-policies
     X                      next orientation preset: position -> level -> full
     LB / RB                speed down / up by 0.1

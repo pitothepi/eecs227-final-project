@@ -30,7 +30,7 @@ import numpy as np
 import viser
 
 from so101ik.arm import CONTROL_HZ
-from so101ik.gamepad import Setpoint, change_speed, integrate, next_preset
+from so101ik.gamepad import Setpoint, change_speed, integrate, next_preset, stick_turn
 from so101ik.kinematics import WEIGHT_CHOICES, Target, quat_to_matrix
 from so101ik.trajectories import DEFAULT_CENTER, DEFAULT_SIZE
 from so101play.meshes import visual_geom_meshes
@@ -39,6 +39,7 @@ from so101play.poses import (
     matrix_to_wxyz,
     pitch_roll_from_rotation,
     rotation_from_pitch_roll,
+    turn_rotation,
 )
 from so101play.session import MAX_ARMS, TRAIL_POINTS, ArmFrame, Session, controller_choices
 from so101play.shapes import (
@@ -463,9 +464,16 @@ class PlaygroundGui:
                 hint="Fraction of max joint speed.",
             )
 
+            self.assist = gui.add_checkbox(
+                "Orientation assist",
+                initial_value=True,
+                hint="Target mode. On: pitch and roll are kept as the target moves, yaw snaps "
+                "out, and the pad has pitch and roll limits. Off: the gizmo is never rewritten.",
+            )
+
         self.mode.on_update(lambda _event: self.set_mode(self.mode.value))
 
-        for widget in (self.w_pitch, self.w_roll, self.speed):
+        for widget in (self.w_pitch, self.w_roll, self.speed, self.assist):
             widget.on_update(lambda _event: self.push_goal())
 
 
@@ -529,7 +537,8 @@ class PlaygroundGui:
 
         Args:
             dragging: True while the mouse is still dragging the target gizmo. The gizmo is
-                then left alone; otherwise it is turned to the orientation really aimed for.
+                then left alone; otherwise, with orientation assist on, it is turned to the
+                orientation really aimed for.
         """
         w_pitch = float(self.w_pitch.value)
         w_roll = float(self.w_roll.value)
@@ -539,12 +548,19 @@ class PlaygroundGui:
             self._push_trajectory(w_pitch, w_roll, speed)
             return
 
-        pos, pitch, roll = self._dragged_pose()
+        if self.assist.value:
+            pos, pitch, roll = self._dragged_pose()
+        else:
+            # Raw: whatever the gizmo says at this position. Forgetting the settled rotation
+            # means that turning assist back on starts from the gizmo as it is then.
+            pos, pitch, roll = self._target_gizmo_pose()
+            self._settled = None
+
         target = Target(pos=pos, pitch=pitch, roll=roll, w_pitch=w_pitch, w_roll=w_roll,
                         speed=speed)
         self.session.set_target(target)
 
-        if not dragging:
+        if self.assist.value and not dragging:
             self._align_gizmo(target)
 
         # Show the orientation the arm will really aim for (hidden when orientation is free).
@@ -832,8 +848,10 @@ class PlaygroundGui:
         """
         if self.mode.value == "Trajectory":
             self._nudge_path(axes, dt)
-        else:
+        elif self.assist.value:
             self._nudge_target(axes, dt)
+        else:
+            self._nudge_target_raw(axes, dt)
 
         self.push_goal()
 
@@ -861,6 +879,23 @@ class PlaygroundGui:
         self.target_gizmo.position = moved.pos
         rotation = rotation_from_pitch_roll(moved.pos, moved.pitch, moved.roll)
         self.target_gizmo.wxyz = matrix_to_wxyz(rotation)
+
+
+    def _nudge_target_raw(self, axes: dict, dt: float) -> None:
+        """``_nudge_target`` with orientation assist off: the sticks move the gizmo's position,
+        and turn its rotation about its own axes only when the right stick asks, with no limits.
+        """
+        pos, pitch, roll = self._target_gizmo_pose()
+        moved = integrate(self._setpoint(pos, pitch, roll), axes, dt, self.session.kin)
+        self.target_gizmo.position = moved.pos
+
+        dpitch, droll = stick_turn(axes, dt)
+
+        if dpitch == 0.0 and droll == 0.0:
+            return
+
+        rotation = quat_to_matrix(np.array(self.target_gizmo.wxyz, dtype=float))
+        self.target_gizmo.wxyz = matrix_to_wxyz(turn_rotation(rotation, dpitch, droll))
 
 
     def _nudge_path(self, axes: dict, dt: float) -> None:

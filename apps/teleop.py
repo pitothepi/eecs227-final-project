@@ -10,7 +10,7 @@ Controls (Xbox layout; stand behind the arm, facing the way it points at shoulde
 
     left stick      move forward/back and left/right
     triggers        right = up, left = down
-    right stick     pitch (up = tip down) and roll (left/right)
+    right stick     pitch (up = tip up) and roll (left/right)
     A               next controller: naive -> tuned -> policy
     X               next orientation preset: position -> level -> full
     LB / RB         speed down / up (steps of 0.1)
