@@ -35,14 +35,25 @@ dev = ["pytest>=8"]
 [tool.uv]
 package = true
 
-# Pull torch from PyTorch's CUDA 13.0 index (Linux ARM64 + NVIDIA): the gradient updates run on
-# the GPU. For a machine without an NVIDIA GPU, switch this to https://download.pytorch.org/whl/cpu.
+# Pull torch from PyTorch's CUDA indexes so the gradient updates run on the GPU:
+#   Linux (the ARM64 + NVIDIA training box): CUDA 13.0.
+#   Windows x86-64 (GTX 1070 Ti, a Pascal GPU): CUDA 12.6. CUDA 13 dropped Pascal, and the
+#   driver there (560) only supports up to CUDA 12.6.
+# For a machine without an NVIDIA GPU, use https://download.pytorch.org/whl/cpu instead.
 [tool.uv.sources]
-torch = { index = "pytorch-cu130" }
+torch = [
+    { index = "pytorch-cu130", marker = "sys_platform == 'linux'" },
+    { index = "pytorch-cu126", marker = "sys_platform == 'win32'" },
+]
 
 [[tool.uv.index]]
 name = "pytorch-cu130"
 url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
 explicit = true
 
 [build-system]

@@ -65,9 +65,12 @@ def test_saved_benchmark_matches_generator():
     saved = load_benchmark(BENCHMARK_PATH)
     fresh = make_benchmark(3, seed=0)
 
+    # Start poses come straight from the random generator: bit-exact on every platform. Target
+    # positions go through forward kinematics (sin/cos), whose last bit differs between Linux
+    # and Windows math libraries (seen: 5.6e-17 m), so those get a tolerance far below 1 nm.
     for ps, pf in zip(saved[:3], fresh):
         np.testing.assert_array_equal(ps.q_start, pf.q_start)
-        np.testing.assert_array_equal(ps.target.pos, pf.target.pos)
+        np.testing.assert_allclose(ps.target.pos, pf.target.pos, rtol=0, atol=1e-12)
 
 
 def test_episode_row_fields():

@@ -1921,6 +1921,25 @@ out-of-distribution):
 
 ## Infrastructure notes
 
+- **2026-11-27: moved to a Windows desktop; training now runs natively on Windows x86-64**
+  (Ryzen 5 2600X, 6 cores / 12 threads, 34 GB RAM, GTX 1070 Ti). Changes needed:
+  - torch from the CUDA 12.6 index on Windows (`pyproject.toml` markers; Linux keeps cu130).
+    CUDA 13 dropped Pascal GPUs, and the driver here (560) only goes up to CUDA 12.6.
+  - Env workers start with `spawn` where there is no `fork` (`batched_vec_env.START_METHOD`).
+    Each worker re-imports everything and loads its own MuJoCo model.
+  - `runs/` is gitignored, so the old checkpoints did not come along: copy them over before
+    any `--resume`.
+  - **First test run crashed: C: was full (0 MB free).** Under spawn every worker imports
+    torch, and on Windows that commits a lot of memory; with a system-managed 2 GB pagefile
+    that could not grow, workers died with `mujoco.FatalError: Could not allocate memory`,
+    plus a misleading "STL file ... is empty". Fixed by freeing disk space. Symptom to
+    recognise: allocation errors at worker start-up although RAM looks free.
+  - Throughput (SB3 `time/fps`, GPU updates, 0.5–1M steps): **10 × 16: 4,740 steps/s**,
+    12 × 16: 4,780, 6 × 32: 3,690. The CPU saturates at ~10 workers, so use
+    `--workers 10` here (the default 16 is for the old 18-thread laptop). About 2.6× slower
+    than the laptop's 12,400: the env physics is CPU-bound, and 12 Zen+ threads are fewer
+    and slower than the laptop's 18.
+
 - **2026-11-25: WSL restarted (2026-11-24 19:35) and wiped `/tmp`, including the session
   scratchpad** with the analysis scripts (`gain_probe.py`, `tb_curve.py`, `practice_count.py`,
   `topup_check.py`) and earlier benchmark CSVs. Runs, checkpoints and this log were safe (all

@@ -19,6 +19,13 @@ import gymnasium as gym
 import numpy as np
 from stable_baselines3.common.vec_env.base_vec_env import VecEnv
 
+#: How worker processes start. "fork" (Linux) copies this process: fast, and the workers share
+#: the already-loaded MuJoCo model. Windows has no fork, so there each worker is a fresh Python
+#: ("spawn") that re-imports everything and loads its own model copy (~100 MB per worker,
+#: a few seconds at startup). The env factory must then be picklable (a class or a
+#: functools.partial of one, as training.py passes).
+START_METHOD = "fork" if "fork" in mp.get_all_start_methods() else "spawn"
+
 
 def _step_one(env: gym.Env, action: np.ndarray) -> tuple:
     """Step one env using SB3's conventions (auto-reset; final obs kept in info)."""
@@ -82,10 +89,11 @@ class BatchedSubprocVecEnv(VecEnv):
 
         # Build one env here first: it reads the spaces, and it loads anything the env caches per
         # process (like sim.shared_model) BEFORE forking, so the workers share that memory
-        # instead of each loading their own copy.
+        # instead of each loading their own copy. It also builds any on-disk cache (the voxel
+        # pose pool) once, here, before the workers want it.
         probe = env_fn()
 
-        context = mp.get_context("fork")  # workers start as copies of this process: fast, light
+        context = mp.get_context(START_METHOD)
         self.remotes, self.processes = [], []
 
         for _ in range(n_workers):
