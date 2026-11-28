@@ -131,5 +131,8 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
   has to predict. Don't compare these two graphs between runs with and without the option.
   Even without it, `explained_variance` overstates the critic (0.84 shown, 0.47 against real
   returns on v22_const), because SB3 scores it against targets built from its own predictions.
+  Over a whole run from scratch the trend flips too (v25/v26 vs v22/v24): without the option
+  `value_loss` *climbs* as the policy improves (0.05 → 0.08–0.09 over 160M), probably because holding
+  longer makes the drop at each unseen switch bigger; with it, it *falls* (0.02 → 0.013).
 - **Early learning** looks like: `ep_rew` up fast, `explained_variance` past 0.5 within ~1M
   steps, `std` barely moving.

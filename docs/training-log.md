@@ -137,6 +137,10 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v22_ent | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | as v22_const + entropy bonus 0.005 | 8192 | 1.0 | 0 |
 | v22_sw | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v22_const + 80M (→ 500M), constant lr 3e-4, reachable, no glides, voxel, **target switch = time limit** | 8192 | 1.0 | 0 |
 | v22_ctl | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v22_const + 80M (→ 500M), as v22_sw without the switch option (control) | 8192 | 1.0 | 0 |
+| v25 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable, no glides, voxel, **target switch = time limit** | 8192 | 1.0 | 0 |
+| v26 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 160M, reachable, no glides, **target switch = time limit** | 8192 | 1.0 | 0.25 |
+| v25_long | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v25 + 320M (→ 480M), constant lr 3e-4 | 8192 | 1.0 | 0 |
+| v26_long | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v26 + 320M (→ 480M), constant lr 3e-4 | 8192 | 1.0 | 0.25 |
 
 ---
 
@@ -1891,14 +1895,84 @@ out-of-distribution):
 
 ## v25 and v26: from-scratch run with same settings as v22_sw and v24 — branch `main`
 
-- **Date:** 2026-11-27 
-- **Goal:** continue to test the review's top finding (`runs/analysis/review-2026-11-26/DESIGN.md`, item 1)
-  since the fine tune looked promising. v24 also seems to badly suffer from servo lag, so 
-  seeing if this fix helps would be useful
+- **Date:** 2026-11-27, ~19:45, launched side by side on the Windows desktop (first runs
+  there; see Infrastructure notes). Two earlier launches were thrown away: the first v25 was
+  missing `--reachable` (v22 had it), and the second pair ran at `--workers 4
+  --envs-per-worker 64`, which turned out slower on this CPU.
+- **Goal:** keep testing the review's top finding (`runs/analysis/review-2026-11-26/DESIGN.md`,
+  item 1), since the v22_sw fine-tune beat its control (+8.6 points nominal, +40.4 with
+  delay). The fine-tune only switched it on at 420M; these runs have it from step 0. They are
+  also the new baselines for the fitted-servo experiment that comes next. v24 seems to suffer
+  badly from servo lag, so it's worth seeing whether the fix helps it.
+- **Changes:**
+  - v25 vs v22: `--switch-as-time-limit`. Otherwise the same as v22 (voxel sampling,
+    reachable, no glides, no behind practice).
+  - v26 vs v24: `--switch-as-time-limit`. Otherwise the same.
+  - Both on the ideal (vendored) servo, the default, like every run before them.
 - **Config:**
   - v25: `apps/train.py --obs multi_w --reward v3_smooth --sde --squash --near --action-mode expo --zero-bias --workers 8 --envs-per-worker 32 --batch-size 8192 --limit-margin 1.0 --reachable --steps 160000000 --no-glides --sampling voxel --switch-as-time-limit --name v25`
   - v26: `apps/train.py --obs multi_w --reward v3_smooth --sde --squash --near --action-mode expo --zero-bias --workers 8 --envs-per-worker 32 --batch-size 8192 --limit-margin 1.0 --reachable --no-glides --behind-practice 0.25 --steps 160000000 --switch-as-time-limit --name v26`
-- TODO: update the rest once usage limit resets
+- **Measurements:** as for v22_sw/v22_ctl: the held-out benchmark (`robust.py`,
+  `heldout_v2.npz`, nominal and 33 ms delay, last 10 checkpoints averaged), against v22 and
+  v24 at 160M.
+- **Results** (both finished 2026-11-28 ~10:16, ~14.5 h side by side, ~3,100 fps each).
+  **Both learn faster than their parents; v26 much faster.** The held-out benchmark hasn't
+  been run yet: the user judged both still improving and asked for continuations straight
+  away (below), so the 160M checkpoints are kept and benchmarked with the continuations.
+  - **Training curves** (20M bins; parent run on the same steps underneath):
+
+    | | `env/success_rate` 0–20 / 40–60 / 140–160M | `eval/held_pct` 40–60 / 140–160M (last) | `ep_rew_mean` 140–160M | `std` at 160M | `value_loss` / `explained_variance` 140–160M |
+    |---|---|---|---|---|---|
+    | v25 | 0.003 / 0.085 / 0.33 | 5 / 38 (46) | −588 | 0.0110 | 0.013 / 0.994 |
+    | v22 | 0.002 / 0.026 / 0.18 | 7 / 52 (48) | −586 | 0.0139 | 0.079 / 0.865 |
+    | v26 | 0.013 / 0.370 / 0.52 | 78 / 83 (80) | +196 | 0.0067 | 0.013 / 0.991 |
+    | v24 | 0.004 / 0.067 / 0.36 | 20 / 77 (80) | −38 | 0.0102 | 0.089 / 0.861 |
+
+    (`value_loss` and `explained_variance` don't compare across the option; see the
+    TensorBoard guide.)
+- **Observations:**
+  - **v26 got to v24's final level in about a third of the steps:** `eval/held_pct` 78 in the
+    40–60M bin, where v24 had 20; v24 reached 77 only at 140–160M. `ep_rew_mean` and
+    `env/success_rate` (comparable across the option: VecMonitor counts whole episodes) are
+    ahead from the start and still ahead at 160M (+196 vs −38; 0.52 vs 0.36).
+  - **v25 vs v22 is mixed:** training success rate nearly double (0.33 vs 0.18) but the same
+    `ep_rew_mean` and a similar 50-problem eval (46 vs 48 last; ±7 by chance). Its last two
+    evals show 6 flips/s (v26: 0), so it may still thrash near some targets. The 500-problem
+    benchmark has to decide this one.
+  - **σ falls faster with the option**, as in v22_sw: v26 is already at 0.0067 at 160M with a
+    constant rate, below the ~0.008 where the `_xl` runs collapsed (those had a decaying
+    rate, so it may not be the same mechanism). Watch `train/std` and `eval/held_pct` in the
+    continuation.
+  - **New TensorBoard pattern:** without the option `value_loss` *climbs* through a run (v22
+    0.05 → 0.08, v24 0.05 → 0.09); with it, it *falls* (v25 0.021 → 0.013). Added to the
+    guide.
+- **Next steps:** continue both for 320M more (v25_long, v26_long, below), then benchmark.
+
+## v25_long and v26_long: v25 and v26 continued for 320M — branch `main`
+
+- **Date:** 2026-11-28, launched side by side on the Windows desktop. Expected ~29 h at
+  ~3,100 fps each.
+- **Goal:** both were still improving at 160M (v25's success rate still rising ~0.025 per 20M,
+  v26's eval flat but `ep_rew_mean` still rising). Give them the length v22 got in total
+  (v22 → v22_long → v22_const reached 420M) so they can be compared with v22_sw at a similar
+  step count, and so the fitted-servo experiment starts from converged baselines.
+- **Changes vs. the parents:** none. Same config (saved in `config.json`: switch as time limit
+  on, ideal servo), constant rate 3e-4, seed 0, 8 × 32 envs. 160M → 480M.
+- **Config:**
+  - `apps/train.py --resume runs/v25 --name v25_long --steps 320000000 --workers 8 --envs-per-worker 32`
+  - `apps/train.py --resume runs/v26 --name v26_long --steps 320000000 --workers 8 --envs-per-worker 32`
+  - Check after launch: the startup line says "switch as time limit True", "actuator ideal",
+    "starting at step 160,006,144".
+- **Measurements:** held-out benchmark (`robust.py`, `heldout_v2.npz`, nominal and 33 ms
+  command delay), last 10 checkpoints averaged, at 160M (the parents), at 320M and at 480M,
+  against v22_sw avg10 (80.8 / 68.6) and v24 at 160M.
+- **Expectations (to be wrong about):**
+  - v26_long holds at least as well as v22_sw by 480M (≥ 80 nominal), with less of a gain
+    from 160M on than v25_long (it's already near its plateau).
+  - v25_long gains more (+10 or so over 160M) and its flips/s comes down.
+  - σ keeps shrinking; if `eval/held_pct` drops while σ falls below ~0.005, that's the `_xl`
+    collapse again, at a constant rate this time.
+- **Results:** TODO.
 
 
 ## Candidate ideas (not scheduled)
@@ -1979,6 +2053,24 @@ out-of-distribution):
 ---
 
 ## Infrastructure notes
+
+- **Worker counts on the Windows desktop (2026-11-27).** With two runs side by side, `8 × 32`
+  per run (16 workers plus 2 main processes on 12 threads, oversubscribed) beat `4 × 64` per
+  run (fits the threads) by ~10%: ~2,650 vs ~2,400 fps per run at 2M steps. The hyperthreads
+  help MuJoCo more than the oversubscription hurts. Both are 256 envs, so the PPO update is
+  the same. GPU updates stay on (GTX 1070 Ti at ~2% use; the CPU is the bottleneck). Settles
+  near ~3,100 fps per run, against ~7,800 for one run on the old machine.
+  - `time/fps` is a running average since the start of the run (startup and evals included),
+    so it climbs for the first ~10M steps. Compare runs only at the same step.
+- **TensorBoard on Windows takes minutes to show new runs (2026-11-27).** After a restart,
+  `--logdir runs` reads all ~42 event files (~390 MB) before it lists a new run. For a
+  running comparison, start a second instance on just the relevant runs:
+  `tensorboard --port 6007 --logdir_spec v25:runs/v25,v26:runs/v26,...`.
+- **Two tests fail on native Windows (2026-11-27), neither from the code under test.**
+  `test_playground_starts_and_stops_with_no_pad_and_no_arm` sends SIGINT (unsupported on
+  Windows: `ValueError: Unsupported signal: 2`), and
+  `test_run_loop_does_not_burst_after_stall` is a timing test that fails while training runs
+  take every core.
 
 - **2026-11-27: moved to a Windows desktop; training now runs natively on Windows x86-64**
   (Ryzen 5 2600X, 6 cores / 12 threads, 34 GB RAM, GTX 1070 Ti). Changes needed:
