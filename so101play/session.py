@@ -260,6 +260,7 @@ class Rig:
         q: The last measured joint angles, shape (5,), radians (what the drawing, trail and
             readout use, so the real arm is read once per tick).
         q_cmd: Commanded joint angles, shape (5,), radians.
+        gripper: The last measured gripper jaw angle, radians (for the drawing).
         controller_name: Dropdown name of the current controller.
         controller: The current controller.
         trail: Recent gripper positions, each shape (3,), metres.
@@ -292,6 +293,7 @@ class Rig:
 
         # The real arm stays exactly where it is: the first command is the measured pose.
         self.q = self.arm.read_q()
+        self.gripper = self.arm.read_gripper()
         self.q_cmd = self.q.copy()
         self._clear_history()
 
@@ -320,6 +322,7 @@ class Rig:
 
         self.arm.reset(REST_Q)
         self.q = self.arm.read_q()
+        self.gripper = self.arm.read_gripper()
         self.q_cmd = REST_Q.copy()
         self.controller.reset()
         self._clear_history()
@@ -349,6 +352,7 @@ class Rig:
         # free and shows where the arm got to. On the real arm, reuse this tick's reading:
         # each read is a serial round trip, and one per tick is the budget.
         self.q = q if self.real else self.arm.read_q()
+        self.gripper = self.arm.read_gripper()
 
         # Bookkeeping for the readout and the trail.
         self.record_step(dq)
@@ -403,7 +407,7 @@ class Rig:
         Returns:
             The ArmFrame.
         """
-        positions, wxyzs = geom_poses(self.q, geom_ids)
+        positions, wxyzs = geom_poses(self.q, geom_ids, gripper=self.gripper)
         trail = np.array(self.trail).reshape(-1, 3)
 
         return ArmFrame(self.slot, positions, wxyzs, trail)
@@ -422,6 +426,8 @@ class Session:
         target_fn: The target stream, a function of t.
         target: The target used on the last tick (or the starting hold target).
         paused: When True, tick() does nothing. A real-arm session starts paused.
+        gripper_open: Whether the last toggle asked for open grippers. False until the first
+            toggle (the arms then still hold their starting gripper position).
     """
 
     def __init__(self, policies_dir: Path, controller: str = "tuned", real_arm: Arm | None = None):
@@ -442,6 +448,7 @@ class Session:
         # The real arm starts paused: resuming is the user's go-ahead to move.
         self.paused = self.real
         self.t = 0.0
+        self.gripper_open = False
 
         # Only one add_rig at a time, so the slot it picks stays free while the policy loads.
         self._add_lock = threading.Lock()
@@ -486,6 +493,9 @@ class Session:
             rig = Rig(slot, choice, self.policies_dir)
 
             with self.lock:
+                if self.gripper_open:
+                    rig.arm.set_gripper(True)
+
                 self.rigs.append(rig)
                 self.rigs.sort(key=lambda each: each.slot)
 
@@ -605,6 +615,21 @@ class Session:
             self._tick_times.clear()  # the tick-rate readout restarts after a pause
 
 
+    def toggle_gripper(self) -> None:
+        """Open every arm's gripper, or close it if the last toggle opened it.
+
+        Ignored while paused, so no motion is left waiting for the resume.
+        """
+        with self.lock:
+            if self.paused:
+                return
+
+            self.gripper_open = not self.gripper_open
+
+            for rig in self.rigs:
+                rig.arm.set_gripper(self.gripper_open)
+
+
     def reset_to_rest(self) -> None:
         """Every arm back to rest (see ``Rig.reset_to_rest``), and the clock back to 0.
 
@@ -616,6 +641,7 @@ class Session:
 
         with self.lock:
             self.t = 0.0
+            self.gripper_open = False  # the sim's reset puts the jaw back at 0
 
             for rig in self.rigs:
                 rig.reset_to_rest()
@@ -696,7 +722,7 @@ def run_realtime(session: Session, stop: threading.Event, on_tick=None, before_t
         on_tick: Optional callback with no arguments, called after every loop iteration (also
             while paused), e.g. to redraw the scene.
         before_tick: Optional callback with no arguments, called before every loop iteration
-            (also while paused, so a pad's B can resume), e.g. to read the gamepad.
+            (also while paused, so a pad's Start can resume), e.g. to read the gamepad.
     """
     period = 1.0 / CONTROL_HZ
     next_time = time.perf_counter()

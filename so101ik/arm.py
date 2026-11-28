@@ -27,11 +27,15 @@ import numpy as np
 CONTROL_HZ = 30
 
 #: LeRobot's names for the five arm joints, in our joint order (kinematics.JOINT_NAMES), and
-#: their servo ids. The gripper (id 6) is held where it is.
+#: their servo ids. The gripper (id 6) stays put until set_gripper().
 LEROBOT_JOINT_NAMES = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll"]
 JOINT_IDS = [1, 2, 3, 4, 5]
 GRIPPER_ID = 6
 ALL_IDS = JOINT_IDS + [GRIPPER_ID]
+
+#: The gripper jaw's (closed, open) angles in the sim, radians: the joint limits in the robot
+#: XML. The real gripper's calibrated tick range is mapped onto the same two ends.
+GRIPPER_RANGE = (-0.17453, 1.74533)
 
 #: Ticks per radian. LeRobot's "degrees" mode divides by 4095 (the largest tick value), not
 #: 4096; we match it so our angles agree with LeRobot's.
@@ -93,6 +97,16 @@ class Arm(Protocol):
         ...
 
 
+    def set_gripper(self, is_open: bool) -> None:
+        """Ask for the gripper fully open (True) or closed. Sent with the next write_q_cmd."""
+        ...
+
+
+    def read_gripper(self) -> float:
+        """Gripper jaw angle as of the last reading, radians, sim convention (GRIPPER_RANGE)."""
+        ...
+
+
     def close(self) -> None:
         """Release resources (viewer window, serial port). Safe to call more than once."""
         ...
@@ -105,14 +119,18 @@ class Calibration:
     Attributes:
         range_min: Lowest allowed position per joint, shape (5,), ticks.
         range_max: Highest allowed position per joint, shape (5,), ticks.
+        gripper_min: The gripper's closed position, ticks.
+        gripper_max: The gripper's open position, ticks.
     """
 
     range_min: np.ndarray
     range_max: np.ndarray
+    gripper_min: int
+    gripper_max: int
 
 
 def load_calibration(path: Path) -> Calibration:
-    """Read LeRobot's calibration JSON for the five arm joints.
+    """Read LeRobot's calibration JSON for the five arm joints and the gripper.
 
     Args:
         path: The calibration file (one entry per servo: id, drive_mode, homing_offset,
@@ -120,7 +138,7 @@ def load_calibration(path: Path) -> Calibration:
             positions arrive calibrated; we only need the ranges.
 
     Returns:
-        The tick ranges, in our joint order.
+        The tick ranges: the arm's in our joint order, then the gripper's.
 
     Raises:
         ValueError: If a servo id differs from JOINT_IDS, or a drive_mode isn't 0 (inverted
@@ -137,7 +155,14 @@ def load_calibration(path: Path) -> Calibration:
     range_min = np.array([data[name]["range_min"] for name in LEROBOT_JOINT_NAMES])
     range_max = np.array([data[name]["range_max"] for name in LEROBOT_JOINT_NAMES])
 
-    return Calibration(range_min=range_min, range_max=range_max)
+    gripper = data["gripper"]
+
+    return Calibration(
+        range_min=range_min,
+        range_max=range_max,
+        gripper_min=gripper["range_min"],
+        gripper_max=gripper["range_max"],
+    )
 
 
 def load_mapping(path: Path) -> dict:
@@ -377,6 +402,27 @@ class RealArm(Arm):
         self._bus.write_positions(raw)
 
         self._last_q_cmd = np.array(q_cmd, dtype=float)
+
+
+    def set_gripper(self, is_open: bool) -> None:
+        """Ask for the gripper fully open or closed (the ends of its calibrated range).
+
+        Nothing is sent until the next write_q_cmd. Closing on an object leaves the servo
+        pushing against it: don't leave it clamped for long.
+
+        Args:
+            is_open: True for open, False for closed.
+        """
+        self._gripper_raw = self.cal.gripper_max if is_open else self.cal.gripper_min
+
+
+    def read_gripper(self) -> float:
+        """Jaw angle from the last reading (no extra serial read), radians, sim convention."""
+        raw = (self._last_raw or self._read_raw())[GRIPPER_ID]
+        fraction = (raw - self.cal.gripper_min) / (self.cal.gripper_max - self.cal.gripper_min)
+        closed, opened = GRIPPER_RANGE
+
+        return closed + fraction * (opened - closed)
 
 
     def enable(self) -> None:

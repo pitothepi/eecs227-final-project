@@ -605,3 +605,44 @@ def test_real_session_reports_read_failures(tiny_policy_dir, real_arm):
     """The status carries the real arm's read-failure count; a sim session reports None."""
     assert Session(tiny_policy_dir, real_arm=real_arm).status().read_failures == 0
     assert Session(tiny_policy_dir).status().read_failures is None
+
+
+def test_toggle_gripper_alternates_on_every_arm(tiny_policy_dir):
+    """The first toggle opens, the next closes; every arm follows, including one added later."""
+    session = Session(tiny_policy_dir)
+
+    session.toggle_gripper()
+    session.add_rig("tuned")
+    for _ in range(30):
+        session.tick()
+    assert session.gripper_open
+    assert all(rig.gripper > 1.5 for rig in session.rigs)
+
+    session.toggle_gripper()
+    for _ in range(30):
+        session.tick()
+    assert not session.gripper_open
+    assert all(rig.gripper < 0.0 for rig in session.rigs)
+
+
+def test_toggle_gripper_is_ignored_while_paused(tiny_policy_dir, real_arm):
+    """Paused (as a real session starts), a toggle is dropped: nothing moves on resume."""
+    session = Session(tiny_policy_dir, real_arm=real_arm)
+    start = real_arm._bus.positions[6]
+
+    session.toggle_gripper()
+    session.set_paused(False)
+    session.tick()
+
+    assert not session.gripper_open
+    assert real_arm._bus.position_writes[-1][6] == start
+
+
+def test_reset_to_rest_closes_the_gripper_state(tiny_policy_dir):
+    """After "reset to rest" the session's gripper counts as closed, so the next toggle opens."""
+    session = Session(tiny_policy_dir)
+    session.toggle_gripper()
+
+    session.reset_to_rest()
+
+    assert not session.gripper_open

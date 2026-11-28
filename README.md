@@ -69,7 +69,7 @@ uv run pytest tests/test_playground_pad.py -k open_pad
 uv run python apps/playground.py --arm real --serial COM5
 ```
 
-Open http://localhost:8080. The arm starts **paused**, holding still: press Resume (or B on
+Open http://localhost:8080. The arm starts **paused**, holding still: press Resume (or Start on
 the pad) to let it move. One arm only, no "Reset to rest", speed starts at 0.3. Targets are **not**
 limited to a workspace (only joint limits apply), so a goal below the table or inside the base
 will drive the arm into it. Ctrl-C in the terminal parks the arm where it started and
@@ -83,7 +83,8 @@ turns torque off.
 | X | next preset: position → level → full | same |
 | LB / RB | speed −/+ 0.1 | same |
 | Y | switch to Trajectory | switch to Target |
-| B | pause / resume | same |
+| B | open / close the gripper (also a panel button; ignored while paused) | same |
+| Start | pause / resume | same |
 
 The headless fallback (no browser) is still there: `uv run python apps/teleop.py --arm real
 --port COM5` (B parks and exits). `--viewer` on `trace.py` / `teleop.py` needs MuJoCo, so it is

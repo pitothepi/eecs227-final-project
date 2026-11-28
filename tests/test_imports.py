@@ -65,6 +65,7 @@ def test_playground_real_session_needs_no_mujoco():
         "    read_failures = 0\n"
         "    def read_q(self): return HOME_Q.copy()\n"
         "    def write_q_cmd(self, q_cmd): pass\n"
+        "    def read_gripper(self): return 0.0\n"
         "Session(Path('policies'), real_arm=StubArm()).tick()\n"
         "print('ok')\n"
     )
@@ -86,6 +87,7 @@ def test_playground_gui_real_mode_needs_no_mujoco():
         "    read_failures = 0\n"
         "    def read_q(self): return HOME_Q.copy()\n"
         "    def write_q_cmd(self, q_cmd): pass\n"
+        "    def read_gripper(self): return 0.0\n"
         "session = Session(Path('policies'), real_arm=StubArm())\n"
         "gui = PlaygroundGui(session, host='127.0.0.1', port=0)\n"
         "session.set_paused(False)\n"

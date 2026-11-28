@@ -10,7 +10,7 @@ import json
 import numpy as np
 import pytest
 
-from so101ik.arm import (ADDR_TORQUE_ENABLE, GRIPPER_ID, JOINT_IDS, RealArm, load_calibration,
+from so101ik.arm import (ADDR_TORQUE_ENABLE, GRIPPER_ID, GRIPPER_RANGE, JOINT_IDS, RealArm, load_calibration,
                          rad_to_ticks, ticks_to_rad)
 
 #: The user's LeRobot calibration (2026-11), so the ranges are realistic.
@@ -224,3 +224,33 @@ def test_run_loop_drives_the_real_arm_toward_a_target(tmp_path):
     assert np.linalg.norm(rows[-1]["err"][:3]) < 0.1 * start_error
     torque_offs = [w for w in bus.byte_writes if w[1] == ADDR_TORQUE_ENABLE and w[2] == 0]
     assert {w[0] for w in torque_offs} >= set(JOINT_IDS + [GRIPPER_ID])
+
+
+def test_gripper_commands_the_ends_of_the_calibrated_range(tmp_path):
+    """The gripper holds its start position until set_gripper; then open / closed send the
+    calibrated max / min ticks with the next command."""
+    bus = FakeBus(mid_positions())
+    arm = make_arm(tmp_path, bus)
+    arm.enable()
+    start = bus.positions[6]
+    q = arm.read_q()
+
+    arm.write_q_cmd(q)
+    assert bus.position_writes[-1][6] == start
+
+    for is_open, ticks in ((True, 3046), (False, 1511)):
+        arm.set_gripper(is_open)
+        arm.write_q_cmd(q)
+        assert bus.position_writes[-1][6] == ticks
+
+
+def test_read_gripper_maps_ticks_to_the_sim_jaw_angle(tmp_path):
+    """The calibrated min / max ticks read back as the sim's closed / open jaw angles."""
+    bus = FakeBus(mid_positions())
+    arm = make_arm(tmp_path, bus)
+    low, high = GRIPPER_RANGE
+
+    for ticks, angle in ((1511, low), (3046, high)):
+        bus.positions[6] = ticks
+        arm.read_q()
+        assert arm.read_gripper() == pytest.approx(angle)

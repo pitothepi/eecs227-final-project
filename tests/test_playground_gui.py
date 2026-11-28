@@ -475,3 +475,27 @@ def test_nudge_in_trajectory_mode_moves_the_path_centre(gui):
 
     np.testing.assert_allclose(gui.plane_gizmo.position, [0.35, 0.0, 0.20], atol=1e-6)
     np.testing.assert_array_equal(gui.target_gizmo.position, target_before)
+
+
+def test_gripper_button_toggles_and_relabels(gui):
+    """toggle_gripper flips the session's gripper and the button names the next action."""
+    assert gui.gripper.label == "Open gripper"
+
+    gui.toggle_gripper()
+    assert gui.session.gripper_open and gui.gripper.label == "Close gripper"
+
+    gui.reset_to_rest()
+    assert not gui.session.gripper_open and gui.gripper.label == "Open gripper"
+
+
+def test_frame_draws_the_jaw_where_it_is(gui):
+    """With the gripper open, the moving jaw is drawn in a different pose from closed."""
+    geom_ids = gui._geom_ids
+    closed = gui.session.frame(geom_ids).arms[0].geom_wxyzs.copy()
+
+    gui.toggle_gripper()
+    for _ in range(30):
+        gui.session.tick()
+    opened = gui.session.frame(geom_ids).arms[0].geom_wxyzs
+
+    assert not np.allclose(opened, closed, atol=0.1)

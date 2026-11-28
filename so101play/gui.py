@@ -351,7 +351,7 @@ class PlaygroundGui:
 
 
     def _build_controller_panel(self) -> None:
-        """Arm 1's box (dropdown, rescan, Add arm) and its view; the pause and reset buttons."""
+        """Arm 1's box (dropdown, rescan, Add arm) and its view; the pause, gripper and reset buttons."""
         gui = self.server.gui
 
         with gui.add_folder("Controller", order=arm_box_order(0)):
@@ -373,6 +373,7 @@ class PlaygroundGui:
 
         with gui.add_folder("Simulation"):
             self.pause = gui.add_button("Resume" if self.session.paused else "Pause")
+            self.gripper = gui.add_button("Open gripper", hint="Ignored while paused.")
             self.reset = gui.add_button(
                 "Reset to rest",
                 hint="Teleport every arm back to rest. The goal stays.",
@@ -387,7 +388,8 @@ class PlaygroundGui:
         self.rescan.on_click(lambda _event: self.rescan_policies())
         self.add_arm_button.on_click(lambda _event: self.add_arm())
         self.pause.on_click(lambda _event: self.toggle_pause())
-        self.reset.on_click(lambda _event: self.session.reset_to_rest())
+        self.gripper.on_click(lambda _event: self.toggle_gripper())
+        self.reset.on_click(lambda _event: self.reset_to_rest())
 
 
     def _build_arm_box(
@@ -676,6 +678,23 @@ class PlaygroundGui:
         paused = not self.session.paused
         self.session.set_paused(paused)
         self.pause.label = "Resume" if paused else "Pause"
+
+
+    def toggle_gripper(self) -> None:
+        """Open or close the gripper (ignored while paused), and relabel the button to match."""
+        self.session.toggle_gripper()
+        self._label_gripper()
+
+
+    def reset_to_rest(self) -> None:
+        """Teleport every arm back to rest, which also closes the gripper."""
+        self.session.reset_to_rest()
+        self._label_gripper()
+
+
+    def _label_gripper(self) -> None:
+        """Name the gripper button after what the next press will do."""
+        self.gripper.label = "Close gripper" if self.session.gripper_open else "Open gripper"
 
 
     def set_keep_level(self) -> None:

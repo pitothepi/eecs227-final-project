@@ -3,6 +3,7 @@
 import threading
 
 import numpy as np
+import pytest
 
 from so101ik.arm import CONTROL_HZ
 from so101ik.sim import KEY_RIGHT, KEY_SPACE, SimArm
@@ -103,3 +104,22 @@ def test_arms_share_one_model_but_not_state():
     a.write_q_cmd(np.full(5, -0.2))
 
     np.testing.assert_allclose(b.read_q(), np.full(5, 0.3))  # b is unaffected by a
+
+
+def test_gripper_opens_and_closes():
+    """set_gripper moves the jaw to the XML joint's upper limit (open) or lower limit (closed)
+    over the following ticks; reset puts it back at 0."""
+    arm = SimArm()
+    low, high = arm.model.joint("gripper").range
+    q_cmd = arm.read_q()
+
+    for is_open, expected in ((True, high), (False, low)):
+        arm.set_gripper(is_open)
+        for _ in range(60):
+            arm.write_q_cmd(q_cmd)
+        assert arm.read_gripper() == pytest.approx(expected, abs=0.05)
+
+    arm.set_gripper(True)
+    arm.reset(q_cmd)
+    arm.write_q_cmd(q_cmd)
+    assert arm.read_gripper() == pytest.approx(0.0, abs=0.05)

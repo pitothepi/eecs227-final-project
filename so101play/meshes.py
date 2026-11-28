@@ -35,8 +35,8 @@ VISIBLE_GROUPS = (0, 1, 2)
 #: Sphere smoothness (icosphere subdivisions). Higher = rounder, more triangles to send.
 SPHERE_SUBDIVISIONS = 2
 
-#: Angle the gripper (jaw) joint is drawn at, radians. The sim holds it at 0, and the real
-#: gripper is held fixed too, so the picture shows it there.
+#: Angle the gripper (jaw) joint is drawn at, radians, when the caller doesn't give one
+#: (the session passes each arm's measured angle).
 GRIPPER_DRAW_ANGLE = 0.0
 
 #: MuJoCo's colour for a geom with neither a material nor its own rgba.

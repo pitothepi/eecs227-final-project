@@ -229,6 +229,7 @@ class Gamepad:
             "y": pygame.CONTROLLER_BUTTON_Y,
             "lb": pygame.CONTROLLER_BUTTON_LEFTSHOULDER,
             "rb": pygame.CONTROLLER_BUTTON_RIGHTSHOULDER,
+            "start": pygame.CONTROLLER_BUTTON_START,
         }
 
 

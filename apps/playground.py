@@ -15,7 +15,7 @@ its own controller, chasing the same goal, drawn on top of the first in a colour
 side-by-side comparison.
 
 On the real arm (``--arm real``): torque comes on holding the current pose and the session
-starts **paused**: press Resume (or B on the pad) to let it move. There is one arm, no "Reset
+starts **paused**: press Resume (or Start on the pad) to let it move. There is one arm, no "Reset
 to rest", and the speed starts at 0.3. Targets are NOT limited to a workspace: a goal below the
 table or inside the base will be chased until the joint limits or the hardware stop it. Ctrl-C
 here parks the arm where it started and turns torque off.
@@ -28,7 +28,8 @@ A gamepad, if one is connected (any brand, Xbox layout), works in both modes:
     X                      next orientation preset: position -> level -> full
     LB / RB                speed down / up by 0.1
     Y                      switch Target <-> Trajectory mode
-    B                      pause / resume
+    B                      open / close the gripper (also a button in the panel)
+    Start                  pause / resume
 
 Ctrl-C here stops it.
 
@@ -176,7 +177,7 @@ def run_playground(args: argparse.Namespace, choices: list[str], arm: RealArm | 
     print(f"playground running: open http://localhost:{gui.port} (Ctrl-C to stop)")
 
     if arm is not None:
-        print("the real arm is holding still: press Resume (or B on the pad) to let it move")
+        print("the real arm is holding still: press Resume (or Start on the pad) to let it move")
 
     # The session ticks in a background thread; the main thread just waits for Ctrl-C.
     stop = threading.Event()

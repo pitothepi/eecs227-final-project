@@ -13,7 +13,8 @@ Controls (Xbox layout; stand behind the arm, facing the way it points at shoulde
     X                      next orientation preset: position -> level -> full
     LB / RB                speed down / up by 0.1
     Y                      switch Target <-> Trajectory mode
-    B                      pause / resume (on the real arm: resume is the go-ahead to move)
+    B                      open / close the gripper (ignored while paused)
+    Start                  pause / resume (on the real arm: resume is the go-ahead to move)
 
 ``PadDriver.tick`` runs in the session thread, before every session tick (``run_realtime``'s
 ``before_tick``), and the pad is opened in that same thread: SDL reads controller events in the
@@ -118,6 +119,8 @@ class PadDriver:
         if "y" in pressed:
             gui.toggle_mode()
         if "b" in pressed:
+            gui.toggle_gripper()
+        if "start" in pressed:
             gui.toggle_pause()
 
         # Only touch the goal when the sticks ask for it, so a mouse drag is never overwritten.

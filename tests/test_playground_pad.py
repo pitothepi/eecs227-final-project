@@ -23,7 +23,7 @@ REST = {"left_x": 0.0, "left_y": 0.0, "right_x": 0.0, "right_y": 0.0,
 FORWARD = {**REST, "left_y": 1.0}
 
 #: Every button up.
-NO_BUTTONS = {name: False for name in ("a", "b", "x", "y", "lb", "rb")}
+NO_BUTTONS = {name: False for name in ("a", "b", "x", "y", "lb", "rb", "start")}
 
 #: The A list the tests cycle through (tiny_policy_dir holds a.npz and b.npz).
 CYCLE = ["naive", "tuned", "a.npz"]
@@ -97,8 +97,9 @@ def test_pad_cycle_keeps_only_policies_that_exist():
 
 
 def test_buttons_reach_the_gui(gui):
-    """A, X, RB, Y, B, one press each: controller, preset, speed, mode and pause all change once."""
-    polls = [(REST, press(name)) for name in ("a", "x", "rb", "y", "b")]
+    """A, X, RB, Y, B, Start, one press each: controller, preset, speed, mode, gripper and pause
+    all change once."""
+    polls = [(REST, press(name)) for name in ("a", "x", "rb", "y", "b", "start")]
 
     drive(gui, polls)
 
@@ -106,6 +107,7 @@ def test_buttons_reach_the_gui(gui):
     assert gui.preset == "level"
     assert gui.speed.value == pytest.approx(0.6)
     assert gui.mode.value == "Trajectory"
+    assert gui.session.gripper_open
     assert gui.session.paused
 
 

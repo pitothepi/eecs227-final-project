@@ -17,7 +17,7 @@ import mujoco
 import numpy as np
 
 from so101ik import SCENE_XML
-from so101ik.arm import CONTROL_HZ, Arm
+from so101ik.arm import CONTROL_HZ, GRIPPER_RANGE, Arm
 from so101ik.kinematics import HOME_Q, SITE_NAME, Kinematics, Target
 
 #: Physics steps per control tick. More = more accurate contacts, slower simulation.
@@ -107,6 +107,7 @@ class SimArm(Arm):
 
         self.data.ctrl[:] = 0.0
         self.data.ctrl[:5] = q
+        self._gripper_ctrl = 0.0
 
         mujoco.mj_forward(self.model, self.data)
         self._sync_viewer()
@@ -121,13 +122,29 @@ class SimArm(Arm):
         """Command joint positions and advance the simulation by one control tick.
 
         Args:
-            q_cmd: Commanded joint angles, shape (5,), radians. The gripper is held at 0.
+            q_cmd: Commanded joint angles, shape (5,), radians. The gripper is commanded to
+                0, or to whatever set_gripper last asked for.
         """
         self._wait_while_paused()
         self.data.ctrl[:5] = q_cmd
-        self.data.ctrl[5] = 0.0
+        self.data.ctrl[5] = self._gripper_ctrl
         mujoco.mj_step(self.model, self.data, nstep=SUBSTEPS)
         self._sync_viewer()
+
+
+    def set_gripper(self, is_open: bool) -> None:
+        """Ask for the gripper fully open or closed, from the next write_q_cmd.
+
+        Args:
+            is_open: True for open, False for closed.
+        """
+        closed, opened = GRIPPER_RANGE
+        self._gripper_ctrl = opened if is_open else closed
+
+
+    def read_gripper(self) -> float:
+        """Measured gripper jaw angle, radians."""
+        return float(self.data.qpos[5])
 
 
     def handle_key(self, keycode: int) -> None:
