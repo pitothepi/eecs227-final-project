@@ -115,12 +115,14 @@ def run_plan(arm: Arm, commands: np.ndarray, hz: float = CONTROL_HZ) -> dict[str
         hz: Ticks per second (a sim always steps 1 / CONTROL_HZ per write, so keep the default).
 
     Returns:
-        Arrays, one row per tick: ``q`` (n, 5) radians; ``t_read`` (n,) s, the middle of the
-        serial read; ``t_write`` (n,) s, when the write returned; ``read_ms`` (n,) the read time.
+        Arrays, one row per tick: ``q`` (n, 5) radians; ``q_cmd`` (n, 5) radians, the commands
+        (a copy); ``t_read`` (n,) s, the middle of the serial read; ``t_write`` (n,) s, when
+        the write returned; ``read_ms`` (n,) the read time.
     """
     n = len(commands)
     log = {
         "q": np.zeros((n, 5)),
+        "q_cmd": np.array(commands, dtype=float),
         "t_read": np.zeros(n),
         "t_write": np.zeros(n),
         "read_ms": np.zeros(n),
@@ -149,8 +151,9 @@ def run_plan(arm: Arm, commands: np.ndarray, hz: float = CONTROL_HZ) -> dict[str
 def step_metrics(log: dict[str, np.ndarray], event: StepEvent, hz: float = CONTROL_HZ) -> dict:
     """Numbers for one jump: progress after 1-3 ticks, crossing times, overshoot, steady error.
 
-    "Progress" is the fraction of the jump covered: 0 = still at the reading taken just before
-    the command, 1 = arrived.
+    "Progress" is the fraction of the way covered from the reading taken just before the
+    command to the new command: 0 = not moved yet, 1 = arrived. (Measured against the distance
+    actually left, because a joint often sits a little off its previous command.)
 
     Args:
         log: Output of run_plan.
@@ -160,16 +163,20 @@ def step_metrics(log: dict[str, np.ndarray], event: StepEvent, hz: float = CONTR
     Returns:
         Dict: ``after_<n>`` progress n ticks (n / CONTROL_HZ s) after the command, for n in
         TICKS_AFTER; ``t<pct>_ms`` time to that fraction of the step, ms, from the write, for
-        CROSSINGS (NaN if never reached); ``overshoot_pct``; ``steady_err_pct``
-        (100 x (1 - progress) over the hold's last STEADY_WINDOW_S).
+        CROSSINGS (NaN if never reached); ``overshoot_pct``; ``steady_gap_mrad``, how far
+        short of the command the joint rests over the hold's last STEADY_WINDOW_S, milliradians
+        (negative = past it).
     """
     first = event.tick + 1
     last = event.tick + event.hold_ticks + 1  # the reading just before the next jump included
     q0 = log["q"][event.tick, event.joint]
+    goal = log["q_cmd"][event.tick, event.joint]
+    direction = np.sign(event.step)
 
     # Time since the command, and progress, for every reading during the hold.
     elapsed = log["t_read"][first:last] - log["t_write"][event.tick]
-    progress = (log["q"][first:last, event.joint] - q0) / event.step
+    q_hold = log["q"][first:last, event.joint]
+    progress = (q_hold - q0) / (goal - q0)
 
     metrics = {}
     for n in TICKS_AFTER:
@@ -177,9 +184,9 @@ def step_metrics(log: dict[str, np.ndarray], event: StepEvent, hz: float = CONTR
     for fraction in CROSSINGS:
         metrics[f"t{round(100 * fraction)}_ms"] = 1000 * crossing_time(elapsed, progress, fraction)
 
-    steady = progress[elapsed >= elapsed[-1] - STEADY_WINDOW_S]
+    steady = q_hold[elapsed >= elapsed[-1] - STEADY_WINDOW_S]
     metrics["overshoot_pct"] = 100 * max(0.0, float(progress.max()) - 1.0)
-    metrics["steady_err_pct"] = 100 * (1.0 - float(steady.mean()))
+    metrics["steady_gap_mrad"] = 1000 * direction * (goal - float(steady.mean()))
 
     return metrics
 
