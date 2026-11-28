@@ -63,7 +63,7 @@ gamepad if one is connected. Release the adapter from WSL first (`usbipd detach 
 so it shows up as a COM port (Device Manager → Ports).
 
 ```powershell
-uv sync --extra viewer      # the runtime + viser; no MuJoCo or torch
+uv sync                     # the runtime, viser and matplotlib; no MuJoCo or torch
 uv run pytest tests/test_imports.py tests/test_real_arm.py tests/test_teleop.py -k "not teleop_loop and not run_loop"
 uv run pytest tests/test_playground_pad.py -k open_pad
 uv run python apps/playground.py --arm real --serial COM5

@@ -13,6 +13,8 @@ dependencies = [
     "viser==1.1.1",
     "matplotlib",
 ]
+
+[project.optional-dependencies]
 # Simulation + training. Linux/WSL2 only (MuJoCo has no Windows-on-ARM wheel).
 sim = [
     "mujoco>=3.3",
