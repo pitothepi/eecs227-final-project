@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from so101ik.arm import CONTROL_HZ, JOINT_IDS, RealArm, rad_to_ticks
-from so101ik.kinematics import HOME_Q, Target
+from so101ik.kinematics import HOME_Q, Target, quat_to_matrix
 from so101play.gui import (
     ADDED_ARM_OPACITY,
     ARM_TINTS,
@@ -499,3 +499,57 @@ def test_frame_draws_the_jaw_where_it_is(gui):
     opened = gui.session.frame(geom_ids).arms[0].geom_wxyzs
 
     assert not np.allclose(opened, closed, atol=0.1)
+
+
+#: Two target positions 90 degrees apart around the base, metres, and a gizmo pose in front.
+FRONT = np.array([0.25, 0.0, 0.15])
+SIDE = np.array([0.04, 0.22, 0.15])
+
+
+def place_gizmo(gui, pitch: float, roll: float) -> None:
+    """Put the target gizmo at FRONT with this pitch and roll, as a finished drag would."""
+    gui.target_gizmo.wxyz = matrix_to_wxyz(rotation_from_pitch_roll(FRONT, pitch, roll))
+    gui.target_gizmo.position = FRONT
+    gui.push_goal()
+
+
+def assert_gizmo_aligned(gui, pos: np.ndarray, pitch: float, roll: float) -> None:
+    """The gizmo's rotation is the one for this pitch and roll at pos (no leftover yaw)."""
+    expected = matrix_to_wxyz(rotation_from_pitch_roll(pos, pitch, roll))
+    assert abs(np.dot(gui.target_gizmo.wxyz, expected)) == pytest.approx(1.0, abs=1e-9)
+
+
+def test_dragging_the_gizmo_around_the_base_keeps_pitch_and_roll(gui):
+    """Translating keeps pitch and roll; the gizmo is turned to the new heading only on release."""
+    place_gizmo(gui, -0.5, 0.2)
+    at_start = np.array(gui.target_gizmo.wxyz)
+
+    # Mid-drag: the browser keeps sending the orientation the drag started with.
+    for pos in (0.5 * (FRONT + SIDE), SIDE):
+        gui.target_gizmo.wxyz = at_start
+        gui.target_gizmo.position = pos
+        gui.push_goal(dragging=True)
+
+        target = gui.session.target
+        assert (target.pitch, target.roll) == pytest.approx((-0.5, 0.2))
+        np.testing.assert_allclose(gui.target_gizmo.wxyz, at_start)
+
+    gui.push_goal()  # released
+
+    assert (gui.session.target.pitch, gui.session.target.roll) == pytest.approx((-0.5, 0.2))
+    assert_gizmo_aligned(gui, SIDE, -0.5, 0.2)
+
+
+def test_rotating_the_gizmo_snaps_out_yaw_on_release(gui):
+    """A yaw (about world z) changes neither pitch nor roll, and is undone on release."""
+    place_gizmo(gui, 0.0, 0.0)
+    cos, sin = np.cos(0.25), np.sin(0.25)  # half-angle of a 0.5 rad turn
+    level = rotation_from_pitch_roll(FRONT, 0.0, 0.0)
+    yaw = quat_to_matrix(np.array([cos, 0.0, 0.0, sin]))
+
+    gui.target_gizmo.wxyz = matrix_to_wxyz(yaw @ level)
+    gui.push_goal(dragging=True)
+    gui.push_goal()
+
+    assert (gui.session.target.pitch, gui.session.target.roll) == pytest.approx((0.0, 0.0), abs=1e-9)
+    assert_gizmo_aligned(gui, FRONT, 0.0, 0.0)

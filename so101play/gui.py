@@ -36,7 +36,6 @@ from so101ik.trajectories import DEFAULT_CENTER, DEFAULT_SIZE
 from so101play.meshes import visual_geom_meshes
 from so101play.poses import (
     achievable_rotation,
-    gizmo_to_target,
     matrix_to_wxyz,
     pitch_roll_from_rotation,
     rotation_from_pitch_roll,
@@ -97,6 +96,11 @@ TARGET_DOT_RADIUS = 0.008
 #: Size of the gizmos and of the orientation marker's axes, metres.
 GIZMO_SCALE = 0.08
 MARKER_AXES_LENGTH = 0.05
+
+#: Two gizmo quaternions count as the same rotation when 1 - |dot| is below this (about 0.16
+#: degrees): the drag only translated. Larger = small deliberate turns get ignored; smaller =
+#: rounding in the browser could pass for a turn.
+SAME_ROTATION_TOL = 1e-6
 
 
 def weight_label(weight: float) -> str:
@@ -325,6 +329,10 @@ class PlaygroundGui:
         scene = self.server.scene
         rest_pos, rest_rotation = self.session.kin.fk(self.session.rigs[0].q_cmd)
 
+        # The gizmo rotation we last wrote, with its pitch and roll: (wxyz, pitch, roll). None
+        # until the first push_goal.
+        self._settled: tuple[np.ndarray, float, float] | None = None
+
         self.target_gizmo = scene.add_transform_controls(
             "/target_gizmo",
             scale=GIZMO_SCALE,
@@ -346,7 +354,9 @@ class PlaygroundGui:
             origin_radius=0.004,
         )
 
-        self.target_gizmo.on_update(lambda _event: self.push_goal())
+        self.target_gizmo.on_update(
+            lambda event: self.push_goal(dragging=event.phase != "end"),
+        )
         self.plane_gizmo.on_update(lambda _event: self.push_goal())
 
 
@@ -512,10 +522,14 @@ class PlaygroundGui:
         self.push_goal()
 
 
-    def push_goal(self) -> None:
+    def push_goal(self, dragging: bool = False) -> None:
         """Read the widgets and gizmos, give the session its new goal, and redraw path and marker.
 
         Called on every widget change and gizmo drag. The session keeps running: no reset.
+
+        Args:
+            dragging: True while the mouse is still dragging the target gizmo. The gizmo is
+                then left alone; otherwise it is turned to the orientation really aimed for.
         """
         w_pitch = float(self.w_pitch.value)
         w_roll = float(self.w_roll.value)
@@ -525,14 +539,50 @@ class PlaygroundGui:
             self._push_trajectory(w_pitch, w_roll, speed)
             return
 
-        gizmo = self.target_gizmo
-        target = gizmo_to_target(gizmo.position, gizmo.wxyz, w_pitch, w_roll, speed)
+        pos, pitch, roll = self._dragged_pose()
+        target = Target(pos=pos, pitch=pitch, roll=roll, w_pitch=w_pitch, w_roll=w_roll,
+                        speed=speed)
         self.session.set_target(target)
+
+        if not dragging:
+            self._align_gizmo(target)
 
         # Show the orientation the arm will really aim for (hidden when orientation is free).
         self._marker.position = target.pos
         self._marker.wxyz = matrix_to_wxyz(achievable_rotation(target))
         self._marker.visible = w_pitch > 0 or w_roll > 0
+
+
+    def _dragged_pose(self) -> tuple[np.ndarray, float, float]:
+        """What the target gizmo is asking for.
+
+        A gizmo that has only been moved keeps its pitch and roll. Both are measured relative
+        to the direction from the base to the target, so reading them off the unchanged
+        rotation at a new position would alter them. A turned gizmo is read afresh.
+
+        Returns:
+            (position shape (3,) metres, pitch rad, roll rad).
+        """
+        pos, pitch, roll = self._target_gizmo_pose()
+
+        if self._settled is not None:
+            wxyz, settled_pitch, settled_roll = self._settled
+            # q and -q are the same rotation, hence the abs.
+            if 1.0 - abs(np.dot(wxyz, self.target_gizmo.wxyz)) < SAME_ROTATION_TOL:
+                return pos, settled_pitch, settled_roll
+
+        return pos, pitch, roll
+
+
+    def _align_gizmo(self, target: Target) -> None:
+        """Turn the gizmo to the rotation really aimed for (dropping yaw), and remember it.
+
+        Not done mid-drag: the browser keeps sending the rotation the drag started from, which
+        would fight a rotation written here.
+        """
+        wxyz = matrix_to_wxyz(achievable_rotation(target))
+        self.target_gizmo.wxyz = wxyz
+        self._settled = (wxyz, target.pitch, target.roll)
 
 
     def _push_trajectory(self, w_pitch: float, w_roll: float, speed: float) -> None:
