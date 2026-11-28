@@ -124,5 +124,12 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
   500-problem benchmark v17 holds 48% against 62%. The in-training eval has only 50 problems,
   so it moves ±7 points by chance and can't tell such runs apart. Rank runs on the
   benchmark, and treat one-seed gaps of about 10 points or less as possibly luck.
+- **The critic's numbers jump when target switches count as time limits** (v22_sw vs v22_ctl,
+  from the first update): `value_loss` falls ~8× (0.08 → 0.01) and `explained_variance` rises
+  from 0.86 to 0.99, and both stay there. That's not the critic getting smarter: the returns it
+  is scored on now stop at each switch, so the random next target is no longer part of what it
+  has to predict. Don't compare these two graphs between runs with and without the option.
+  Even without it, `explained_variance` overstates the critic (0.84 shown, 0.47 against real
+  returns on v22_const), because SB3 scores it against targets built from its own predictions.
 - **Early learning** looks like: `ep_rew` up fast, `explained_variance` past 0.5 within ~1M
   steps, `std` barely moving.

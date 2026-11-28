@@ -31,7 +31,7 @@ import torch  # noqa: E402
 from stable_baselines3.common.callbacks import CallbackList  # noqa: E402
 
 from so101ik.controllers import ACTION_MODES, RAW_ACTION_BOUND  # noqa: E402
-from so101ik.env import DEFAULT_REWARD, REWARDS, SAMPLING_MODES  # noqa: E402
+from so101ik.env import ACTUATOR_MODES, DEFAULT_REWARD, REWARDS, SAMPLING_MODES  # noqa: E402
 from so101ik.obs import OBS_LAYOUTS  # noqa: E402
 from so101ik.sampling import LIMIT_MARGIN  # noqa: E402
 from so101ik.training import (  # noqa: E402
@@ -42,6 +42,7 @@ from so101ik.training import (  # noqa: E402
     N_WORKERS,
     PPO_KWARGS,
     SuccessLogger,
+    eval_actuator,
     export_policy,
     make_model,
     make_vec_env,
@@ -126,6 +127,11 @@ def parse_args() -> argparse.Namespace:
                         "adding noise (see so101ik/switch_time_limit.py). Default: off for a "
                         "new run, the saved setting when resuming (this one may be changed "
                         "on resume)")
+    p.add_argument("--actuator", choices=ACTUATOR_MODES, default=None,
+                   help="servo model of the simulated arm (see so101ik/actuator.py): ideal = as "
+                        "vendored, fitted = fitted to the real arm, randomized = a new servo "
+                        "around the fit every episode. Default: ideal for a new run, the saved "
+                        "one when resuming (this one may be changed on resume)")
     p.add_argument("--resume", type=Path, default=None,
                    help="continue training a saved run (e.g. runs/v1); --steps are then *extra* steps")
 
@@ -144,7 +150,8 @@ def main() -> None:
     if args.resume is not None:
         model, venv = resume_run(args.resume, args.workers, args.envs_per_worker, args.device,
                                  reward=args.reward, seed=args.seed, tensorboard_log=str(run_dir),
-                                 switch_as_time_limit=args.switch_as_time_limit)
+                                 switch_as_time_limit=args.switch_as_time_limit,
+                                 actuator=args.actuator)
     else:
         venv = make_vec_env(args.workers, args.envs_per_worker, seed=args.seed,
                             reward=args.reward or DEFAULT_REWARD, obs_layout=args.obs,
@@ -152,7 +159,8 @@ def main() -> None:
                             raw_bound=args.raw_bound, limit_margin=args.limit_margin,
                             behind_practice=args.behind_practice, sampling=args.sampling,
                             glides=not args.no_glides, reachable=args.reachable,
-                            switch_as_time_limit=bool(args.switch_as_time_limit))
+                            switch_as_time_limit=bool(args.switch_as_time_limit),
+                            actuator=args.actuator or "ideal")
         model = make_model(venv, tensorboard_log=str(run_dir), device=args.device, sde=args.sde,
                            zero_bias=args.zero_bias, seed=args.seed, batch_size=args.batch_size)
 
@@ -174,6 +182,7 @@ def main() -> None:
           f"sampling {venv.get_attr('sampling')[0]}, glides {venv.get_attr('glides')[0]}, "
           f"reachable {venv.get_attr('reachable')[0]}, "
           f"switch as time limit {isinstance(venv.venv, TargetSwitchAsTimeLimit)}, "
+          f"actuator {venv.get_attr('actuator_mode')[0]}, "
           f"lr {model.learning_rate} {lr_note}, entropy bonus {model.ent_coef}, "
           f"starting at step {model.num_timesteps:,}, "
           f"reward {reward}", flush=True)
@@ -183,8 +192,9 @@ def main() -> None:
     # "eval/..." graphs), and, for a zero-bias policy, keeping its "zero error" input in step
     # with the normalization (does nothing otherwise).
     run_dir.mkdir(parents=True, exist_ok=True)
-    callbacks = CallbackList([ZeroErrorSync(), SuccessLogger(), GradStepLogger(),
-                              EvalLogger(workdir=run_dir)])
+    # The evaluation runs on the servo being trained on (the fitted one for a randomized run).
+    evaluator = EvalLogger(workdir=run_dir, actuator=eval_actuator(venv.get_attr("actuator_mode")[0]))
+    callbacks = CallbackList([ZeroErrorSync(), SuccessLogger(), GradStepLogger(), evaluator])
 
     try:
         model.learn(total_timesteps=args.steps, callback=callbacks, tb_log_name="ppo",

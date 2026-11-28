@@ -1,9 +1,9 @@
 """MuJoCo simulation of the SO-101, behind the same ``Arm`` interface as the real robot.
 
 Each ``write_q_cmd`` call sets the position-servo targets and advances the physics by one control
-tick (1 / CONTROL_HZ seconds). The servo model (stiffness, damping, torque limits of the STS3215)
-comes unchanged from the vendored MJCF, so commanded and measured joints differ a little under
-gravity and during motion, just like on the real arm.
+tick (1 / CONTROL_HZ seconds). How the servos respond is an ``actuator.Actuator``: by default the
+stiff, instant servo vendored with the MJCF (``IDEAL_ACTUATOR``), or ``FITTED_ACTUATOR``, a soft,
+delayed servo fitted to the real arm (see actuator.py).
 
 Needs the ``sim`` extra (MuJoCo). Linux / WSL2 only.
 
@@ -11,12 +11,14 @@ Read next: ``controllers.py``.
 """
 
 import time
+from collections import deque
 from functools import cache
 
 import mujoco
 import numpy as np
 
 from so101ik import SCENE_XML
+from so101ik.actuator import IDEAL_ACTUATOR, Actuator
 from so101ik.arm import CONTROL_HZ, GRIPPER_RANGE, Arm
 from so101ik.kinematics import HOME_Q, SITE_NAME, Kinematics, Target
 
@@ -43,7 +45,8 @@ def shared_model() -> mujoco.MjModel:
     The model holds the robot's geometry, including detailed meshes (~100 MB). It never changes
     while simulating; only ``MjData`` (the state: joint angles, velocities, contacts) does. So
     every arm can share one model and keep its own small MjData. Loading a copy per arm is what
-    used to run WSL out of memory with many parallel environments.
+    used to run WSL out of memory with many parallel environments. The one exception: each arm
+    writes its own servo settings (actuator.Actuator) into the model before it steps.
 
     Returns:
         The model, with its timestep set so SUBSTEPS physics steps make one control tick.
@@ -62,22 +65,31 @@ class SimArm(Arm):
         data: The MuJoCo simulation state.
         kin: Numpy kinematics of the same robot.
         realtime: True when a viewer is open, so the control loop runs at human speed.
+        actuator: How the arm's servos respond (takes effect at the next reset; see
+            set_actuator).
     """
 
-    def __init__(self, viewer: bool = False, q0: np.ndarray = HOME_Q):
+    def __init__(self, viewer: bool = False, q0: np.ndarray = HOME_Q,
+                 actuator: Actuator = IDEAL_ACTUATOR):
         """Load the scene, put the arm at q0, and optionally open the interactive viewer.
 
         Args:
             viewer: Open MuJoCo's passive viewer window (needs a display; WSLg works).
             q0: Starting joint angles, shape (5,), radians. Set before the viewer opens, so the
                 window never shows a teleport.
+            actuator: How the five arm servos respond (see actuator.py). Default: as vendored.
         """
-        # The physics model (shared, read-only) and this arm's own simulation state.
+        # The physics model (shared) and this arm's own simulation state.
         self.model = shared_model()
         self.data = mujoco.MjData(self.model)
         self.kin = Kinematics()
         self._site_id = self.model.site(SITE_NAME).id
         self._base_body = self.model.body("base").id
+
+        # The arm joints' actuators (the first five) and their joints' degrees of freedom.
+        arm_joints = self.model.actuator_trnid[:5, 0]
+        self._arm_dofs = self.model.jnt_dofadr[arm_joints]
+        self.actuator = actuator
 
         # Viewer and pause state.
         self.realtime = viewer
@@ -108,9 +120,19 @@ class SimArm(Arm):
         self.data.ctrl[:] = 0.0
         self.data.ctrl[:5] = q
         self._gripper_ctrl = 0.0
+        self._start_delay_line(q)
 
         mujoco.mj_forward(self.model, self.data)
         self._sync_viewer()
+
+
+    def set_actuator(self, actuator: Actuator) -> None:
+        """Use a different servo model from the next reset (e.g. a new random one per episode).
+
+        Args:
+            actuator: The new servo settings.
+        """
+        self.actuator = actuator
 
 
     def read_q(self) -> np.ndarray:
@@ -126,10 +148,49 @@ class SimArm(Arm):
                 0, or to whatever set_gripper last asked for.
         """
         self._wait_while_paused()
-        self.data.ctrl[:5] = q_cmd
+        self._apply_actuator()
+        self._commands.append(np.array(q_cmd, dtype=float))
         self.data.ctrl[5] = self._gripper_ctrl
-        mujoco.mj_step(self.model, self.data, nstep=SUBSTEPS)
+
+        # The delay: the first `split` substeps still run on the older command, the rest on the
+        # newer one (with no delay: none on the older, all on this tick's command).
+        if self._split > 0:
+            self.data.ctrl[:5] = self._commands[0]
+            mujoco.mj_step(self.model, self.data, nstep=self._split)
+
+        self.data.ctrl[:5] = self._commands[1]
+        mujoco.mj_step(self.model, self.data, nstep=SUBSTEPS - self._split)
         self._sync_viewer()
+
+
+    def _start_delay_line(self, q: np.ndarray) -> None:
+        """Empty the queue of commands still on their way, as if q had been commanded forever.
+
+        A delay of d substeps is ``ticks_back`` whole ticks plus ``split`` substeps. During tick
+        k the servos follow the command of tick k - ticks_back - 1 for the first ``split``
+        substeps, then that of tick k - ticks_back. The queue holds just those commands: after
+        each append, [0] is the older one and [1] the newer.
+
+        Args:
+            q: Joint angles the arm is held at, shape (5,), radians.
+        """
+        delay_substeps = round(self.actuator.delay_s * CONTROL_HZ * SUBSTEPS)
+        ticks_back, self._split = divmod(delay_substeps, SUBSTEPS)
+        length = ticks_back + 2
+        self._commands = deque([np.array(q, dtype=float)] * length, maxlen=length)
+
+
+    def _apply_actuator(self) -> None:
+        """Write this arm's servo settings into the shared model before it steps.
+
+        Every SimArm in a process shares one model (see shared_model), so each writes its own
+        settings each tick. Safe because a process steps its arms one at a time.
+        """
+        a = self.actuator
+        self.model.actuator_gainprm[:5, 0] = a.kp
+        self.model.actuator_biasprm[:5, 1] = -a.kp  # a position servo: torque = kp (ctrl - q) ...
+        self.model.actuator_biasprm[:5, 2] = -a.kv  # ... - kv q_dot
+        self.model.dof_frictionloss[self._arm_dofs] = a.friction
 
 
     def set_gripper(self, is_open: bool) -> None:

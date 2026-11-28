@@ -6,6 +6,8 @@ Examples (from the repo root)::
     uv run python apps/playground.py --controller v7a.npz --port 8081
     uv run python apps/playground.py --arm real --serial COM5       (native Windows: the real arm)
     uv run python apps/playground.py --arm real --serial /dev/ttyACM0
+    uv run python apps/playground.py --ideal-sim                    (the sim's servos as vendored)
+    uv run python apps/playground.py --delay-ms 66 --friction 0.2   (adjust the fitted servos)
 
 Then open the printed URL (http://localhost:8080 by default) in a browser. In the side panel you
 pick a controller (DLS presets or any exported policy in ``--policies-dir``) and either drag a
@@ -31,6 +33,12 @@ A gamepad, if one is connected (any brand, Xbox layout), works in both modes:
     B                      open / close the gripper (also a button in the panel)
     Start                  pause / resume
 
+The simulated arms use servos fitted to the real arm by default (soft, ~1 tick of extra delay,
+stopping a little short; see so101ik/actuator.py and docs/real-arm-characterization.md), so the
+sim shows what to expect on the hardware. ``--kp``, ``--kv``, ``--friction`` and ``--delay-ms``
+adjust that fit; ``--ideal-sim`` goes back to the stiff, instant servo vendored with the robot's
+model, which every policy before 2026-11-27 was trained on.
+
 Ctrl-C here stops it.
 
 Read next: ``so101play/session.py`` (what runs each tick), ``so101play/gui.py`` and
@@ -42,6 +50,7 @@ import threading
 import time
 from pathlib import Path
 
+from so101ik.actuator import FITTED_ACTUATOR, IDEAL_ACTUATOR, Actuator
 from so101ik.arm import CONTROL_HZ, RealArm
 from so101play.gui import PlaygroundGui
 from so101play.pad import DEFAULT_PAD_POLICIES, PadDriver, open_pad, pad_cycle
@@ -70,11 +79,54 @@ def parse_args() -> argparse.Namespace:
                    help="comma-separated policies the pad's A button cycles through after the DLS presets")
     p.add_argument("--no-pad", action="store_true", help="don't look for a gamepad")
 
+    # The simulated servos (ignored with --arm real).
+    fit = FITTED_ACTUATOR
+    p.add_argument("--ideal-sim", action="store_true",
+                   help="simulated servos as vendored with the robot model (stiff, instant), "
+                        "instead of the fit to the real arm; the four options below then can't be used")
+    p.add_argument("--kp", type=float, default=None,
+                   help=f"servo stiffness, N m/rad (fit: {fit.kp:g}; vendored: {IDEAL_ACTUATOR.kp:g})")
+    p.add_argument("--kv", type=float, default=None,
+                   help=f"servo damping, N m s/rad (fit: {fit.kv:g})")
+    p.add_argument("--friction", type=float, default=None,
+                   help=f"joint dry friction, N m (fit: {fit.friction:g})")
+    p.add_argument("--delay-ms", type=float, default=None,
+                   help=f"command delay, ms (fit: {1000 * fit.delay_s:.0f}, i.e. one control tick)")
+
     args = p.parse_args()
     if args.arm == "real" and args.serial is None:
         p.error("--arm real needs --serial")
 
+    adjusted = [args.kp, args.kv, args.friction, args.delay_ms]
+    if args.ideal_sim and any(value is not None for value in adjusted):
+        p.error("--ideal-sim can't be combined with --kp, --kv, --friction or --delay-ms")
+    if any(value is not None and value < 0 for value in adjusted):
+        p.error("--kp, --kv, --friction and --delay-ms can't be negative")
+
     return args
+
+
+def sim_actuator(args: argparse.Namespace) -> Actuator:
+    """The simulated servos chosen on the command line: the fit (adjusted), or as vendored.
+
+    Args:
+        args: The command-line options.
+
+    Returns:
+        The servo settings for every simulated arm.
+    """
+    if args.ideal_sim:
+        return IDEAL_ACTUATOR
+
+    fit = FITTED_ACTUATOR
+    delay_s = fit.delay_s if args.delay_ms is None else args.delay_ms / 1000
+
+    return Actuator(
+        kp=fit.kp if args.kp is None else args.kp,
+        kv=fit.kv if args.kv is None else args.kv,
+        friction=fit.friction if args.friction is None else args.friction,
+        delay_s=delay_s,
+    )
 
 
 def open_real_arm(port: str) -> RealArm:
@@ -169,12 +221,19 @@ def run_playground(args: argparse.Namespace, choices: list[str], arm: RealArm | 
         arm: The enabled real arm, or None for the sim.
     """
     try:
-        session = Session(args.policies_dir, controller=args.controller, real_arm=arm)
+        session = Session(args.policies_dir, controller=args.controller, real_arm=arm,
+                          actuator=sim_actuator(args))
     except ValueError as error:
         raise SystemExit(str(error))
 
     gui = PlaygroundGui(session, host=args.host, port=args.port)
     print(f"playground running: open http://localhost:{gui.port} (Ctrl-C to stop)")
+    if arm is None:
+        a = session.actuator
+        kinds = {IDEAL_ACTUATOR: "as vendored", FITTED_ACTUATOR: "fitted to the real arm"}
+        kind = kinds.get(a, "fitted to the real arm, adjusted")
+        print(f"simulated servos {kind}: kp {a.kp:g} N m/rad, kv {a.kv:g}, friction "
+              f"{a.friction:g} N m, delay {1000 * a.delay_s:.0f} ms")
 
     if arm is not None:
         print("the real arm is holding still: press Resume (or Start on the pad) to let it move")

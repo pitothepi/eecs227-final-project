@@ -31,6 +31,7 @@ from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.logger import Figure as LoggedFigure
 from stable_baselines3.common.vec_env import DummyVecEnv, VecMonitor, VecNormalize
 
+from so101ik.actuator import FITTED_ACTUATOR, IDEAL_ACTUATOR, Actuator
 from so101ik.batched_vec_env import BatchedSubprocVecEnv
 from so101ik.benchmark import load_benchmark, run_episode
 from so101ik.controllers import RAW_ACTION_BOUND, PolicyController
@@ -131,6 +132,7 @@ def make_vec_env(
     glides: bool = True,
     reachable: bool = False,
     switch_as_time_limit: bool = False,
+    actuator: str = "ideal",
 ) -> VecNormalize:
     """Create n_workers x envs_per_worker ReachEnvs, wrapped in VecMonitor and VecNormalize.
 
@@ -156,6 +158,7 @@ def make_vec_env(
         reachable: Give each reach time to arrive before its hold (see env.ReachEnv).
         switch_as_time_limit: Report each target switch to PPO as a time limit, so the value
             estimate ends at the old target (see switch_time_limit.py). Training only.
+        actuator: Servo model of the simulated arms, one of env.ACTUATOR_MODES.
 
     Returns:
         The normalized vectorized environment.
@@ -163,7 +166,7 @@ def make_vec_env(
     env_fn = partial(ReachEnv, reward=reward, obs_layout=obs_layout, action_mode=action_mode,
                      squash=squash, near=near, raw_bound=raw_bound, limit_margin=limit_margin,
                      behind_practice=behind_practice, sampling=sampling, glides=glides,
-                     reachable=reachable)
+                     reachable=reachable, actuator=actuator)
     if n_workers == 1 and envs_per_worker == 1:
         venv = DummyVecEnv([env_fn])
     else:
@@ -396,6 +399,21 @@ class GradStepLogger(BaseCallback):
 
 
 
+def eval_actuator(actuator_mode: str) -> Actuator:
+    """The servo the in-training evaluation should use for a run with this servo model.
+
+    A run on the ideal servo is judged on it; a run on the fitted or randomized servo is judged
+    on the fitted one (the middle of the randomized ranges, and the closest to the real arm).
+
+    Args:
+        actuator_mode: One of env.ACTUATOR_MODES.
+
+    Returns:
+        The servo settings.
+    """
+    return IDEAL_ACTUATOR if actuator_mode == "ideal" else FITTED_ACTUATOR
+
+
 class EvalLogger(BaseCallback):
     """Every so often, test the current policy the way it will be deployed, and log the results.
 
@@ -416,6 +434,7 @@ class EvalLogger(BaseCallback):
         workdir: Path = Path("runs"),
         start: str = "home",
         speed: float = 1.0,
+        actuator: Actuator = IDEAL_ACTUATOR,
     ):
         """Set up the evaluator.
 
@@ -427,6 +446,7 @@ class EvalLogger(BaseCallback):
                 mid-training can be loaded in the playground or traced later.
             start: "home" or "random" start poses (see benchmark.START_POSES).
             speed: Target.speed for the episodes.
+            actuator: Servo model of the evaluation arm (see eval_actuator).
         """
         super().__init__()
         self.every_steps = every_steps
@@ -435,6 +455,7 @@ class EvalLogger(BaseCallback):
         self.checkpoint_dir = Path(workdir) / "checkpoints"
         self.start = start
         self.speed = speed
+        self.actuator = actuator
 
         self.n_evals = 0
         self.last_results: dict = {}
@@ -498,7 +519,7 @@ class EvalLogger(BaseCallback):
             The summary: reached_pct, held_pct, median_final_mm, flips_per_s.
         """
         if self._sim is None:
-            self._sim = SimArm()
+            self._sim = SimArm(actuator=self.actuator)
 
         # Export exactly what deployment would use, and run it through the numpy controller.
         export_policy(self.model, self.model.get_env(), self.policy_path)
@@ -560,6 +581,7 @@ def save_run(model: PPO, venv: VecNormalize, run_dir: Path) -> None:
         "glides": bool(venv.get_attr("glides")[0]),
         "reachable": bool(venv.get_attr("reachable")[0]),
         "switch_as_time_limit": isinstance(venv.venv, TargetSwitchAsTimeLimit),
+        "actuator": venv.get_attr("actuator_mode")[0],
     }
     (run_dir / "config.json").write_text(json.dumps(config))
 
@@ -573,6 +595,7 @@ def resume_run(
     seed: int = 0,
     tensorboard_log: str | None = None,
     switch_as_time_limit: bool | None = None,
+    actuator: str | None = None,
 ) -> tuple[PPO, VecNormalize]:
     """Load a saved run so training can continue from where it stopped.
 
@@ -590,6 +613,8 @@ def resume_run(
         switch_as_time_limit: Report target switches to PPO as time limits (see
             switch_time_limit.py); None = as the saved run did (off for runs before the
             option existed). Changing it changes only PPO's bookkeeping, not the env.
+        actuator: Servo model (env.ACTUATOR_MODES); None = as the saved run ("ideal" for runs
+            before the option existed). Changing it fine-tunes on a different simulated arm.
 
     Returns:
         ``(model, venv)`` ready for ``model.learn(..., reset_num_timesteps=False)``.
@@ -600,6 +625,8 @@ def resume_run(
         reward = config["reward"]
     if switch_as_time_limit is None:
         switch_as_time_limit = config.get("switch_as_time_limit", False)
+    if actuator is None:
+        actuator = config.get("actuator", "ideal")
 
     venv = make_vec_env(n_workers, envs_per_worker, seed=seed, reward=reward,
                         vecnorm_path=run_dir / "vecnorm.pkl",
@@ -613,7 +640,8 @@ def resume_run(
                         sampling=config.get("sampling", "joint"),
                         glides=config.get("glides", True),
                         reachable=config.get("reachable", False),
-                        switch_as_time_limit=switch_as_time_limit)
+                        switch_as_time_limit=switch_as_time_limit,
+                        actuator=actuator)
     model = PPO.load(run_dir / "model.zip", env=venv, device=device,
                      tensorboard_log=tensorboard_log)
 

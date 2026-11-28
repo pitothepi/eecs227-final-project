@@ -24,6 +24,7 @@ from dataclasses import dataclass
 import gymnasium as gym
 import numpy as np
 
+from so101ik.actuator import FITTED_ACTUATOR, IDEAL_ACTUATOR, sample_actuator
 from so101ik.controllers import (
     ANGLE_SCALE,
     RAW_ACTION_BOUND,
@@ -49,6 +50,11 @@ OBS_NOISE = 0.005
 #: in front of the base); "voxel" = from the voxel-balanced pose pool (see
 #: sampling.load_pose_pool), which evens out targets per litre of space.
 SAMPLING_MODES = ("joint", "voxel")
+
+#: Servo models for the simulated arm (see actuator.py): "ideal" = as vendored with the MJCF
+#: (stiff and instant; every policy before 2026-11-27); "fitted" = fitted to the real arm (soft,
+#: delayed, frictional); "randomized" = a new servo every episode from actuator.ACTUATOR_RANGES.
+ACTUATOR_MODES = ("ideal", "fitted", "randomized")
 
 
 @dataclass(frozen=True)
@@ -194,6 +200,7 @@ class ReachEnv(gym.Env):
         sampling: str = "joint",
         glides: bool = True,
         reachable: bool = False,
+        actuator: str = "ideal",
     ):
         """Create the environment.
 
@@ -220,12 +227,16 @@ class ReachEnv(gym.Env):
             reachable: Give each jump-and-hold segment time to get there first: 1.5x the
                 fastest possible travel from the arm's current pose, plus the usual hold (see
                 sampling.TRAVEL_SLACK). Without it, many slow reaches can't arrive in time.
+            actuator: Servo model, one of ACTUATOR_MODES.
 
         Raises:
-            ValueError: If ``sampling`` is not one of SAMPLING_MODES.
+            ValueError: If ``sampling`` is not one of SAMPLING_MODES, or ``actuator`` not one
+                of ACTUATOR_MODES.
         """
         if sampling not in SAMPLING_MODES:
             raise ValueError(f"sampling must be one of {SAMPLING_MODES}, not {sampling!r}")
+        if actuator not in ACTUATOR_MODES:
+            raise ValueError(f"actuator must be one of {ACTUATOR_MODES}, not {actuator!r}")
 
         self.reward_weights = REWARDS[reward]
         self.obs_layout = obs_layout
@@ -238,9 +249,10 @@ class ReachEnv(gym.Env):
         self.sampling = sampling
         self.glides = glides
         self.reachable = reachable
+        self.actuator_mode = actuator
         self.pose_pool = load_pose_pool(limit_margin) if sampling == "voxel" else None
         self._q_seen_before = None  # the joint reading the policy saw last tick (for velocity)
-        self.sim = SimArm()
+        self.sim = SimArm(actuator=IDEAL_ACTUATOR if actuator == "ideal" else FITTED_ACTUATOR)
         self._scratch = SimArm()  # sampling teleports its arm; keep that away from self.sim
         self.obs_noise = obs_noise
         bound = raw_bound if squash else 1.0
@@ -256,6 +268,12 @@ class ReachEnv(gym.Env):
             ``(observation, info)``.
         """
         super().reset(seed=seed)  # seeds self.np_random
+
+        # Domain randomization: a different servo every episode, so the policy can't rely on
+        # one exact response. (Only drawn when randomizing, so other runs' random streams stay
+        # as they were.)
+        if self.actuator_mode == "randomized":
+            self.sim.set_actuator(sample_actuator(self.np_random))
 
         # Random collision-free start pose, with the command starting where the arm is.
         # Behind practice: sometimes the arm starts leaning back past the base axis instead.

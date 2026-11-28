@@ -2,10 +2,15 @@
 
 import threading
 
+import mujoco
 import numpy as np
 import pytest
 
+from so101ik import SCENE_XML
+from so101ik.actuator import (ACTUATOR_RANGES, FITTED_ACTUATOR, IDEAL_ACTUATOR, Actuator,
+                              sample_actuator)
 from so101ik.arm import CONTROL_HZ
+from so101ik.kinematics import HOME_Q
 from so101ik.sim import KEY_RIGHT, KEY_SPACE, SimArm
 
 
@@ -123,3 +128,99 @@ def test_gripper_opens_and_closes():
     arm.reset(q_cmd)
     arm.write_q_cmd(q_cmd)
     assert arm.read_gripper() == pytest.approx(0.0, abs=0.05)
+
+
+
+def progress_after(arm: SimArm, joint: int, step: float, ticks: int) -> float:
+    """Settle the arm at HOME_Q, step one joint's command, and return the fraction covered."""
+    for _ in range(60):
+        arm.write_q_cmd(HOME_Q)
+    start = arm.read_q()[joint]
+    command = HOME_Q.copy()
+    command[joint] += step
+
+    for _ in range(ticks):
+        arm.write_q_cmd(command)
+
+    return float((arm.read_q()[joint] - start) / (command[joint] - start))
+
+
+def test_ideal_actuator_is_the_vendored_one():
+    """IDEAL_ACTUATOR holds exactly the servo values of the robot's MJCF."""
+    vendored = mujoco.MjModel.from_xml_path(str(SCENE_XML))
+    dof = vendored.jnt_dofadr[vendored.actuator_trnid[0, 0]]
+
+    assert vendored.actuator_gainprm[0, 0] == IDEAL_ACTUATOR.kp
+    assert -vendored.actuator_biasprm[0, 2] == IDEAL_ACTUATOR.kv
+    assert vendored.dof_frictionloss[dof] == IDEAL_ACTUATOR.friction
+
+
+def test_ideal_servo_is_half_way_after_one_tick():
+    """The default (vendored) servo covers about half of a 0.1 rad step in one control tick."""
+    assert progress_after(SimArm(), joint=0, step=0.1, ticks=1) == pytest.approx(0.5, abs=0.1)
+
+
+def test_fitted_servo_has_not_moved_after_one_tick_and_is_slower():
+    """With the fit's one-tick delay nothing moves in the first tick, and the rise is slower."""
+    arm = SimArm(actuator=FITTED_ACTUATOR)
+
+    assert abs(progress_after(arm, joint=0, step=0.1, ticks=1)) < 0.02
+    assert 0.2 < progress_after(arm, joint=0, step=0.1, ticks=3) < 0.6  # real arm: 0.3-0.4
+
+
+def test_fitted_servo_sags_under_gravity():
+    """Held at HOME_Q, the fitted servo's elbow rests millimetres-to-centimetres off its command."""
+    ideal, fitted = SimArm(), SimArm(actuator=FITTED_ACTUATOR)
+
+    for _ in range(60):
+        ideal.write_q_cmd(HOME_Q)
+        fitted.write_q_cmd(HOME_Q)
+
+    assert abs(ideal.read_q()[2] - HOME_Q[2]) < 0.005
+    assert abs(fitted.read_q()[2] - HOME_Q[2]) > 0.01
+
+
+def test_delay_works_between_ticks():
+    """Half a tick of delay leaves the first tick's progress between none and the full amount."""
+    half_tick = Actuator(kp=FITTED_ACTUATOR.kp, kv=FITTED_ACTUATOR.kv,
+                         friction=FITTED_ACTUATOR.friction, delay_s=0.5 / CONTROL_HZ)
+    no_delay = Actuator(kp=FITTED_ACTUATOR.kp, kv=FITTED_ACTUATOR.kv,
+                        friction=FITTED_ACTUATOR.friction, delay_s=0.0)
+
+    half = progress_after(SimArm(actuator=half_tick), joint=0, step=0.1, ticks=1)
+    full = progress_after(SimArm(actuator=no_delay), joint=0, step=0.1, ticks=1)
+
+    assert 0.005 < half < full
+
+
+def test_arms_with_different_servos_in_one_process_dont_affect_each_other():
+    """An ideal arm moves exactly the same whether or not a fitted arm steps in between."""
+    alone, together, fitted = SimArm(), SimArm(), SimArm(actuator=FITTED_ACTUATOR)
+    command = HOME_Q + 0.1
+
+    for _ in range(20):
+        alone.write_q_cmd(command)
+    for _ in range(20):
+        together.write_q_cmd(command)
+        fitted.write_q_cmd(command)
+
+    np.testing.assert_array_equal(alone.read_q(), together.read_q())
+
+
+def test_set_actuator_takes_effect_at_the_next_reset():
+    """set_actuator switches the servo model (delay line included) once the arm is reset."""
+    arm = SimArm()
+    arm.set_actuator(FITTED_ACTUATOR)
+    arm.reset(HOME_Q)
+
+    assert abs(progress_after(arm, joint=0, step=0.1, ticks=1)) < 0.02
+
+
+def test_sampled_actuators_stay_in_range_and_repeat_with_the_seed():
+    """sample_actuator draws every field inside ACTUATOR_RANGES; the same seed, the same servo."""
+    drawn = [sample_actuator(np.random.default_rng(seed)) for seed in range(50)]
+
+    for actuator in drawn:
+        for name, (low, high) in ACTUATOR_RANGES.items():
+            assert low <= getattr(actuator, name) <= high
+    assert sample_actuator(np.random.default_rng(3)) == drawn[3]

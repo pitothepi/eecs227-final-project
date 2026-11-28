@@ -6,6 +6,7 @@ import time
 import numpy as np
 import pytest
 
+from so101ik.actuator import FITTED_ACTUATOR, IDEAL_ACTUATOR
 from so101ik.arm import CONTROL_HZ, JOINT_IDS, rad_to_ticks
 from so101ik.controllers import DLSController, PolicyController, step_limit
 from so101ik.kinematics import HOME_Q, Target
@@ -182,11 +183,11 @@ def test_target_stream_is_read_at_session_time(tiny_policy_dir):
 
 @pytest.mark.parametrize("name", ["naive", "tuned"])
 def test_dls_controllers_reach_a_reachable_target(tiny_policy_dir, name):
-    """Ticking a DLS controller for 3 s brings the gripper within 5 mm of a reachable target."""
+    """On the default (fitted, slower) servo, 5 s of DLS bring the gripper within 5 mm."""
     session = Session(tiny_policy_dir, controller=name)
     session.set_target(Target(pos=REACHABLE))
     start_mm = session.status().rigs[0].pos_err_mm
-    run_ticks(session, 3 * CONTROL_HZ)
+    run_ticks(session, 5 * CONTROL_HZ)
 
     assert start_mm > 50
     assert session.status().rigs[0].pos_err_mm < 5
@@ -237,7 +238,9 @@ def test_pause_freezes_the_simulation(tiny_policy_dir):
 
 def test_trail_keeps_the_most_recent_gripper_positions(tiny_policy_dir):
     """The trail holds at most TRAIL_POINTS positions, the last one being the gripper now."""
-    session = Session(tiny_policy_dir)
+    # The vendored servo, so the arm is at rest by the end and "now" is exact (the fitted one
+    # still creeps a few hundredths of a millimetre per tick).
+    session = Session(tiny_policy_dir, actuator=IDEAL_ACTUATOR)
     session.set_target(Target(pos=REACHABLE))
     run_ticks(session, TRAIL_POINTS + 10)
 
@@ -315,7 +318,7 @@ def test_every_rig_gets_the_same_target(tiny_policy_dir):
     session.add_rig("naive")
     target = Target(pos=REACHABLE)
     session.set_target(target)
-    run_ticks(session, 3 * CONTROL_HZ)
+    run_ticks(session, 5 * CONTROL_HZ)
 
     rows = session.status().rigs
     assert [row.controller for row in rows] == ["tuned", "naive"]
@@ -646,3 +649,14 @@ def test_reset_to_rest_closes_the_gripper_state(tiny_policy_dir):
     session.reset_to_rest()
 
     assert not session.gripper_open
+
+
+
+def test_sim_arms_use_the_session_servo_including_added_ones(tiny_policy_dir):
+    """Every sim arm, the first and any added later, gets the session's servo (default: the fit)."""
+    default = Session(tiny_policy_dir)
+    ideal = Session(tiny_policy_dir, actuator=IDEAL_ACTUATOR)
+    ideal.add_rig("naive")
+
+    assert default.rigs[0].arm.actuator == FITTED_ACTUATOR
+    assert [rig.arm.actuator for rig in ideal.rigs] == [IDEAL_ACTUATOR, IDEAL_ACTUATOR]

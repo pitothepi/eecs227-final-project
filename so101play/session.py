@@ -41,6 +41,7 @@ from pathlib import Path
 
 import numpy as np
 
+from so101ik.actuator import FITTED_ACTUATOR, Actuator
 from so101ik.arm import CONTROL_HZ, Arm
 from so101ik.controllers import DLS_PRESETS, Controller, DLSController, PolicyController, apply_dq
 from so101ik.kinematics import HOME_Q, JOINT_NAMES, Kinematics, Target
@@ -234,17 +235,20 @@ class Frame:
     arms: list[ArmFrame]
 
 
-def make_sim_arm():
+def make_sim_arm(actuator: Actuator = FITTED_ACTUATOR):
     """A new headless simulated arm at rest.
 
     MuJoCo is imported here, not at the top of the module, so a real-arm session never needs it.
+
+    Args:
+        actuator: How its servos respond (see so101ik/actuator.py).
 
     Returns:
         The SimArm.
     """
     from so101ik.sim import SimArm
 
-    return SimArm(q0=REST_Q)
+    return SimArm(q0=REST_Q, actuator=actuator)
 
 
 class Rig:
@@ -266,7 +270,8 @@ class Rig:
         trail: Recent gripper positions, each shape (3,), metres.
     """
 
-    def __init__(self, slot: int, choice: str, policies_dir: Path, arm: Arm | None = None):
+    def __init__(self, slot: int, choice: str, policies_dir: Path, arm: Arm | None = None,
+                 actuator: Actuator = FITTED_ACTUATOR):
         """Build an arm with the chosen controller: a sim arm at rest, or the given real arm.
 
         Args:
@@ -274,6 +279,7 @@ class Rig:
             choice: Controller choice (see ``controller_choices``).
             policies_dir: Folder holding exported policies.
             arm: An enabled real arm to drive, or None for a new headless SimArm at rest.
+            actuator: Servo model of a new sim arm (ignored for the real arm).
 
         Raises:
             FileNotFoundError: If choice is a policy file that doesn't exist.
@@ -281,7 +287,7 @@ class Rig:
         """
         self.slot = slot
         self.real = arm is not None
-        self.arm = arm if self.real else make_sim_arm()
+        self.arm = arm if self.real else make_sim_arm(actuator)
         self.kin = Kinematics() if self.real else self.arm.kin
         self.controller_name = choice
         self.controller = build_controller(choice, self.kin, Path(policies_dir))
@@ -430,7 +436,8 @@ class Session:
             toggle (the arms then still hold their starting gripper position).
     """
 
-    def __init__(self, policies_dir: Path, controller: str = "tuned", real_arm: Arm | None = None):
+    def __init__(self, policies_dir: Path, controller: str = "tuned", real_arm: Arm | None = None,
+                 actuator: Actuator = FITTED_ACTUATOR):
         """Start with one arm holding still, with the given controller.
 
         Args:
@@ -438,11 +445,14 @@ class Session:
             controller: The first arm's controller choice (see ``controller_choices``).
             real_arm: An enabled real arm to drive (it is held where it is), or None for a
                 simulated arm at rest.
+            actuator: Servo model of every simulated arm (see so101ik/actuator.py): by default
+                the one fitted to the real arm.
         """
         self.lock = threading.Lock()
         self.policies_dir = Path(policies_dir)
         self.real = real_arm is not None
-        self.rigs = [Rig(0, controller, self.policies_dir, arm=real_arm)]
+        self.actuator = actuator
+        self.rigs = [Rig(0, controller, self.policies_dir, arm=real_arm, actuator=actuator)]
         self.kin = self.rigs[0].kin
 
         # The real arm starts paused: resuming is the user's go-ahead to move.
@@ -490,7 +500,7 @@ class Session:
 
             # Building loads a policy file and a simulation: slow, so done without the lock (the
             # sim keeps ticking meanwhile). If it raises, nothing has been added.
-            rig = Rig(slot, choice, self.policies_dir)
+            rig = Rig(slot, choice, self.policies_dir, actuator=self.actuator)
 
             with self.lock:
                 if self.gripper_open:

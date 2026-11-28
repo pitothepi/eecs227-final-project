@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from gymnasium.utils.env_checker import check_env
 
+from so101ik.actuator import FITTED_ACTUATOR, IDEAL_ACTUATOR
 from so101ik.arm import CONTROL_HZ
 from so101ik.controllers import DLSController, step_limit
 from so101ik import env as env_module
@@ -90,6 +91,36 @@ def test_switch_observations_share_one_noisy_reading():
 
     # Entries 0-9 are q and q_cmd - q (see obs.policy_obs): sensor-only, target-independent.
     np.testing.assert_array_equal(info["segment_end_obs"][:10], obs[:10])
+
+
+def test_randomized_actuator_draws_a_new_servo_each_episode():
+    """With actuator="randomized", each reset gives the arm a different servo, within the ranges."""
+    env = ReachEnv(actuator="randomized")
+    servos = []
+
+    for seed in range(3):
+        env.reset(seed=seed)
+        servos.append(env.sim.actuator)
+
+    assert len(set(servos)) == 3
+    assert all(10.0 <= servo.kp <= 20.0 for servo in servos)
+
+
+def test_fitted_and_ideal_actuators_are_fixed():
+    """actuator="fitted" uses the fit every episode; the default keeps the vendored servo."""
+    fitted, ideal = ReachEnv(actuator="fitted"), ReachEnv()
+
+    for seed in range(2):
+        fitted.reset(seed=seed)
+        ideal.reset(seed=seed)
+        assert fitted.sim.actuator == FITTED_ACTUATOR
+        assert ideal.sim.actuator == IDEAL_ACTUATOR
+
+
+def test_unknown_actuator_is_refused():
+    """A misspelt actuator mode raises instead of silently training on the wrong servo."""
+    with pytest.raises(ValueError):
+        ReachEnv(actuator="fited")
 
 
 def test_episode_truncates_at_episode_length():

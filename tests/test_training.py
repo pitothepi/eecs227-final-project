@@ -11,8 +11,9 @@ from so101ik.env import EPISODE_TICKS
 from so101ik.batched_vec_env import BatchedSubprocVecEnv
 from so101ik.env import REWARDS
 from so101ik.switch_time_limit import TargetSwitchAsTimeLimit
+from so101ik.actuator import FITTED_ACTUATOR, IDEAL_ACTUATOR
 from so101ik.training import (EvalLogger, GradStepLogger, LinearDecay, make_model,
-                               make_vec_env, resume_run, save_run, set_lr_decay)
+                               make_vec_env, resume_run, save_run, set_lr_decay, eval_actuator)
 from so101ik.zero_bias import ZeroBiasPolicy, ZeroErrorSync
 
 
@@ -241,6 +242,31 @@ def test_switch_as_time_limit_is_saved_and_can_be_turned_on_when_resuming(tmp_pa
     assert not isinstance(off_venv.venv, TargetSwitchAsTimeLimit)
     for v in (venv, kept_venv, off_venv):
         v.close()
+
+
+def test_actuator_is_saved_and_can_be_changed_when_resuming(tmp_path):
+    """The servo model is recorded in config.json; resuming keeps it unless told otherwise."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1, actuator="randomized")
+    model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=1)
+    model.learn(total_timesteps=256)
+    save_run(model, venv, tmp_path)
+
+    kept, kept_venv = resume_run(tmp_path, n_workers=1, envs_per_worker=1, device="cpu")
+    fitted, fitted_venv = resume_run(tmp_path, n_workers=1, envs_per_worker=1, device="cpu",
+                                     actuator="fitted")
+
+    assert json.loads((tmp_path / "config.json").read_text())["actuator"] == "randomized"
+    assert kept_venv.get_attr("actuator_mode") == ["randomized"]
+    assert fitted_venv.get_attr("actuator_mode") == ["fitted"]
+    for v in (venv, kept_venv, fitted_venv):
+        v.close()
+
+
+def test_evaluation_uses_the_fit_unless_training_on_the_ideal_servo():
+    """In-training evals run on the servo trained on: the fit for a fitted or randomized run."""
+    assert eval_actuator("ideal") == IDEAL_ACTUATOR
+    assert eval_actuator("fitted") == FITTED_ACTUATOR
+    assert eval_actuator("randomized") == FITTED_ACTUATOR
 
 
 def test_saved_run_remembers_zero_bias(tmp_path):

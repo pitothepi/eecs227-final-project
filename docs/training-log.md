@@ -1841,6 +1841,53 @@ out-of-distribution):
     change: no more drop at the end of a hold), then `train/explained_variance` ends above
     v22_ctl's (~0.84), since the unpredictable part is gone. `env/success_rate` rises a
     little faster in v22_sw. Near-target loop gain (`loop_gain.py`) lower in v22_sw.
+- **Results** (both finished 2026-11-27, ~2.3 h side by side, slowed by other work on the
+  machine). **The fix helps, clearly, and most of all under delay.**
+  - **Held-out benchmark** (`robust.py`, `heldout_v2.npz`, 500 problems, home start, full
+    speed, last 10 checkpoints averaged = 484–500M; output in
+    `runs/analysis/review-2026-11-26/ab_sw/`). The parent's average reproduces the review's
+    numbers exactly (76.2 / 42.4), so the setup matches.
+
+    | held % | nominal | 33 ms command delay | behind base held (of 65), nominal / delay | `q_cmd` reversals/s, nominal / delay |
+    |---|---|---|---|---|
+    | v22_const avg10 (parent) | 76.2 | 42.4 | 49 / 20 | 2.6 / 8.3 |
+    | v22_ctl avg10 (control) | 72.2 | 28.2 | 42 / 14 | 4.0 / 10.0 |
+    | **v22_sw avg10** | **80.8** | **68.6** | **58 / 36** | **2.2 / 4.3** |
+
+    Paired on the same 500 problems (bootstrap 95% CI): v22_sw − v22_ctl **+8.6 points
+    nominal** [+5.0, +12.2] (66 problems only v22_sw holds, 23 only the control) and **+40.4
+    with delay** [+35.6, +45.2] (217 vs 15). v22_sw − parent: +4.6 [+1.6, +7.8] and +26.2
+    [+21.6, +31.0].
+  - **Training curves** (20M bins, 420 → 480M):
+
+    | | `value_loss` | `explained_variance` | `std` | `env/success_rate` | `ep_rew_mean` | `eval/held_pct` |
+    |---|---|---|---|---|---|---|
+    | v22_sw | 0.0098 → 0.0107 | 0.990 → 0.991 | 0.0074 → 0.0060 | 0.41 → 0.48 | −202 → −99 | 72 → 78 |
+    | v22_ctl | 0.081 → 0.081 | 0.857 → 0.860 | 0.0075 → 0.0071 | 0.35 → 0.34 | −266 → −262 | 71 → 69 |
+
+    `ep_rew_mean` and `env/success_rate` compare directly (VecMonitor sits inside the wrapper,
+    so both count whole 15 s episodes). `value_loss` and `explained_variance` don't: v22_sw's
+    critic is scored on returns that stop at each switch.
+- **Rules applied:**
+  - *v22_sw ≥ v22_ctl + 4, nominal or with delay:* yes, both (+8.6 and +40.4). **The fix
+    helps: keep `--switch-as-time-limit` on for later runs. v22_sw (averaged) is the new
+    candidate policy for the arm.**
+  - *Control vs. its parent:* v22_ctl's average is 4.0 points below v22_const's (−14.2 with
+    delay), right at the 4-point line I set. So 80M more at this rate is itself a small change
+    (downhill), and part of v22_sw's lead over the control is the control slipping. Against
+    the parent, v22_sw still gains +4.6 and +26.2.
+- **Observations:**
+  - **My expectations:** nominal +3 (actual +8.6: better than I guessed); delay ~+10 (actual
+    +40: far better). The direction of the delay gain was right: v22_sw corrects less often
+    (reversals 4.3/s against 10.0/s with delay). Wrong: I expected `value_loss` to *jump* at
+    first as the critic's targets changed; it *fell* 8× from the first update and stayed there,
+    since the new targets are much easier to predict (see the new entry in the TensorBoard
+    guide). `env/success_rate` rose (0.41 → 0.48) while the control's stayed flat.
+  - **σ shrank faster in v22_sw** (0.0074 → 0.0060 vs 0.0075 → 0.0071): a cleaner gradient
+    lets the policy commit sooner. The `_xl` runs collapsed around σ ≈ 0.008 with a decaying
+    rate; this run is at a constant rate and shows no sign of that, but watch it in longer runs.
+  - **Not yet measured:** near-target loop gain (`loop_gain.py`), and the real arm. With delay
+    being the real arm's main problem, v22_sw is the policy to try there next.
 
 ## Candidate ideas (not scheduled)
 

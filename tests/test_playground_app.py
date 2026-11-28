@@ -12,6 +12,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).parent.parent
 APP = REPO / "apps" / "playground.py"
 
@@ -92,6 +94,44 @@ def test_real_arm_needs_a_serial_port():
 
     assert result.returncode == 2
     assert "--serial" in result.stderr
+
+
+def parsed(monkeypatch, *argv: str):
+    """The playground's parsed command line for these arguments."""
+    monkeypatch.setattr(sys, "argv", ["playground.py", *argv])
+
+    return load_playground_app().parse_args()
+
+
+def test_sim_uses_the_fitted_servo_by_default(monkeypatch):
+    """With no servo options, the simulated arms get the fit to the real arm."""
+    from so101ik.actuator import FITTED_ACTUATOR
+
+    app = load_playground_app()
+
+    assert app.sim_actuator(parsed(monkeypatch)) == FITTED_ACTUATOR
+
+
+def test_servo_options_adjust_the_fit(monkeypatch):
+    """--kp/--kv/--friction/--delay-ms replace those fields of the fit; the rest stay."""
+    from so101ik.actuator import FITTED_ACTUATOR
+
+    app = load_playground_app()
+    actuator = app.sim_actuator(parsed(monkeypatch, "--kp", "20", "--delay-ms", "50"))
+
+    assert actuator.kp == 20 and actuator.delay_s == pytest.approx(0.05)
+    assert actuator.kv == FITTED_ACTUATOR.kv and actuator.friction == FITTED_ACTUATOR.friction
+
+
+def test_ideal_sim_gives_the_vendored_servo_and_refuses_adjustments(monkeypatch):
+    """--ideal-sim means the vendored servo; combining it with --kp etc. is a usage error."""
+    from so101ik.actuator import IDEAL_ACTUATOR
+
+    app = load_playground_app()
+
+    assert app.sim_actuator(parsed(monkeypatch, "--ideal-sim")) == IDEAL_ACTUATOR
+    with pytest.raises(SystemExit):
+        parsed(monkeypatch, "--ideal-sim", "--kp", "20")
 
 
 def read_lines(stream, lines: list[str]) -> None:
