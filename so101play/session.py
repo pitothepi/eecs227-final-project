@@ -18,12 +18,17 @@ swap an arm's controller, give a new target stream, pause, or teleport back to r
 "reset to rest" restarts anything; the other changes keep each arm and its ``q_cmd`` exactly
 where they are.
 
-A session can also drive the **real arm** (``real_arm=``): then it has exactly that one arm,
-can't teleport it ("reset to rest" is refused), starts paused (resuming is the go-ahead to
-move). Targets are not limited to any workspace: a goal below the table or
-inside the base is passed to the controller as given, and only the joint limits (``apply_dq``)
-bound the command. The sim is only built when there is no real arm, so this mode needs no
-MuJoCo (it runs on native Windows).
+A session can also drive the **real arm** (``real_arm=``): it is always the first arm, can't
+be teleported ("reset to rest" is refused), and the session starts paused (resuming is the
+go-ahead to move). Targets are not limited to any workspace: a goal below the table or inside
+the base is passed to the controller as given, and only the joint limits (``apply_dq``) bound
+the command.
+
+Next to the real arm you can add simulated arms, each with its own controller and servos, if
+MuJoCo is installed (``sim_available``): they start at the real arm's pose, and
+``snap_sims_to_real`` puts them back there. That shows, live, how the sim's prediction of a
+controller drifts from the hardware. Without MuJoCo (e.g. on Windows on ARM) the real arm
+simply runs alone: nothing here imports MuJoCo until a sim arm is built.
 
 The browser GUI calls these methods from its own threads while ``run_realtime`` ticks in
 another, so every public ``Session`` method takes ``self.lock`` first. ``Rig`` methods don't
@@ -32,6 +37,7 @@ lock: only the session calls them, already holding the lock.
 Read next: ``gui.py`` (the browser side).
 """
 
+import importlib.util
 import threading
 import time
 import zipfile
@@ -235,6 +241,18 @@ class Frame:
     arms: list[ArmFrame]
 
 
+def sim_available() -> bool:
+    """Whether simulated arms can be built here: True if MuJoCo is installed.
+
+    Checked without importing MuJoCo, so a real-arm session on a machine without it (Windows
+    on ARM) never tries to load it.
+    """
+    try:
+        return importlib.util.find_spec("mujoco") is not None
+    except (ImportError, ValueError):
+        return False
+
+
 def make_sim_arm(actuator: Actuator = FITTED_ACTUATOR):
     """A new headless simulated arm at rest.
 
@@ -323,13 +341,25 @@ class Rig:
         Raises:
             RuntimeError: On the real arm (a jump to rest would be a full-speed move).
         """
-        if self.real:
-            raise RuntimeError("the real arm can't be teleported to rest")
+        self.reset_to(REST_Q)
 
-        self.arm.reset(REST_Q)
+
+    def reset_to(self, q: np.ndarray) -> None:
+        """Teleport to q, at rest, command q, clear the controller's memory and the trail.
+
+        Args:
+            q: Joint angles, shape (5,), radians.
+
+        Raises:
+            RuntimeError: On the real arm (a jump would be a full-speed move).
+        """
+        if self.real:
+            raise RuntimeError("the real arm can't be teleported")
+
+        self.arm.reset(q)
         self.q = self.arm.read_q()
         self.gripper = self.arm.read_gripper()
-        self.q_cmd = REST_Q.copy()
+        self.q_cmd = np.array(q, dtype=float)
         self.controller.reset()
         self._clear_history()
 
@@ -425,7 +455,9 @@ class Session:
     Attributes:
         lock: Held by every public method; the GUI and the sim loop run in different threads.
         policies_dir: Folder holding exported policies.
-        real: True when the session drives the real arm (one arm, no teleport).
+        real: True when the session drives the real arm (the first arm; never teleported).
+        sim_available: Whether simulated arms can be added (MuJoCo is installed). Always True
+            without a real arm, since the sim session already runs one.
         rigs: The arms, in slot order. rigs[0] is always the first arm (slot 0).
         kin: Robot kinematics (the same for every arm).
         t: Session clock, seconds of simulated time since launch or the last reset.
@@ -445,12 +477,13 @@ class Session:
             controller: The first arm's controller choice (see ``controller_choices``).
             real_arm: An enabled real arm to drive (it is held where it is), or None for a
                 simulated arm at rest.
-            actuator: Servo model of every simulated arm (see so101ik/actuator.py): by default
-                the one fitted to the real arm.
+            actuator: Starting servo model of simulated arms (see so101ik/actuator.py): by
+                default the one fitted to the real arm. Each arm's can be changed later.
         """
         self.lock = threading.Lock()
         self.policies_dir = Path(policies_dir)
         self.real = real_arm is not None
+        self.sim_available = sim_available()
         self.actuator = actuator
         self.rigs = [Rig(0, controller, self.policies_dir, arm=real_arm, actuator=actuator)]
         self.kin = self.rigs[0].kin
@@ -475,24 +508,26 @@ class Session:
 
     # --- the arms ---------------------------------------------------------------------------
 
-    def add_rig(self, choice: str) -> int:
-        """Add an arm at rest, with its own controller, in the lowest free slot.
+    def add_rig(self, choice: str, actuator: Actuator | None = None) -> int:
+        """Add a simulated arm, with its own controller, in the lowest free slot.
 
-        It joins in on the next tick (so while paused it waits at rest).
+        It starts at rest, or next to the real arm at the real arm's pose. It joins in on the
+        next tick (so while paused it waits where it started).
 
         Args:
             choice: Its controller choice (see ``controller_choices``).
+            actuator: Its servo model, or None for the session's starting one.
 
         Returns:
             The new arm's slot.
 
         Raises:
-            ValueError: If there are already MAX_ARMS arms, the session drives the real arm
-                (it runs alone), or the policy can't run with this code.
+            ValueError: If there are already MAX_ARMS arms, MuJoCo isn't installed (on the
+                real arm), or the policy can't run with this code.
             FileNotFoundError: If choice is a policy file that doesn't exist.
         """
-        if self.real:
-            raise ValueError("the real arm runs alone: no arms can be added")
+        if not self.sim_available:
+            raise ValueError("simulated arms need MuJoCo, which isn't installed here")
 
         with self._add_lock:
             with self.lock:
@@ -500,9 +535,13 @@ class Session:
 
             # Building loads a policy file and a simulation: slow, so done without the lock (the
             # sim keeps ticking meanwhile). If it raises, nothing has been added.
-            rig = Rig(slot, choice, self.policies_dir, actuator=self.actuator)
+            servo = self.actuator if actuator is None else actuator
+            rig = Rig(slot, choice, self.policies_dir, actuator=servo)
 
             with self.lock:
+                if self.real:
+                    rig.reset_to(self.rigs[0].q)  # start where the real arm is now
+
                 if self.gripper_open:
                     rig.arm.set_gripper(True)
 
@@ -562,6 +601,46 @@ class Session:
 
         with self.lock:
             self._find_rig(slot).use_controller(choice, controller)
+
+
+    def actuator_of(self, slot: int) -> Actuator:
+        """The servo model of one simulated arm.
+
+        Args:
+            slot: Which arm.
+
+        Returns:
+            Its Actuator.
+
+        Raises:
+            ValueError: If no arm is in that slot, or it is the real arm (its servos are real).
+        """
+        with self.lock:
+            rig = self._find_rig(slot)
+
+            if rig.real:
+                raise ValueError("the real arm's servos can't be changed")
+
+            return rig.arm.actuator
+
+
+    def set_actuator(self, slot: int, actuator: Actuator) -> None:
+        """Change one simulated arm's servos on the fly. The arm carries on from where it is.
+
+        Args:
+            slot: Which arm.
+            actuator: The new servo settings (see so101ik/actuator.py).
+
+        Raises:
+            ValueError: If no arm is in that slot, or it is the real arm.
+        """
+        with self.lock:
+            rig = self._find_rig(slot)
+
+            if rig.real:
+                raise ValueError("the real arm's servos can't be changed")
+
+            rig.arm.retune(actuator)
 
 
     def _free_slot(self) -> int:
@@ -655,6 +734,25 @@ class Session:
 
             for rig in self.rigs:
                 rig.reset_to_rest()
+
+
+    def snap_sims_to_real(self) -> None:
+        """Teleport every simulated arm to the real arm's current pose, at rest.
+
+        The real arm, the clock and the goal carry on untouched, so the sim arms set off
+        again from exactly where the hardware is.
+
+        Raises:
+            RuntimeError: Without a real arm (use ``reset_to_rest``).
+        """
+        if not self.real:
+            raise RuntimeError("there is no real arm to snap to")
+
+        with self.lock:
+            real_q = self.rigs[0].q
+
+            for rig in self.rigs[1:]:
+                rig.reset_to(real_q)
 
 
     def tick(self) -> bool:

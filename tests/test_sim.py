@@ -224,3 +224,27 @@ def test_sampled_actuators_stay_in_range_and_repeat_with_the_seed():
         for name, (low, high) in ACTUATOR_RANGES.items():
             assert low <= getattr(actuator, name) <= high
     assert sample_actuator(np.random.default_rng(3)) == drawn[3]
+
+
+def test_retune_changes_the_delay_without_a_reset():
+    """retune takes effect live: an ideal arm given a 100 ms delay doesn't move for 3 ticks."""
+    arm = SimArm()
+    arm.retune(Actuator(kp=IDEAL_ACTUATOR.kp, kv=IDEAL_ACTUATOR.kv,
+                        friction=IDEAL_ACTUATOR.friction, delay_s=0.1))
+
+    assert abs(progress_after(arm, joint=0, step=0.1, ticks=3)) < 0.02
+
+
+def test_retune_to_a_shorter_delay_keeps_the_newest_commands():
+    """Shrinking the delay drops the oldest in-flight commands and keeps the newest ones."""
+    slow = Actuator(kp=15.0, kv=0.8, friction=0.12, delay_s=0.1)
+    arm = SimArm(actuator=slow)
+    commands = [HOME_Q + 0.01 * k for k in range(4)]
+
+    for command in commands:
+        arm.write_q_cmd(command)
+    arm.retune(FITTED_ACTUATOR)
+
+    assert len(arm._commands) == 3
+    np.testing.assert_array_equal(arm._commands[-1], commands[-1])
+    np.testing.assert_array_equal(arm._commands[0], commands[-3])

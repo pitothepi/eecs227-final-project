@@ -532,14 +532,61 @@ def real_arm_at_home(tmp_path):
     return arm
 
 
-def test_real_session_runs_one_arm_and_refuses_more(tiny_policy_dir, real_arm):
-    """A real-arm session has exactly one arm; add_rig is refused."""
+def test_real_session_without_mujoco_runs_one_arm_and_refuses_more(tiny_policy_dir, real_arm,
+                                                                    monkeypatch):
+    """Without MuJoCo a real-arm session has exactly one arm; add_rig is refused."""
+    monkeypatch.setattr("so101play.session.sim_available", lambda: False)
     session = Session(tiny_policy_dir, real_arm=real_arm)
 
     assert session.real and len(session.rigs) == 1
     with pytest.raises(ValueError):
         session.add_rig("tuned")
     assert len(session.rigs) == 1
+
+
+def test_sim_arm_added_next_to_the_real_arm_starts_at_its_pose(tiny_policy_dir, real_arm_at_home):
+    """With MuJoCo, add_rig on a real session adds a sim arm at the real arm's pose, held there."""
+    session = Session(tiny_policy_dir, real_arm=real_arm_at_home)
+    slot = session.add_rig("tuned")
+    sim = session.rig(slot)
+
+    assert session.sim_available and not sim.real
+    np.testing.assert_allclose(sim.q, session.rigs[0].q, atol=1e-6)
+    np.testing.assert_allclose(sim.q_cmd, session.rigs[0].q, atol=1e-6)
+
+
+def test_real_and_sim_arms_tick_together(tiny_policy_dir, real_arm_at_home):
+    """One tick steps the real arm (one bus write) and the sim arm next to it, on one target."""
+    session = Session(tiny_policy_dir, real_arm=real_arm_at_home)
+    session.add_rig("tuned")
+    session.set_paused(False)
+    session.set_target(Target(pos=np.array([0.25, 0.05, 0.15])))
+    writes = len(real_arm_at_home._bus.position_writes)
+    sim_before = session.rig(1).q.copy()
+
+    session.tick()
+
+    assert len(real_arm_at_home._bus.position_writes) == writes + 1
+    assert np.abs(session.rig(1).q - sim_before).max() > 0
+
+
+def test_snap_sims_to_real_moves_only_the_sim_arms(tiny_policy_dir, real_arm):
+    """snap_sims_to_real teleports sim arms to the real arm's pose and sends the real arm nothing."""
+    session = Session(tiny_policy_dir, real_arm=real_arm)
+    session.add_rig("tuned")
+    session.rig(1).reset_to(REST_Q)
+    writes = len(real_arm._bus.position_writes)
+
+    session.snap_sims_to_real()
+
+    np.testing.assert_allclose(session.rig(1).q, session.rigs[0].q, atol=1e-6)
+    assert len(real_arm._bus.position_writes) == writes
+
+
+def test_snap_sims_to_real_needs_a_real_arm(tiny_policy_dir):
+    """A sim-only session refuses snap_sims_to_real (reset_to_rest is its reset)."""
+    with pytest.raises(RuntimeError):
+        Session(tiny_policy_dir).snap_sims_to_real()
 
 
 def test_real_session_refuses_reset_to_rest(tiny_policy_dir, real_arm):
@@ -660,3 +707,32 @@ def test_sim_arms_use_the_session_servo_including_added_ones(tiny_policy_dir):
 
     assert default.rigs[0].arm.actuator == FITTED_ACTUATOR
     assert [rig.arm.actuator for rig in ideal.rigs] == [IDEAL_ACTUATOR, IDEAL_ACTUATOR]
+
+
+def test_set_actuator_changes_only_that_arm(tiny_policy_dir):
+    """set_actuator retunes one sim arm live; the others keep their servos."""
+    session = Session(tiny_policy_dir)
+    session.add_rig("naive")
+    session.set_actuator(1, IDEAL_ACTUATOR)
+
+    assert session.actuator_of(0) == FITTED_ACTUATOR
+    assert session.actuator_of(1) == IDEAL_ACTUATOR
+
+
+def test_add_rig_can_start_with_its_own_servo(tiny_policy_dir):
+    """add_rig takes an optional servo; without one the arm gets the session's."""
+    session = Session(tiny_policy_dir)
+    session.add_rig("naive", IDEAL_ACTUATOR)
+    session.add_rig("naive")
+
+    assert [session.actuator_of(slot) for slot in (1, 2)] == [IDEAL_ACTUATOR, FITTED_ACTUATOR]
+
+
+def test_real_arms_servos_cant_be_changed(tiny_policy_dir, real_arm):
+    """The real arm's servos are real: actuator_of and set_actuator refuse it."""
+    session = Session(tiny_policy_dir, real_arm=real_arm)
+
+    with pytest.raises(ValueError):
+        session.actuator_of(0)
+    with pytest.raises(ValueError):
+        session.set_actuator(0, IDEAL_ACTUATOR)

@@ -17,10 +17,12 @@ its own controller, chasing the same goal, drawn on top of the first in a colour
 side-by-side comparison.
 
 On the real arm (``--arm real``): torque comes on holding the current pose and the session
-starts **paused**: press Resume (or Start on the pad) to let it move. There is one arm, no "Reset
-to rest", and the speed starts at 0.3. Targets are NOT limited to a workspace: a goal below the
-table or inside the base will be chased until the joint limits or the hardware stop it. Ctrl-C
-here parks the arm where it started and turns torque off.
+starts **paused**: press Resume (or Start on the pad) to let it move. The speed starts at 0.3.
+Targets are NOT limited to a workspace: a goal below the table or inside the base will be chased
+until the joint limits or the hardware stop it. Ctrl-C here parks the arm where it started and
+turns torque off. If MuJoCo is installed, "Add arm" adds simulated arms next to the real one
+(each with its own controller and servos, starting at the real arm's pose), and "Snap sim arms
+to real arm" puts them back there; without MuJoCo (Windows on ARM) the real arm runs alone.
 
 A gamepad, if one is connected (any brand, Xbox layout), works in both modes:
 
@@ -37,7 +39,10 @@ The simulated arms use servos fitted to the real arm by default (soft, ~1 tick o
 stopping a little short; see so101ik/actuator.py and docs/real-arm-characterization.md), so the
 sim shows what to expect on the hardware. ``--kp``, ``--kv``, ``--friction`` and ``--delay-ms``
 adjust that fit; ``--ideal-sim`` goes back to the stiff, instant servo vendored with the robot's
-model, which every policy before 2026-11-27 was trained on.
+model, which every policy before 2026-11-27 was trained on. Those set where every arm starts;
+each arm's collapsible "Servo" box in the panel then changes its servos live (numbers, or
+the Fitted / Ideal buttons), so arms with the same controller and different servos can be
+compared side by side.
 
 Ctrl-C here stops it.
 
@@ -46,6 +51,7 @@ Read next: ``so101play/session.py`` (what runs each tick), ``so101play/gui.py`` 
 """
 
 import argparse
+import signal
 import threading
 import time
 from pathlib import Path
@@ -79,7 +85,7 @@ def parse_args() -> argparse.Namespace:
                    help="comma-separated policies the pad's A button cycles through after the DLS presets")
     p.add_argument("--no-pad", action="store_true", help="don't look for a gamepad")
 
-    # The simulated servos (ignored with --arm real).
+    # The simulated servos (with --arm real: those of any sim arms added next to it).
     fit = FITTED_ACTUATOR
     p.add_argument("--ideal-sim", action="store_true",
                    help="simulated servos as vendored with the robot model (stiff, instant), "
@@ -228,11 +234,11 @@ def run_playground(args: argparse.Namespace, choices: list[str], arm: RealArm | 
 
     gui = PlaygroundGui(session, host=args.host, port=args.port)
     print(f"playground running: open http://localhost:{gui.port} (Ctrl-C to stop)")
-    if arm is None:
+    if session.sim_available:
         a = session.actuator
         kinds = {IDEAL_ACTUATOR: "as vendored", FITTED_ACTUATOR: "fitted to the real arm"}
         kind = kinds.get(a, "fitted to the real arm, adjusted")
-        print(f"simulated servos {kind}: kp {a.kp:g} N m/rad, kv {a.kv:g}, friction "
+        print(f"simulated arms' servos {kind}: kp {a.kp:g} N m/rad, kv {a.kv:g}, friction "
               f"{a.friction:g} N m, delay {1000 * a.delay_s:.0f} ms")
 
     if arm is not None:
@@ -255,6 +261,12 @@ def run_playground(args: argparse.Namespace, choices: list[str], arm: RealArm | 
 
 
 def main() -> None:
+    # On Windows, treat Ctrl-Break like Ctrl-C (a KeyboardInterrupt), so it too parks the real
+    # arm and turns torque off rather than killing the process on the spot. It is also the only
+    # interrupt another program (e.g. the tests) can send to just this process there.
+    if hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, signal.default_int_handler)
+
     args = parse_args()
 
     # Check the controller choice before starting anything, with a helpful message.

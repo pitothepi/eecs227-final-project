@@ -143,8 +143,16 @@ def read_lines(stream, lines: list[str]) -> None:
 def test_playground_starts_and_stops_with_no_pad_and_no_arm():
     """`apps/playground.py --port 0` in the sim serves the page, prints no traceback, and exits 0 on Ctrl-C."""
     env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+
+    # Windows can't send Ctrl-C to one process, only Ctrl-Break to a process group of its own
+    # (the app treats Ctrl-Break like Ctrl-C there).
+    on_windows = sys.platform == "win32"
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if on_windows else 0
+    interrupt = signal.CTRL_BREAK_EVENT if on_windows else signal.SIGINT
+
     process = subprocess.Popen([sys.executable, str(APP), "--port", "0"], cwd=REPO, env=env,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               creationflags=flags)
     out, err = [], []
     threading.Thread(target=read_lines, args=(process.stdout, out), daemon=True).start()
     threading.Thread(target=read_lines, args=(process.stderr, err), daemon=True).start()
@@ -163,7 +171,7 @@ def test_playground_starts_and_stops_with_no_pad_and_no_arm():
             assert response.status == 200
 
         time.sleep(1.0)  # let the sim tick for a while
-        process.send_signal(signal.SIGINT)
+        process.send_signal(interrupt)
         assert process.wait(timeout=20) == 0
     finally:
         if process.poll() is None:

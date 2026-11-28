@@ -66,11 +66,12 @@ def test_playground_real_session_needs_no_mujoco():
         "    def read_q(self): return HOME_Q.copy()\n"
         "    def write_q_cmd(self, q_cmd): pass\n"
         "    def read_gripper(self): return 0.0\n"
-        "Session(Path('policies'), real_arm=StubArm()).tick()\n"
-        "print('ok')\n"
+        "session = Session(Path('policies'), real_arm=StubArm())\n"
+        "session.tick()\n"
+        "print('ok', session.sim_available)\n"
     )
 
-    assert run_python(code) == "ok"
+    assert run_python(code) == "ok False"  # and it knows sim arms can't be added
 
 
 def test_playground_gui_real_mode_needs_no_mujoco():
@@ -90,6 +91,7 @@ def test_playground_gui_real_mode_needs_no_mujoco():
         "    def read_gripper(self): return 0.0\n"
         "session = Session(Path('policies'), real_arm=StubArm())\n"
         "gui = PlaygroundGui(session, host='127.0.0.1', port=0)\n"
+        "assert not gui.add_arm_button.visible\n"
         "session.set_paused(False)\n"
         "session.tick()\n"
         "gui.draw()\n"

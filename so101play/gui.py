@@ -6,14 +6,17 @@ This module holds no simulation logic. It only
 * turns widget values and gizmo poses into a target (via ``poses`` / ``shapes``) and hands it
   to the session,
 * adds and removes arms: each arm has an ``ArmView`` (its meshes and trail in the scene, its
-  box with a controller dropdown in the panel), all drawn overlaid at the same base, and
+  box with a controller dropdown and, in the sim, a collapsed "Servo" box to retune its
+  servos live), all drawn overlaid at the same base, and
 * redraws the arms, trails and readout when the sim loop calls ``draw()`` after each tick, and
 * offers the actions a gamepad needs (``cycle_controller``, ``next_preset``, ``step_speed``,
   ``toggle_mode``, ``nudge_goal``; see ``pad.py``). They change the same widgets and gizmos the
   mouse does, then run the same handlers, so the pad and the panel always agree.
 
-On the real arm (``session.real``) "Add arm" and "Reset to rest" are hidden, the speed starts
-low, and the readout counts serial read failures.
+On the real arm (``session.real``) the speed starts low and the readout counts serial read
+failures. "Add arm" adds simulated arms next to it, starting at its pose, and "Reset to rest"
+becomes "Snap sim arms to real arm"; without MuJoCo (``session.sim_available``) both are hidden
+and the real arm runs alone.
 
 viser runs widget and gizmo callbacks in its own threads while the sim loop calls ``draw()``
 from another. The session's lock protects the simulation; the GUI's own ``_views_lock`` makes
@@ -29,6 +32,7 @@ from dataclasses import dataclass
 import numpy as np
 import viser
 
+from so101ik.actuator import FITTED_ACTUATOR, IDEAL_ACTUATOR, Actuator
 from so101ik.arm import CONTROL_HZ
 from so101ik.gamepad import Setpoint, change_speed, integrate, next_preset, stick_turn
 from so101ik.kinematics import WEIGHT_CHOICES, Target, quat_to_matrix
@@ -98,6 +102,12 @@ TARGET_DOT_RADIUS = 0.008
 GIZMO_SCALE = 0.08
 MARKER_AXES_LENGTH = 0.05
 
+#: The servo presets each simulated arm's "Servo" box offers as buttons (see so101ik/actuator.py).
+SERVO_PRESETS = {
+    "Fitted": FITTED_ACTUATOR,
+    "Ideal": IDEAL_ACTUATOR,
+}
+
 #: Two gizmo quaternions count as the same rotation when 1 - |dot| is below this (about 0.16
 #: degrees): the drag only translated. Larger = small deliberate turns get ignored; smaller =
 #: rounding in the browser could pass for a turn.
@@ -112,6 +122,15 @@ def weight_label(weight: float) -> str:
 def arm_label(slot: int) -> str:
     """How an arm is named in the panel and the readout, e.g. 0 -> "1", 1 -> "2 orange"."""
     return f"{slot + 1} {ARM_TINT_NAMES[slot]}".strip()
+
+
+def servo_label(actuator: Actuator) -> str:
+    """Which servo preset an Actuator is, for its box: "fitted", "ideal", or "custom"."""
+    for name, preset in SERVO_PRESETS.items():
+        if actuator == preset:
+            return name.lower()
+
+    return "custom"
 
 
 def trail_color(slot: int) -> tuple[int, int, int]:
@@ -169,6 +188,59 @@ def pad_front(points: np.ndarray, length: int) -> np.ndarray:
 
 
 @dataclass
+class ServoBox:
+    """The widgets of one simulated arm's collapsible "Servo" box.
+
+    Attributes:
+        kp: Stiffness, N m/rad.
+        kv: Damping, N m s/rad.
+        friction: Joint dry friction, N m.
+        delay_ms: Command delay, ms.
+        presets: One button per SERVO_PRESETS entry, by name.
+        label: Says which preset the arm is on ("fitted", "ideal" or "custom").
+        syncing: True while ``show`` rewrites the four numbers, so their callbacks don't apply
+            a half-changed servo in between (viser runs callbacks on programmatic changes too).
+    """
+
+    kp: viser.GuiNumberHandle
+    kv: viser.GuiNumberHandle
+    friction: viser.GuiNumberHandle
+    delay_ms: viser.GuiNumberHandle
+    presets: dict[str, viser.GuiButtonHandle]
+    label: viser.GuiMarkdownHandle
+    syncing: bool = False
+
+
+    def actuator(self) -> Actuator:
+        """The servo the four numbers describe."""
+        return Actuator(
+            kp=float(self.kp.value),
+            kv=float(self.kv.value),
+            friction=float(self.friction.value),
+            delay_s=float(self.delay_ms.value) / 1000,
+        )
+
+
+    def show(self, actuator: Actuator) -> None:
+        """Set the four numbers and the label to a servo, without applying anything.
+
+        Args:
+            actuator: The servo to show.
+        """
+        self.syncing = True
+
+        try:
+            self.kp.value = actuator.kp
+            self.kv.value = actuator.kv
+            self.friction.value = actuator.friction
+            self.delay_ms.value = 1000 * actuator.delay_s
+        finally:
+            self.syncing = False
+
+        self.label.content = f"Servo: **{servo_label(actuator)}**"
+
+
+@dataclass
 class ArmView:
     """The viser handles that show one arm: its meshes and trail in the scene, its panel box.
 
@@ -179,6 +251,7 @@ class ArmView:
         dropdown: The arm's controller dropdown.
         message: Text under the dropdown saying why a policy was refused (empty otherwise).
         folder: The arm's panel box, or None for arm 1 (whose "Controller" box stays for good).
+        servo: The arm's "Servo" box, or None for the real arm.
     """
 
     slot: int
@@ -187,6 +260,7 @@ class ArmView:
     dropdown: viser.GuiDropdownHandle
     message: viser.GuiMarkdownHandle
     folder: viser.GuiFolderHandle | None = None
+    servo: ServoBox | None = None
 
 
     def remove(self) -> None:
@@ -376,22 +450,21 @@ class PlaygroundGui:
             self.controller_message = gui.add_markdown("")  # says why a policy was refused
             self.add_arm_button = gui.add_button(
                 "Add arm",
-                hint="Another arm with its own controller, chasing the same goal.",
+                hint="Another arm with arm 1's controller and servos, chasing the same goal.",
             )
+            servo = None if self.session.real else self._build_servo_box(0)
 
         meshes, trail = self._add_arm_scene(0)
-        self._views[0] = ArmView(0, meshes, trail, self.controller, self.controller_message)
+        self._views[0] = ArmView(0, meshes, trail, self.controller, self.controller_message,
+                                 servo=servo)
 
         with gui.add_folder("Simulation"):
             self.pause = gui.add_button("Resume" if self.session.paused else "Pause")
             self.gripper = gui.add_button("Open gripper", hint="Ignored while paused.")
-            self.reset = gui.add_button(
-                "Reset to rest",
-                hint="Teleport every arm back to rest. The goal stays.",
-            )
+            self.reset = self._add_reset_button()
 
-        # The real arm runs alone and can't be teleported (the session refuses both anyway).
-        if self.session.real:
+        # Without MuJoCo there can be no sim arms: the real arm runs alone.
+        if not self.session.sim_available:
             self.add_arm_button.visible = False
             self.reset.visible = False
 
@@ -403,12 +476,29 @@ class PlaygroundGui:
         self.reset.on_click(lambda _event: self.reset_to_rest())
 
 
+    def _add_reset_button(self) -> viser.GuiButtonHandle:
+        """The reset button: "Reset to rest" in the sim, "Snap sim arms to real arm" next to it.
+
+        The real arm can't be teleported, so with it the button only moves the sim arms.
+        """
+        if self.session.real:
+            return self.server.gui.add_button(
+                "Snap sim arms to real arm",
+                hint="Teleport every sim arm to where the real arm is now. The goal stays.",
+            )
+
+        return self.server.gui.add_button(
+            "Reset to rest",
+            hint="Teleport every arm back to rest. The goal stays.",
+        )
+
+
     def _build_arm_box(
         self,
         slot: int,
         choice: str,
-    ) -> tuple[viser.GuiFolderHandle, viser.GuiDropdownHandle, viser.GuiMarkdownHandle]:
-        """An added arm's panel box: its controller dropdown, a message line and a red ✕ button.
+    ) -> tuple[viser.GuiFolderHandle, viser.GuiDropdownHandle, viser.GuiMarkdownHandle, ServoBox]:
+        """An added arm's panel box: controller dropdown, message line, Servo box and a red ✕.
 
         The ✕ sits inside the box because viser folder headers can't hold buttons.
 
@@ -417,7 +507,7 @@ class PlaygroundGui:
             choice: The controller it starts with.
 
         Returns:
-            The box (a folder), its dropdown and its message.
+            The box (a folder), its dropdown, its message and its Servo box.
         """
         gui = self.server.gui
 
@@ -428,12 +518,61 @@ class PlaygroundGui:
                 initial_value=choice,
             )
             message = gui.add_markdown("")
+            servo = self._build_servo_box(slot)
             remove_button = gui.add_button("Remove arm", icon=viser.Icon.X, color="red")
 
         dropdown.on_update(lambda _event: self._on_controller_change(slot))
         remove_button.on_click(lambda _event: self.remove_arm(slot))
 
-        return folder, dropdown, message
+        return folder, dropdown, message, servo
+
+
+    def _build_servo_box(self, slot: int) -> ServoBox:
+        """A collapsed "Servo" box inside an arm's box: its four servo numbers and preset buttons.
+
+        Call it inside the arm's folder, so the box nests there. Editing a number applies at
+        once; a preset button sets all four.
+
+        Args:
+            slot: Which simulated arm.
+
+        Returns:
+            The box's widgets, showing the arm's current servo.
+        """
+        gui = self.server.gui
+        fit = FITTED_ACTUATOR
+
+        with gui.add_folder("Servo", expand_by_default=False):
+            label = gui.add_markdown("")
+            buttons = {name: gui.add_button(name) for name in SERVO_PRESETS}
+            kp = gui.add_number(
+                "Stiffness kp", fit.kp, min=0.1, step=0.5,
+                hint="N m/rad. Higher = stiffer, faster, less sag. Fit 15, ideal 998.",
+            )
+            kv = gui.add_number(
+                "Damping kv", fit.kv, min=0.0, step=0.05,
+                hint="N m s/rad. Higher = slower, less overshoot. Fit 0.8, ideal 2.7.",
+            )
+            friction = gui.add_number(
+                "Friction (N m)", fit.friction, min=0.0, step=0.01,
+                hint="Dry friction per joint: the arm stops short of its command. Fit 0.12.",
+            )
+            delay_ms = gui.add_number(
+                "Delay (ms)", 1000 * fit.delay_s, min=0.0, max=500.0, step=1.0,
+                hint="Extra command delay, on top of the sim's own tick. Fit 33, ideal 0.",
+            )
+
+        box = ServoBox(kp, kv, friction, delay_ms, buttons, label)
+        box.show(self.session.actuator_of(slot))
+
+        for number in (kp, kv, friction, delay_ms):
+            number.on_update(lambda _event: self._on_servo_edit(slot))
+
+        for name, button in buttons.items():
+            preset = SERVO_PRESETS[name]
+            button.on_click(lambda _event, preset=preset: self.set_servo(slot, preset))
+
+        return box
 
 
     def _build_goal_panel(self) -> None:
@@ -623,23 +762,24 @@ class PlaygroundGui:
 
 
     def add_arm(self) -> None:
-        """Add an arm at rest, starting with arm 1's current controller, and show it.
+        """Add an arm at rest, starting with arm 1's current controller and servo, and show it.
 
         If that controller can't be loaded (e.g. the policy file changed on disk) or there are
         already MAX_ARMS arms, nothing is added and arm 1's box says why.
         """
         choice = self.session.rig(0).controller_name
+        actuator = None if self.session.real else self.session.actuator_of(0)
 
         try:
-            slot = self.session.add_rig(choice)
+            slot = self.session.add_rig(choice, actuator)
         except (FileNotFoundError, ValueError) as error:
             self.controller_message.content = f"Can't add an arm: {error}"
             return
 
         # The session already ticks the new arm; draw() skips it until its view is in the dict.
         meshes, trail = self._add_arm_scene(slot)
-        folder, dropdown, message = self._build_arm_box(slot, choice)
-        view = ArmView(slot, meshes, trail, dropdown, message, folder)
+        folder, dropdown, message, servo = self._build_arm_box(slot, choice)
+        view = ArmView(slot, meshes, trail, dropdown, message, folder, servo)
 
         with self._views_lock:
             self._views[slot] = view
@@ -708,6 +848,42 @@ class PlaygroundGui:
         view.message.content = ""
 
 
+    def set_servo(self, slot: int, actuator: Actuator) -> None:
+        """Give one simulated arm new servos (e.g. from a preset button) and show them in its box.
+
+        Args:
+            slot: Which arm. An arm that is gone, or the real arm, is ignored.
+            actuator: The new servo settings.
+        """
+        with self._views_lock:
+            view = self._views.get(slot)
+
+        if view is None or view.servo is None:
+            return
+
+        try:
+            self.session.set_actuator(slot, actuator)
+        except ValueError:
+            return  # the arm was just removed
+
+        view.servo.show(actuator)
+
+
+    def _on_servo_edit(self, slot: int) -> None:
+        """Apply an edited number in an arm's Servo box (skipped while ``show`` rewrites them).
+
+        Args:
+            slot: Which arm's box changed.
+        """
+        with self._views_lock:
+            view = self._views.get(slot)
+
+        if view is None or view.servo is None or view.servo.syncing:
+            return
+
+        self.set_servo(slot, view.servo.actuator())
+
+
     def rescan_policies(self) -> None:
         """Re-read the policies folder into every arm's dropdown, keeping each one's choice."""
         with self._views_lock:
@@ -753,7 +929,12 @@ class PlaygroundGui:
 
 
     def reset_to_rest(self) -> None:
-        """Teleport every arm back to rest, which also closes the gripper."""
+        """The reset button: every arm back to rest (closing the gripper), or, next to the real
+        arm, every sim arm to the real arm's pose."""
+        if self.session.real:
+            self.session.snap_sims_to_real()
+            return
+
         self.session.reset_to_rest()
         self._label_gripper()
 

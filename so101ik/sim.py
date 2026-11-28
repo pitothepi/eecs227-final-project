@@ -135,6 +135,30 @@ class SimArm(Arm):
         self.actuator = actuator
 
 
+    def retune(self, actuator: Actuator) -> None:
+        """Switch to a different servo model right now, without resetting the arm.
+
+        For live tweaking (the playground's servo boxes). Gain, damping and friction apply
+        from the next tick anyway; this also resizes the delay line. Commands still in flight
+        are kept: a shorter delay drops the oldest ones (the servo skips ahead), a longer one
+        repeats the oldest (the servo holds it a little longer).
+
+        Args:
+            actuator: The new servo settings.
+        """
+        self.actuator = actuator
+        in_flight = list(self._commands)
+
+        delay_substeps = round(actuator.delay_s * CONTROL_HZ * SUBSTEPS)
+        ticks_back, self._split = divmod(delay_substeps, SUBSTEPS)
+        length = ticks_back + 2
+
+        # Keep the newest `length` commands, padding the front with the oldest if too few.
+        padding = [in_flight[0]] * max(0, length - len(in_flight))
+        kept = padding + in_flight[-length:]
+        self._commands = deque(kept, maxlen=length)
+
+
     def read_q(self) -> np.ndarray:
         """Measured joint angles, shape (5,), radians."""
         return self.data.qpos[:5].copy()

@@ -9,6 +9,7 @@ import pytest
 from so101ik.arm import CONTROL_HZ, JOINT_IDS, RealArm, rad_to_ticks
 from so101ik.gamepad import PITCH_RATE, ROLL_RATE
 from so101ik.kinematics import HOME_Q, Target, quat_to_matrix
+from so101ik.actuator import FITTED_ACTUATOR, IDEAL_ACTUATOR
 from so101play.gui import (
     ADDED_ARM_OPACITY,
     ARM_TINTS,
@@ -353,10 +354,34 @@ def nudge_for(gui: PlaygroundGui, axes: dict, seconds: float) -> None:
         gui.nudge_goal(axes, 1.0 / CONTROL_HZ)
 
 
-def test_real_mode_hides_add_arm_and_reset_and_starts_slow(real_gui):
-    """On the real arm "Add arm" and "Reset to rest" are hidden and the speed starts at 0.3."""
-    assert not real_gui.add_arm_button.visible and not real_gui.reset.visible
+def test_real_mode_starts_slow_and_offers_sim_arms(real_gui):
+    """On the real arm the speed starts at 0.3, and with MuJoCo "Add arm" and a snap button show."""
     assert real_gui.speed.value == pytest.approx(REAL_START_SPEED)
+    assert real_gui.add_arm_button.visible and real_gui.reset.visible
+    assert real_gui.reset.label == "Snap sim arms to real arm"
+
+
+def test_real_mode_without_mujoco_hides_add_arm_and_reset(tiny_policy_dir, tmp_path, monkeypatch):
+    """Without MuJoCo the real arm runs alone: "Add arm" and the reset button are hidden."""
+    monkeypatch.setattr("so101play.session.sim_available", lambda: False)
+    session = Session(tiny_policy_dir, real_arm=real_arm_at_home(tmp_path))
+    playground = PlaygroundGui(session, host="127.0.0.1", port=0)
+
+    try:
+        assert not playground.add_arm_button.visible and not playground.reset.visible
+    finally:
+        playground.stop()
+
+
+def test_real_mode_adds_a_sim_arm_with_a_servo_box(real_gui):
+    """Add arm next to the real arm gives a sim arm (with a Servo box on the fit); the snap button
+    puts it back at the real arm's pose."""
+    real_gui.add_arm()
+    real_gui.session.rig(1).reset_to(REST_Q)
+
+    assert real_gui._views[1].servo.actuator() == FITTED_ACTUATOR
+    real_gui.reset_to_rest()
+    np.testing.assert_allclose(real_gui.session.rig(1).q, real_gui.session.rigs[0].q, atol=1e-6)
 
 
 def test_real_mode_starts_paused_with_a_resume_button(real_gui):
@@ -623,3 +648,46 @@ def test_raw_pad_rotation_turns_the_gizmo_without_limits(gui, stick, axis, sign)
     quat[0], quat[1 + axis] = np.cos(half), np.sin(half)
     expected = start @ quat_to_matrix(quat)
     np.testing.assert_allclose(quat_to_matrix(np.array(gui.target_gizmo.wxyz)), expected, atol=1e-6)
+
+
+def test_servo_box_shows_the_arms_servo(gui):
+    """Arm 1's Servo box shows its servo (the fit by default) and labels it."""
+    box = gui._views[0].servo
+
+    assert box.actuator() == FITTED_ACTUATOR
+    assert "fitted" in box.label.content
+
+
+def test_servo_preset_button_retunes_only_that_arm(gui):
+    """The Ideal button gives that arm the vendored servo and updates its numbers and label."""
+    gui.add_arm()
+    gui.set_servo(1, IDEAL_ACTUATOR)
+
+    assert gui.session.actuator_of(0) == FITTED_ACTUATOR
+    assert gui.session.actuator_of(1) == IDEAL_ACTUATOR
+    assert gui._views[1].servo.kp.value == pytest.approx(IDEAL_ACTUATOR.kp)
+    assert "ideal" in gui._views[1].servo.label.content
+
+
+def test_editing_a_servo_number_applies_it(gui):
+    """Changing one number in the box retunes the arm at once and labels it custom."""
+    box = gui._views[0].servo
+    box.delay_ms.value = 60.0
+
+    assert gui.session.actuator_of(0).delay_s == pytest.approx(0.060)
+    assert gui.session.actuator_of(0).kp == pytest.approx(FITTED_ACTUATOR.kp)
+    assert "custom" in box.label.content
+
+
+def test_added_arm_starts_with_arm_1s_servo(gui):
+    """A new arm copies arm 1's current servo, as it copies its controller."""
+    gui.set_servo(0, IDEAL_ACTUATOR)
+    gui.add_arm()
+
+    assert gui.session.actuator_of(1) == IDEAL_ACTUATOR
+    assert gui._views[1].servo.actuator() == IDEAL_ACTUATOR
+
+
+def test_real_mode_has_no_servo_box(real_gui):
+    """The real arm's box has no Servo box: its servos are real."""
+    assert real_gui._views[0].servo is None
