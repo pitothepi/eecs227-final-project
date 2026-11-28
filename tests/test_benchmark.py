@@ -2,13 +2,18 @@
 
 import numpy as np
 
+from so101ik import benchmark as benchmark_module
 from so101ik.benchmark import (
     BENCHMARK_PATH,
     EPISODE_TICKS,
+    REAL_MIN_X,
+    REAL_MIN_Z,
     flips_per_second,
     load_benchmark,
     make_benchmark,
+    real_arm_ids,
     run_episode,
+    run_episode_from_home,
 )
 from so101ik.controllers import DLSController
 from so101ik.kinematics import HOME_Q
@@ -132,3 +137,48 @@ def test_dls_barely_flips_when_holding():
     problem = make_benchmark(1, seed=8)[0]
     row = run_episode(sim, DLSController(sim.kin), problem, speed=1.0, problem_id=0, start="home")
     assert row["held"] and row["flips_per_s"] < 1.0
+
+
+
+def test_real_arm_ids_are_the_first_safe_unmixed_targets_in_front():
+    """real_arm_ids picks, in file order, only unmixed targets in front of and above the base."""
+    problems = load_benchmark()
+
+    ids = real_arm_ids(problems, 20)
+
+    assert len(ids) == 20 and ids == sorted(ids)
+    for i in range(ids[-1] + 1):
+        target = problems[i].target
+        safe = target.pos[0] >= REAL_MIN_X and target.pos[2] >= REAL_MIN_Z and not problems[i].mixed
+        assert (i in ids) == safe  # none skipped, none extra
+
+
+def test_episode_from_home_moves_home_first_and_scores_like_the_sim_benchmark():
+    """On an arm that can't teleport: the start is home, and the row matches run_episode's."""
+    problems = load_benchmark()
+    problem_id = real_arm_ids(problems, 1)[0]
+    arm = SimArm(q0=HOME_Q + 0.2)  # somewhere else first: it has to move home itself
+    controller = DLSController(arm.kin, preset="tuned")
+
+    row, last_cmd = run_episode_from_home(arm, controller, problems[problem_id], 0.3, problem_id,
+                                          arm.read_q())
+    reference = run_episode(SimArm(), controller, problems[problem_id], 0.3, problem_id, "home")
+
+    assert set(row) == set(reference)
+    assert row["start"] == "home" and row["held"] == reference["held"]
+    assert abs(row["final_pos_mm"] - reference["final_pos_mm"]) < 1.0
+    np.testing.assert_allclose(last_cmd, arm.read_q(), atol=0.05)  # the command it ended on
+
+
+def test_episode_cut_short_by_ctrl_c_is_not_scored(monkeypatch):
+    """If run_loop returns early (Ctrl-C), the episode gives no row instead of a bogus score."""
+    problems = load_benchmark()
+    real_run_loop = benchmark_module.run_loop
+    monkeypatch.setattr(benchmark_module, "run_loop",
+                        lambda arm, ctrl, fn, ticks: real_run_loop(arm, ctrl, fn, 10))
+    arm = SimArm()
+
+    row, _ = run_episode_from_home(arm, DLSController(arm.kin, preset="tuned"), problems[2], 0.3,
+                                   2, arm.read_q())
+
+    assert row is None

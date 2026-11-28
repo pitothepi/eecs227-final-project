@@ -19,21 +19,23 @@ for EPISODE_TICKS, and scores it:
 Each problem can start from its own random pose (``start="random"``, sometimes awkward) or from
 HOME_Q (``start="home"``). Random starts expose joint-limit traps; home starts measure precision.
 
+Loading and scoring need numpy only, so ``apps/reach_real.py`` scores real-arm episodes exactly
+the same way; only ``make_benchmark`` (sampling, collision checks) needs MuJoCo.
+
 Read next: ``apps/eval_reach.py`` (the command-line runner).
 """
 
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
 import numpy as np
 
-from so101ik.arm import CONTROL_HZ
+from so101ik.arm import CONTROL_HZ, Arm
 from so101ik.controllers import Controller, within_tolerance
 from so101ik.kinematics import HOME_Q, Target
 from so101ik.loop import run_loop
-from so101ik.sampling import sample_target, sample_valid_q
-from so101ik.sim import SimArm
 
 #: The committed benchmark file.
 BENCHMARK_PATH = Path(__file__).resolve().parent.parent / "benchmarks" / "reach_v1.npz"
@@ -47,6 +49,18 @@ HOLD_TICKS = CONTROL_HZ
 #: Joint steps smaller than this (radians) count as "not moving" when counting direction flips,
 #: so numerical dust doesn't register as jitter.
 FLIP_DEADBAND = 1e-5
+
+#: Arm episodes that can't teleport (the real arm): seconds to move back to HOME_Q in a straight
+#: joint-space line before each problem, then to let it settle. Shorter = quicker test, but a
+#: harder swing.
+RETURN_S = 2.5
+SETTLE_S = 0.5
+
+#: Which problems are safe and fair to run on the real arm: in front of the base by at least
+#: REAL_MIN_X, at least REAL_MIN_Z above the base plane, and not "mixed" (a mixed target's
+#: orientation comes from another pose, so it is often unreachable).
+REAL_MIN_X = 0.10
+REAL_MIN_Z = 0.05
 
 
 @dataclass
@@ -81,6 +95,10 @@ def make_benchmark(n: int, seed: int) -> list[Problem]:
     Returns:
         The problems.
     """
+    # Imported here: they need MuJoCo, and the rest of this module must run without it.
+    from so101ik.sampling import sample_target, sample_valid_q
+    from so101ik.sim import SimArm
+
     sim = SimArm()  # scratch arm for collision checks
     rng = np.random.default_rng(seed)
     problems = []
@@ -158,7 +176,7 @@ def flips_per_second(q_cmd: np.ndarray) -> float:
 
 
 def run_episode(
-    sim: SimArm,
+    sim: "SimArm",  # noqa: F821  (a string: SimArm needs MuJoCo, imported only where used)
     controller: Controller,
     problem: Problem,
     speed: float,
@@ -182,13 +200,120 @@ def run_episode(
     Returns:
         One result row (see the module docstring for the fields).
     """
-    # Run the episode.
     target = replace(problem.target, speed=speed)
     q_start = START_POSES[start](problem)
     sim.reset(q_start)
     rows = run_loop(sim, controller, lambda t: target, EPISODE_TICKS, on_tick)
 
-    # Score it.
+    return score_episode(rows, q_start, problem, controller, speed, problem_id, start)
+
+
+def real_arm_ids(problems: list[Problem], n: int) -> list[int]:
+    """The first n problems that are safe and fair to run on the real arm (see REAL_MIN_X).
+
+    Chosen by position in the file, never by how any controller did, so the set isn't biased.
+
+    Args:
+        problems: The benchmark.
+        n: How many to pick.
+
+    Returns:
+        Problem indices, ascending.
+    """
+    ids = []
+
+    for i, problem in enumerate(problems):
+        pos = problem.target.pos
+        if pos[0] >= REAL_MIN_X and pos[2] >= REAL_MIN_Z and not problem.mixed:
+            ids.append(i)
+        if len(ids) == n:
+            break
+
+    return ids
+
+
+def move_to(arm: Arm, q_from: np.ndarray, q_goal: np.ndarray, seconds: float) -> None:
+    """Command a straight joint-space line from q_from to q_goal over ``seconds``.
+
+    Args:
+        arm: The arm (enabled, if real).
+        q_from: Where the command starts, shape (5,), radians.
+        q_goal: Where it ends, shape (5,), radians.
+        seconds: Duration, s (also how long it sleeps on a real-time arm).
+    """
+    ticks = max(1, round(seconds * CONTROL_HZ))
+
+    for k in range(1, ticks + 1):
+        arm.write_q_cmd(q_from + (k / ticks) * (q_goal - q_from))
+        if arm.realtime:
+            time.sleep(1.0 / CONTROL_HZ)
+
+
+def run_episode_from_home(
+    arm: Arm,
+    controller: Controller,
+    problem: Problem,
+    speed: float,
+    problem_id: int,
+    q_cmd: np.ndarray,
+) -> tuple[dict | None, np.ndarray]:
+    """Run one problem on an arm that can't teleport: move to HOME_Q, settle, run, score.
+
+    The start pose in the score is wherever the arm actually settled (a real joint can rest a
+    little short of its command).
+
+    Args:
+        arm: The arm (enabled, if real).
+        controller: The controller under test.
+        problem: The problem (its own start pose is ignored: this is a "home" start).
+        speed: Target.speed to run at, (0, 1].
+        problem_id: Index of the problem, copied into the result.
+        q_cmd: The arm's current command, shape (5,), radians (where the move home starts).
+
+    Returns:
+        ``(result, q_cmd)``: the scored row (None if Ctrl-C cut the episode short) and the
+        last command sent.
+    """
+    move_to(arm, q_cmd, HOME_Q, RETURN_S)
+    move_to(arm, HOME_Q, HOME_Q, SETTLE_S)
+    q_start = arm.read_q()
+
+    target = replace(problem.target, speed=speed)
+    rows = run_loop(arm, controller, lambda t: target, EPISODE_TICKS)
+    if not rows:
+        return None, HOME_Q.copy()
+
+    last_cmd = rows[-1]["q_cmd"]
+    if len(rows) < EPISODE_TICKS:
+        return None, last_cmd  # stopped by Ctrl-C
+
+    return score_episode(rows, q_start, problem, controller, speed, problem_id, "home"), last_cmd
+
+
+def score_episode(
+    rows: list[dict],
+    q_start: np.ndarray,
+    problem: Problem,
+    controller: Controller,
+    speed: float,
+    problem_id: int,
+    start: str,
+) -> dict:
+    """Score one finished episode (sim or real arm) the benchmark's way.
+
+    Args:
+        rows: The episode's log, EPISODE_TICKS rows from loop.run_loop.
+        q_start: Joint angles the episode started from, shape (5,), radians.
+        problem: The problem.
+        controller: The controller that ran (for its name).
+        speed: Target.speed the episode ran at.
+        problem_id: Index of the problem, copied into the result.
+        start: Kind of start ("random", "home"), copied into the result.
+
+    Returns:
+        One result row (see the module docstring for the fields).
+    """
+    target = replace(problem.target, speed=speed)
     err = np.array([row["err"] for row in rows])
     ok = np.array([within_tolerance(e, target) for e in err])
     q = np.array([q_start] + [row["q"] for row in rows])
