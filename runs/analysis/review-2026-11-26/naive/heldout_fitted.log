@@ -1,0 +1,8 @@
+500/2000
+1000/2000
+1500/2000
+2000/2000
+fitted nominal      naive      n=500 reached  77.2 held  42.8  behind held 4/65  flips  1.82  floor eps 3  self eps 23  base eps 0
+fitted nominal      dls:g0.3_d0_cnone n=500 reached  77.8 held  77.4  behind held 21/65  flips  0.42  floor eps 3  self eps 23  base eps 0
+fitted cmd1         naive      n=500 reached  20.6 held   0.0  behind held 0/65  flips  2.54  floor eps 58  self eps 25  base eps 0
+fitted cmd1         dls:g0.3_d0_cnone n=500 reached  78.2 held  71.0  behind held 16/65  flips  0.78  floor eps 5  self eps 21  base eps 0

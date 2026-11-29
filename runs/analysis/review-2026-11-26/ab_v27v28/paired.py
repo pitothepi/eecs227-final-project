@@ -4,7 +4,8 @@ Reads every robust.py CSV given on the command line (the problems are fixed, so 
 different runs pair up by problem id). Same method as ../ab_v25v26/paired.py.
 
 Usage (from the review folder):
-    python ab_v27v28/paired.py ab_v27v28/heldout_*.csv ab_v25v26/heldout_*.csv dls_fitted/heldout_*.csv
+    python ab_v27v28/paired.py ab_v27v28/heldout_*.csv ab_v25v26/heldout_*.csv dls_fitted/heldout_*.csv \
+        naive/heldout_*.csv
 """
 
 import csv
@@ -20,6 +21,10 @@ PAIRS = [
     ("file:v28_avg10", "file:v27_avg10"),
     ("file:v28_avg10", "file:v22_sw_avg10"),
     ("file:v28_avg10", "dls:g0.3"),
+    # Naive pseudo-inverse IK (../naive/), at its textbook gain 0.5 and at DLS's retuned 0.3.
+    ("file:v28_avg10", "naive"),
+    ("file:v28_avg10", "dls:g0.3_d0_cnone"),
+    ("dls:g0.3", "dls:g0.3_d0_cnone"),
 ]
 
 #: Bootstrap resamples per difference. More = steadier interval ends, slower.

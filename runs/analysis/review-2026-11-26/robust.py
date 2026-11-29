@@ -264,6 +264,9 @@ def get_ctrl(name: str, kin):
     if name not in W["ctrls"]:
         if name == "dls":
             ctrl = DLSController(kin, "tuned")
+        elif name == "naive":
+            # Textbook pseudo-inverse IK: no damping, no error clamp, gain 0.5.
+            ctrl = DLSController(kin, "naive")
         elif name.startswith("dls:"):
             ctrl = make_dls(name[4:], kin)
         elif name == "dls_rollfix":

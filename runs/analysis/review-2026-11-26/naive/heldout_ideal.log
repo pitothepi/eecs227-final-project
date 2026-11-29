@@ -1,0 +1,8 @@
+500/2000
+1000/2000
+1500/2000
+2000/2000
+ideal  nominal      naive      n=500 reached  73.2 held  72.6  behind held 7/65  flips  1.04  floor eps 6  self eps 15  base eps 0
+ideal  nominal      dls:g0.3_d0_cnone n=500 reached  73.0 held  72.4  behind held 7/65  flips  1.04  floor eps 6  self eps 15  base eps 0
+ideal  cmd1         naive      n=500 reached  74.8 held  74.4  behind held 11/65  flips  0.69  floor eps 7  self eps 20  base eps 0
+ideal  cmd1         dls:g0.3_d0_cnone n=500 reached  74.8 held  74.4  behind held 11/65  flips  0.67  floor eps 7  self eps 20  base eps 0

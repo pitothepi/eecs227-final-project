@@ -2102,6 +2102,8 @@ out-of-distribution):
     | held % (behind base held, of 65; flips/s) | ideal | ideal + 33 ms | fitted | fitted + 33 ms |
     |---|---|---|---|---|
     | DLS gain 0.3 (retuned) | 82.2 (32; 0.0) | 82.2 (32; 0.0) | **83.0** (34; 0.0) | **82.8** (33; 0.1) |
+    | naive IK (pseudo-inverse, gain 0.5) | 72.6 (7; 1.0) | 74.4 (11; 0.7) | 42.8 (4; 1.8) | 0.0 (0; 2.5) |
+    | naive IK, gain 0.3 | 72.4 (7; 1.0) | 74.4 (11; 0.7) | 77.4 (21; 0.4) | 71.0 (16; 0.8) |
     | v25 avg10 @ 160M (ideal-trained) | 48.6 (21; 6.3) | 37.4 (12; 8.4) | 4.2 (0; 13.3) | 3.2 (0; 12.9) |
     | v26 avg10 @ 160M (ideal-trained) | **81.8** (41; 1.8) | **73.8** (31; 3.6) | 8.2 (0; 8.2) | 4.6 (0; 8.5) |
     | v22_sw avg10 @ 500M (ideal-trained) | 80.8 (58; 2.3) | 67.6 (35; 4.3) | 21.4 (2; 8.4) | 12.2 (0; 9.2) |
@@ -2117,6 +2119,15 @@ out-of-distribution):
     | v28 − v27 | +8.0 [+4.6, +11.6] | +6.0 [+3.4, +8.8] | +26.4 [+22.0, +31.0] | +31.8 [+27.2, +36.2] |
     | v28 − v22_sw | −65.8 [−70.0, −61.4] | −58.8 [−63.2, −54.4] | +53.8 [+49.2, +58.2] | +58.4 [+54.0, +62.6] |
     | v28 − DLS gain 0.3 | −67.2 [−71.4, −62.8] | −73.4 [−77.2, −69.2] | **−7.8** [−10.6, −5.0] | **−12.2** [−15.6, −9.2] |
+    | v28 − naive IK | −57.6 [−62.6, −52.8] | −65.6 [−70.0, −61.0] | **+32.4** [+27.8, +36.8] | **+70.6** [+66.6, +74.6] |
+    | v28 − naive IK, gain 0.3 | −57.4 [−62.2, −52.8] | −65.6 [−70.0, −61.2] | −2.2 [−5.4, +1.0] | −0.4 [−4.2, +3.4] |
+    | DLS gain 0.3 − naive IK, gain 0.3 | +9.8 [+7.0, +12.6] | +7.8 [+5.4, +10.4] | +5.6 [+3.4, +7.8] | +11.8 [+8.8, +14.8] |
+
+    Naive IK (`DLSController(preset="naive")`: no damping, no error clamp) was added to
+    `robust.py` as `naive` on 2026-11-28; the gain-0.3 variant is `dls:g0.3_d0_cnone`. Output
+    in `naive/`. Naive IK has the most self-collision episodes of anything here (15–25 per
+    condition; DLS 0–1, v28 6–11), and textbook naive on fitted + 33 ms hits the floor in 58
+    episodes.
 
     Reached %, ideal / fitted servo, nominal: v27 75.0 / 73.4, v28 75.8 / 79.6. Self-collision
     episodes on the fitted servo: v28 10 (nominal) and 11 (+33 ms), DLS 1, v27 1–3.
@@ -2155,6 +2166,16 @@ out-of-distribution):
     robustness the randomization was for; DLS at its old gain lost everything there.
   - **v28 still flips 3.8/s on the fitted servo** (DLS 0.0), and has 10× DLS's self-collision
     episodes (10 vs 1).
+  - **Against naive IK, v28 wins on the fitted servo only if naive keeps its textbook gain.**
+    Naive at gain 0.5 holds 42.8% there and 0.0% with 33 ms more, where v28 holds 75.2% and
+    70.6% (+32.4 and +70.6). At gain 0.3 naive holds 77.4% and 71.0%, and v28 ties it (−2.2 and
+    −0.4, both intervals spanning 0). Behind the base v28 is still ahead (36 vs 21 of 65). So
+    on this servo the gain does most of the work: retuning it takes naive from 43% to 77%, and
+    damping plus the error clamp add another 5.6 (11.8 with delay) on top. The policy learned
+    roughly what a retuned textbook IK gets, without anyone picking its gain.
+  - **Naive's gain barely matters on the ideal servo** (72.6 vs 72.4; tuned DLS 83.0 vs 82.2
+    too). Likely because the stiff servo follows any of these steps within a tick, so the
+    gain only shows up once the servo lags (not checked).
   - **v27 plateaued from ~180M.** `env/success_rate` sat at 0.28–0.30 for the last ~140M and
     `eval/held_pct` at ~46–58. The extra 160M bought almost nothing for v27 (+0.03 success,
     eval flat). v28 was still creeping up: success 0.368 → 0.399, eval held 70 → 78 from 160M
