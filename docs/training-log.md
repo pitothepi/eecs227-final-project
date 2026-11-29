@@ -2089,7 +2089,111 @@ out-of-distribution):
   - σ settles higher than in the parents (more noise from the servo, so less pressure to
     shrink it), and the policy's near-target corrections are gentler (fewer `q_cmd`
     reversals/s).
-- **Results:** TODO.
+- **Results** (both finished 2026-11-28 20:40, ~8.9 h side by side, ~9,940 fps each; memory
+  ran at 12 of 13 GB with no trouble). **The servo collapse runs in reverse: v28 holds 75% on
+  the fitted servo, where its ideal-servo parent holds 8%, and 15% on the ideal servo, where
+  the parent holds 82%. v28 is still 8 points behind retuned DLS on the fitted servo.**
+  - **Held-out benchmark** (`robust.py --servo ideal|fitted`, `heldout_v2.npz`, 500 problems,
+    home start, full speed, last 10 checkpoints averaged = 304–320M, run 2026-11-28 on the WSL
+    laptop at 2 × 6 workers; output and `paired.py` in `ab_v27v28/`). Reference rows are
+    copied from the v25/v26 entry (`ab_v25v26/`, `dls_fitted/`); the problems are fixed, so
+    rows pair across the runs.
+
+    | held % (behind base held, of 65; flips/s) | ideal | ideal + 33 ms | fitted | fitted + 33 ms |
+    |---|---|---|---|---|
+    | DLS gain 0.3 (retuned) | 82.2 (32; 0.0) | 82.2 (32; 0.0) | **83.0** (34; 0.0) | **82.8** (33; 0.1) |
+    | v25 avg10 @ 160M (ideal-trained) | 48.6 (21; 6.3) | 37.4 (12; 8.4) | 4.2 (0; 13.3) | 3.2 (0; 12.9) |
+    | v26 avg10 @ 160M (ideal-trained) | **81.8** (41; 1.8) | **73.8** (31; 3.6) | 8.2 (0; 8.2) | 4.6 (0; 8.5) |
+    | v22_sw avg10 @ 500M (ideal-trained) | 80.8 (58; 2.3) | 67.6 (35; 4.3) | 21.4 (2; 8.4) | 12.2 (0; 9.2) |
+    | **v27** avg10 @ 320M (randomized) | 7.0 (6; 14.6) | 2.8 (1; 15.0) | 48.8 (11; 7.2) | 38.8 (4; 7.6) |
+    | **v28** avg10 @ 320M (randomized) | 15.0 (7; 14.2) | 8.8 (4; 14.0) | **75.2** (36; 3.8) | **70.6** (34; 4.1) |
+
+    Paired on the same problems (bootstrap 95% CI), held-% points:
+
+    | A − B | ideal | ideal + 33 ms | fitted | fitted + 33 ms |
+    |---|---|---|---|---|
+    | v28 − v26 @ 160M | −66.8 [−70.8, −62.6] | −65.0 [−69.4, −60.8] | **+67.0** [+62.6, +71.0] | **+66.0** [+61.4, +70.2] |
+    | v27 − v25 @ 160M | −41.6 [−46.2, −36.8] | −34.6 [−38.8, −30.4] | +44.6 [+39.8, +49.2] | +35.6 [+31.0, +40.2] |
+    | v28 − v27 | +8.0 [+4.6, +11.6] | +6.0 [+3.4, +8.8] | +26.4 [+22.0, +31.0] | +31.8 [+27.2, +36.2] |
+    | v28 − v22_sw | −65.8 [−70.0, −61.4] | −58.8 [−63.2, −54.4] | +53.8 [+49.2, +58.2] | +58.4 [+54.0, +62.6] |
+    | v28 − DLS gain 0.3 | −67.2 [−71.4, −62.8] | −73.4 [−77.2, −69.2] | **−7.8** [−10.6, −5.0] | **−12.2** [−15.6, −9.2] |
+
+    Reached %, ideal / fitted servo, nominal: v27 75.0 / 73.4, v28 75.8 / 79.6. Self-collision
+    episodes on the fitted servo: v28 10 (nominal) and 11 (+33 ms), DLS 1, v27 1–3.
+  - **Training curves** (20M bins; the parents' rows are copied from the v25/v26 entry above;
+    they ran on the ideal servo, so the columns compare only as rough levels):
+
+    | | `env/success_rate` 0–20 / 40–60 / 140–160 / 300–320M | `eval/held_pct` 40–60 / 140–160 / 300–320M (last 5) | `ep_rew_mean` 140–160 / 300–320M | `std` at 160 / 320M | `eval/flips_per_s`, last 5 |
+    |---|---|---|---|---|---|
+    | v27 (randomized) | 0.003 / 0.105 / 0.270 / 0.298 | 21 / 53 / 52 (58, 52, 56, 48, 54) | −677 / −613 | 0.0117 / 0.0082 | 3.0–4.0 |
+    | v25 (ideal) | 0.003 / 0.085 / 0.33 / – | 5 / 38 / – (46 last) | −588 / – | 0.0110 / – | ~6 (last two) |
+    | v28 (randomized) | 0.005 / 0.158 / 0.368 / 0.399 | 55 / 70 / 78 (84, 78, 78, 80, 78) | −78 / −59 | 0.0093 / 0.0066 | 0.1–0.4 |
+    | v26 (ideal) | 0.013 / 0.370 / 0.52 / – | 78 / 83 / – (80 last) | +196 / – | 0.0067 / – | 0 |
+
+    `eval/held_pct` for v27/v28 is scored on `FITTED_ACTUATOR`, and v25/v26's on the ideal
+    servo. Last eval (50 problems, fitted servo): v28 held 78%, median final error 2.4 mm;
+    v27 held 54%, 3.3 mm. `value_loss` / `explained_variance` at 300–320M: v27 0.010 / 0.995,
+    v28 0.012 / 0.993 (the same regime as the parents, since both have the switch option).
+    `train/grad_steps` at 300–320M: 1.9 (v27), 1.7 (v28).
+- **Observations:**
+  - **The mismatch cuts both ways, and about equally.** Ideal-trained v26 loses 74 points
+    moving to the fitted servo. Randomized-trained v28 loses 60 moving to the ideal one, and
+    the paired gaps are mirror images (−66.8 / +67.0). The training range (kp 10–20 N m/rad,
+    delay 20–60 ms) is nowhere near the ideal servo (kp 998, no delay), so the ideal servo is
+    out of distribution for v27/v28. Neither family generalizes across that gap. DLS holds
+    82–83% on both.
+  - **On the ideal servo v27/v28 reach but can't hold:** reached 75% against held 7–15%, with
+    ~14 flips/s, the most of any controller benchmarked. That fits a policy that learned to
+    push hard because its servo answers slowly: a stiff, instant servo follows the push at
+    once, so it overshoots and rings around the target. (An interpretation; the near-target
+    gain wasn't measured.)
+  - **On the fitted servo v28 is the best policy so far, but not better than DLS.** At 75.2% it
+    is 7.8 points behind retuned DLS (−12.2 with 33 ms more). Of the problems only one of them
+    holds, DLS has 47 and v28 8. Behind the base they tie (36 vs 34 of 65), so the policies'
+    old edge there (v22_sw 58 vs DLS 32 on the ideal servo) is gone on this servo. Losing only
+    4.6 points to 33 ms more delay (total ~67 ms, beyond the 60 ms it trained on) is the
+    robustness the randomization was for; DLS at its old gain lost everything there.
+  - **v28 still flips 3.8/s on the fitted servo** (DLS 0.0), and has 10× DLS's self-collision
+    episodes (10 vs 1).
+  - **v27 plateaued from ~180M.** `env/success_rate` sat at 0.28–0.30 for the last ~140M and
+    `eval/held_pct` at ~46–58. The extra 160M bought almost nothing for v27 (+0.03 success,
+    eval flat). v28 was still creeping up: success 0.368 → 0.399, eval held 70 → 78 from 160M
+    to 320M.
+  - **v27 thrashes near some targets; v28 doesn't.** v27's eval shows 3–4 flips/s to the end,
+    and v25 already showed ~6 on the ideal servo, while v28 (like v26) stays near 0. So the
+    voxel-sampled, no-behind-practice setup keeps a flipping habit regardless of servo, and the
+    laggy servo didn't cure it. (This is the "thrashing near the target" pattern in the
+    TensorBoard guide.)
+  - **On the same steps, v28 trails v26** (success 0.37 vs 0.52 at 140–160M, `ep_rew_mean`
+    −78 vs +196), as expected on a harder arm. **v27 doesn't clearly trail v25:** it was ahead
+    at 40–60M (0.105 vs 0.085) and behind at 140–160M (0.27 vs 0.33). The servo cost the v24/v26
+    setup more than the v22/v25 one.
+  - **No collapse at a constant rate,** although v28's σ reached 0.0066, below both `_xl`
+    collapse onsets (~0.0078–0.0080). It fits v22_const: small σ alone doesn't collapse a
+    constant-rate run.
+  - **My expectations:** "slower learning than the parents at every step" was right for v28 and
+    only partly right for v27 (ahead early). "v28 ahead of v27": right. "σ settles higher": true
+    at 160M (0.0117 vs 0.0110, 0.0093 vs 0.0067), but σ kept shrinking and v28 ended at v26's
+    160M level, so the servo noise slows the shrink and doesn't stop it. "v28 beats v26 by
+    ≥ +20 on the fitted servo": right, by far more (+67, against v26 at 160M; v26_long hasn't
+    been benchmarked). **"On the ideal servo it gives back a few points": badly wrong.** It
+    gave back 67 and collapsed, the mirror image of v26. I assumed a stiff, instant servo is
+    an easier plant; for a policy tuned to lag it isn't. `q_cmd` reversals/s wasn't measured
+    (`robust.py` reports flips/s, which I've used instead).
+  - **On whether to continue at a lower rate:** the user suggested resuming the last 45M at
+    1/10 the rate once both looked converged at 275M. We dropped it because 3e-5 is below the
+    ~1e-4 at which the `_xl` runs collapsed, and the KL cap, not the rate, sets the update size
+    (see v22_const). Both ran to 320M at 3e-4 instead.
+- **Problems:** none in the runs. A wait-for-first-update loop on `runs/v27.log` never
+  finished: SB3's progress table goes to TensorBoard only, so the log holds just the startup
+  line and the 2M-step eval lines. Read `time/fps` from the event files instead.
+- **Next steps:**
+  - **v28 (averaged, `ckpts/v28_avg10.npz`) is the policy to try on the real arm**, ahead of
+    v22_sw, since the fitted servo predicts the real arm far better than the ideal one (see
+    `docs/real-arm-characterization.md`). The comparison to make there is v28 vs DLS gain 0.3.
+  - The ideal-servo collapse doesn't matter for the real arm, but it says the policy is tuned
+    to one band of servo behaviour. If the real arm turns out to sit outside the randomized
+    range, widening the range is the fix to consider (future work, not scheduled).
 
 
 ## Candidate ideas (not scheduled)

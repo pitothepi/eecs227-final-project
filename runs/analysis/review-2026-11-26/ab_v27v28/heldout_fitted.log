@@ -1,0 +1,8 @@
+500/2000
+1000/2000
+1500/2000
+2000/2000
+fitted nominal      file:v27_avg10 n=500 reached  73.4 held  48.8  behind held 11/65  flips  7.22  floor eps 0  self eps 1  base eps 0
+fitted nominal      file:v28_avg10 n=500 reached  79.6 held  75.2  behind held 36/65  flips  3.82  floor eps 0  self eps 10  base eps 0
+fitted cmd1         file:v27_avg10 n=500 reached  75.2 held  38.8  behind held 4/65  flips  7.62  floor eps 1  self eps 3  base eps 0
+fitted cmd1         file:v28_avg10 n=500 reached  79.6 held  70.6  behind held 34/65  flips  4.14  floor eps 1  self eps 11  base eps 0

@@ -1,0 +1,8 @@
+500/2000
+1000/2000
+1500/2000
+2000/2000
+ideal  nominal      file:v27_avg10 n=500 reached  75.0 held   7.0  behind held 6/65  flips 14.64  floor eps 0  self eps 4  base eps 0
+ideal  nominal      file:v28_avg10 n=500 reached  75.8 held  15.0  behind held 7/65  flips 14.16  floor eps 1  self eps 6  base eps 0
+ideal  cmd1         file:v27_avg10 n=500 reached  64.8 held   2.8  behind held 1/65  flips 15.01  floor eps 4  self eps 3  base eps 0
+ideal  cmd1         file:v28_avg10 n=500 reached  74.2 held   8.8  behind held 4/65  flips 13.99  floor eps 3  self eps 9  base eps 0
