@@ -2404,6 +2404,15 @@ out-of-distribution):
 
 ## Infrastructure notes
 
+- **Real arm recalibrated (2026-11-30).** New LeRobot calibration (`lerobot-calibrate`, same
+  `--robot.id`). The sim mirror (`apps/check_calibration.py`) matched with
+  `so101ik/real_mapping.json` unchanged (signs +1, offsets 0); servo registers unchanged (P 16,
+  I 0, D 32). Both calibrations are saved in `assets/calibration/`. **All real-arm data before
+  this date used the 2026-11-01 calibration**: the step responses (`results/step_real*.csv`)
+  and the v22_const / v24 square traces (`results/trace_real_*`). Neither should be affected:
+  the step responses measure servo dynamics, and the traces score error from the arm's own
+  encoders, which a shift in joint zeros would not show. No real-arm reach benchmark existed yet.
+
 - **Worker counts on the Windows desktop (2026-11-27).** With two runs side by side, `8 × 32`
   per run (16 workers plus 2 main processes on 12 threads, oversubscribed) beat `4 × 64` per
   run (fits the threads) by ~10%: ~2,650 vs ~2,400 fps per run at 2M steps. The hyperthreads
