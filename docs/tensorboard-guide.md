@@ -118,7 +118,9 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
   fall off a cliff, and `eval/flips_per_s` jumps to ~3. KL stuck at the cap means the rate
   is not what limits each update, so lowering it doesn't calm training. The onset shows
   in `env/success_rate` ~10–20M before the 50-problem `eval/held_pct` reacts. Benchmark the
-  checkpoints before the onset.
+  checkpoints before the onset. A small `std` alone doesn't predict it: v26_long went from
+  0.0063 to 0.0041 at a constant rate (160 → 480M) with `env/success_rate` and
+  `eval/held_pct` flat throughout.
 - **Two seeds look alike, the benchmark doesn't** (v15 @ 100M vs v17, same config): the
   curves overlap (`eval/held_pct` ~55–57 at 100M for both, `std` within 10%), yet on the
   500-problem benchmark v17 holds 48% against 62%. The in-training eval has only 50 problems,

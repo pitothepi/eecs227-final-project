@@ -2045,7 +2045,53 @@ out-of-distribution):
   - v25_long gains more (+10 or so over 160M) and its flips/s comes down.
   - σ keeps shrinking; if `eval/held_pct` drops while σ falls below ~0.005, that's the `_xl`
     collapse again, at a constant rate this time.
-- **Results:** TODO.
+- **Results** (both finished 2026-11-29 14:18, ~27 h side by side; benchmarked 2026-12-03,
+  output in `runs/analysis/review-2026-11-26/ab_v25v26_long/`). **v26 plateaued near where
+  it was at 160M, a little better; v25 got worse.**
+  - **Held-out benchmark** (500 problems, home start, full speed, last 10 checkpoints
+    averaged: 302–320M and 464–480M; `avg_ckpts.py` gained an optional "up to step"
+    argument for the 320M one). Held % (behind base held, of 65; flips/s):
+
+    | | ideal | ideal + 33 ms | fitted | fitted + 33 ms |
+    |---|---|---|---|---|
+    | v25 @ 160M | 48.6 (21; 6.3) | 37.4 (12; 8.4) | 4.2 | 3.2 |
+    | v25_long @ 320M | 43.0 (26; 6.6) | 30.4 (13; 9.5) | 6.2 | 2.4 |
+    | v25_long @ 480M | 42.2 (21; 6.8) | 29.4 (7; 9.5) | 2.8 | 2.6 |
+    | v26 @ 160M | 81.8 (41; 1.8) | 73.8 (31; 3.6) | 8.2 | 4.6 |
+    | v26_long @ 320M | 82.0 (51; 1.7) | 71.8 (28; 3.7) | 11.2 | 4.8 |
+    | **v26_long @ 480M** | **83.6 (54; 1.5)** | **76.2 (31; 3.1)** | 9.6 | 4.6 |
+    | v22_sw @ 500M | 80.8 (58; 2.3) | 67.6 (35; 4.3) | 21.4 | 12.2 |
+    | DLS gain 0.3 | 82.2 (32; 0.0) | 82.2 (32; 0.0) | 83.0 | 82.8 |
+
+    Paired (bootstrap 95% CI), ideal servo: v26_long@480 − v26@160 +1.8 [−0.6, +4.2]
+    nominal, +2.4 [−0.2, +5.0] with delay; v25_long@480 − v25@160 **−6.4** [−10.8, −2.0]
+    and **−8.0** [−12.2, −3.8]; v26_long@480 − v22_sw **+2.8** [+0.2, +5.4] and **+8.6**
+    [+5.0, +12.2].
+  - **Training curves** (40M bins, 160 → 480M): both flat. v25_long `env/success_rate`
+    0.35 → 0.35, `eval/held_pct` 45 → 36, `std` 0.0103 → 0.0067. v26_long success 0.52 →
+    0.51, eval 85 → 84 (83.8–87.7 throughout), `std` 0.0063 → 0.0041.
+- **Expectations vs. results:**
+  - v26_long ≥ 80 nominal: yes (83.6), and it beats v22_sw (+2.8 nominal, +8.6 with delay),
+    with a third more targets behind the base than at 160M (54 vs 41 of 65). But the gain
+    since 160M is small (+1.8, within noise), as expected.
+  - v25_long +10 over 160M with fewer flips: **wrong**. It lost 6–8 points, and flips stayed
+    at ~7/s. Its collisions also grew (20 floor and 21 self episodes nominal, 8 base).
+  - σ collapse: **no**. v26_long's σ went to 0.0041 at a constant rate with `eval/held_pct`
+    steady, so the `_xl` collapse needs more than a small σ (most likely the decaying rate).
+- **Observations:**
+  - **v26_long is the best ideal-servo policy so far,** and on that servo it matches
+    retuned DLS overall (83.6 vs 82.2–83.0) while holding 54 of 65 behind the base against
+    DLS's 32. With 33 ms of delay DLS is still ahead (82.2 vs 76.2).
+  - **On the fitted servo nothing changed:** 9.6% for v26_long, like v26. More ideal-servo
+    training doesn't transfer. The fitted-servo comparison is v27/v28 against DLS.
+  - **v25 (the voxel recipe with the switch option) is a dead end as it stands.** v22's recipe
+    without the option reached 56.6 at 160M and 76 by 420M; with it, v25 peaks near 49 and
+    declines while thrashing. v26's recipe (joint sampling, behind practice) gets the full
+    benefit of the option. Untested why: voxel sampling puts more targets in hard places,
+    and with the critic no longer seeing past a switch maybe those hold attempts teach it
+    to keep correcting. Not worth chasing unless voxel sampling is needed again.
+- **Next steps:** v26_long (480M avg10) is the ideal-servo candidate. Fitted-servo work
+  continues from v28 (v26's recipe), not v27.
 
 ## v27 and v28: v25 and v26 on the randomized, fitted servo, 320M — branch `main`
 

@@ -1,0 +1,16 @@
+500/4000
+1000/4000
+1500/4000
+2000/4000
+2500/4000
+3000/4000
+3500/4000
+4000/4000
+fitted nominal      file:v25_long_320_avg10 n=500 reached  37.6 held   6.2  behind held 1/65  flips 13.02  floor eps 2  self eps 7  base eps 6
+fitted nominal      file:v25_long_480_avg10 n=500 reached  39.8 held   2.8  behind held 0/65  flips 12.07  floor eps 1  self eps 6  base eps 8
+fitted nominal      file:v26_long_320_avg10 n=500 reached  46.2 held  11.2  behind held 0/65  flips  7.23  floor eps 3  self eps 3  base eps 0
+fitted nominal      file:v26_long_480_avg10 n=500 reached  44.8 held   9.6  behind held 1/65  flips  7.59  floor eps 2  self eps 1  base eps 0
+fitted cmd1         file:v25_long_320_avg10 n=500 reached  37.8 held   2.4  behind held 0/65  flips 12.56  floor eps 1  self eps 4  base eps 7
+fitted cmd1         file:v25_long_480_avg10 n=500 reached  36.2 held   2.6  behind held 0/65  flips 11.45  floor eps 4  self eps 8  base eps 8
+fitted cmd1         file:v26_long_320_avg10 n=500 reached  40.2 held   4.8  behind held 0/65  flips  7.65  floor eps 6  self eps 5  base eps 0
+fitted cmd1         file:v26_long_480_avg10 n=500 reached  42.6 held   4.6  behind held 0/65  flips  7.68  floor eps 3  self eps 1  base eps 0
