@@ -32,7 +32,7 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
 | `rollout/ep_len_mean` | Episode length | Always 450; sanity check only |
 | `env/pos_err_mm` | Mean distance to target over all ticks | Dominated by travel / impossible targets, so it has a high floor (~80+ mm) |
 | `env/success_rate` | Fraction of ticks within 5 mm / 5° | A tiny tail (≈0.1–1%); steep-looking curves are often tiny absolute changes |
-| `env/action_change` | Mean \|a − a_prev\| per joint, on *sampled* actions | Includes noise. Rule of thumb: noise alone gives ≈ 1.13 × σ. Well above that = the policy itself is flipping (thrashing). |
+| `env/action_change` | Mean \|a − a_prev\| per joint, on *sampled* actions in [−1, 1] (after squash, before the expo curve), over every tick | Includes noise. Without gSDE (v1–v4), noise alone gives ≈ 1.13 × σ, so well above that = the policy itself is flipping (thrashing). With gSDE (`--sde`, the recent runs) that rule doesn't hold: the noise matrix is drawn once per rollout, so the noise changes smoothly with the state and adds far less than 1.13σ (and `std` is then the spread of the noise matrix, not of the action). Compare it between runs and over time instead (a steady climb is the warning). With `expo`, a swing in `a` near zero moves the joints much less than it looks; `eval/flips_per_s` and held vs reached have the final say on jitter. |
 
 ## `train/`: learning health
 
