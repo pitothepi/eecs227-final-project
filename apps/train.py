@@ -110,6 +110,10 @@ def parse_args() -> argparse.Namespace:
                    help="give each jump-and-hold target time to arrive first: 1.5x the fastest "
                         "travel time plus the usual hold (see sampling.TRAVEL_SLACK); ignored "
                         "when resuming")
+    p.add_argument("--clean-error", action="store_true",
+                   help="measure the pose error (and its tanh views) on the noise-free joints, "
+                        "so the reading noise only reaches the joint channels (as PolicyIK); "
+                        "see env.ReachEnv; ignored when resuming")
     p.add_argument("--lr-decay-start", type=int, default=None,
                    help="step count (the run's own, e.g. 260000000) at which the learning rate "
                         "starts falling linearly from 3e-4 to 0 (see training.LinearDecay); "
@@ -160,7 +164,7 @@ def main() -> None:
                             behind_practice=args.behind_practice, sampling=args.sampling,
                             glides=not args.no_glides, reachable=args.reachable,
                             switch_as_time_limit=bool(args.switch_as_time_limit),
-                            actuator=args.actuator or "ideal")
+                            actuator=args.actuator or "ideal", clean_error=args.clean_error)
         model = make_model(venv, tensorboard_log=str(run_dir), device=args.device, sde=args.sde,
                            zero_bias=args.zero_bias, seed=args.seed, batch_size=args.batch_size)
 
@@ -183,6 +187,7 @@ def main() -> None:
           f"reachable {venv.get_attr('reachable')[0]}, "
           f"switch as time limit {isinstance(venv.venv, TargetSwitchAsTimeLimit)}, "
           f"actuator {venv.get_attr('actuator_mode')[0]}, "
+          f"clean error {venv.get_attr('clean_error')[0]}, "
           f"lr {model.learning_rate} {lr_note}, entropy bonus {model.ent_coef}, "
           f"starting at step {model.num_timesteps:,}, "
           f"reward {reward}", flush=True)

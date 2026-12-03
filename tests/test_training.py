@@ -244,6 +244,21 @@ def test_switch_as_time_limit_is_saved_and_can_be_turned_on_when_resuming(tmp_pa
         v.close()
 
 
+def test_clean_error_is_saved_and_kept_when_resuming(tmp_path):
+    """clean_error is recorded in config.json and a resumed run measures the error the same way."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1, clean_error=True)
+    model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=1)
+    model.learn(total_timesteps=256)
+    save_run(model, venv, tmp_path)
+
+    _, resumed_venv = resume_run(tmp_path, n_workers=1, envs_per_worker=1, device="cpu")
+
+    assert json.loads((tmp_path / "config.json").read_text())["clean_error"] is True
+    assert resumed_venv.get_attr("clean_error") == [True]
+    for v in (venv, resumed_venv):
+        v.close()
+
+
 def test_actuator_is_saved_and_can_be_changed_when_resuming(tmp_path):
     """The servo model is recorded in config.json; resuming keeps it unless told otherwise."""
     venv = make_vec_env(n_workers=1, envs_per_worker=1, actuator="randomized")

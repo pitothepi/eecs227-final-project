@@ -143,6 +143,8 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v26_long | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | v26 + 320M (→ 480M), constant lr 3e-4 | 8192 | 1.0 | 0.25 |
 | v27 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 320M, reachable, no glides, voxel, target switch = time limit, **randomized servo** | 8192 | 1.0 | 0 |
 | v28 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 320M, reachable, no glides, target switch = time limit, **randomized servo** | 8192 | 1.0 | 0.25 |
+| v29 | zero-bias | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 320M, reachable, no glides, switch = time limit, randomized servo, **clean error inputs** | 8192 | 1.0 | 0.25 |
+| v30 | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | as v29 **without zero-bias** | 8192 | 1.0 | 0.25 |
 
 ---
 
@@ -2261,6 +2263,66 @@ out-of-distribution):
   - The ideal-servo collapse doesn't matter for the real arm, but it says the policy is tuned
     to one band of servo behaviour. If the real arm turns out to sit outside the randomized
     range, widening the range is the fix to consider (future work, not scheduled).
+
+## v29 and v30: v28 + clean error inputs, the 2 mm channel and a holding bonus; zero-bias on vs off — branch `main`
+
+- **Date:** 2026-12-03, launched side by side on the Windows desktop (~29 h expected at
+  ~3,100 fps each; the randomized servo may make it a little slower).
+- **Goal:** two questions.
+  1. **The PolicyIK package** (v29 vs v28): does a precise view of the last millimetres help
+     once the reading noise stops drowning it? Our ±0.005 rad joint noise is applied before the
+     pose error is computed, so the error inputs jitter by 1.1 mm median / 2.5 mm 95th pct
+     at the hand (measured 2026-12-03 over 2,000 random poses). That is what broke the 2 mm
+     channel in v18/v19 (it swung by ~0.5 per tick). PolicyIK keeps the noise on the joint
+     channels only, and pairs a steep error channel with a tight success reward. The real
+     encoders are much quieter (rounding to one tick is 0.2 mm median at the hand; the real
+     arm's problem is the deadband and stopping short, which the randomized servo models).
+  2. **Is zero-bias still needed?** (v30 vs v29). It was added (v11) because plain MLPs parked
+     2–5 cm off: offset = bias ÷ near-target gain, and with noisy error inputs and a noisy
+     advantage signal the network never learned a small enough bias. Both causes are now
+     weaker: the switch option cleaned up the advantages, and clean error inputs plus the 2 mm
+     channel allow a much steeper near-target gain. If v30 holds as well, zero-bias can go,
+     which also lifts its one restriction: it can't output anything at exactly zero error, so
+     it can't brake against servo lag at that moment.
+- **Changes vs. the parent (v28):**
+  - v29: `--clean-error` (new: the pose error and its tanh views are computed from the
+    noise-free joints; `q`, the command gap and velocity keep the ±0.005 rad noise; see
+    `env.ReachEnv`), `--obs multi_w_fine` (adds tanh(error / 2 mm) and tanh(weighted angle
+    error / 1°), 38 inputs), `--reward v3_hold` (v3_smooth + 0.5 per tick inside 5 mm / 5°).
+  - v30: v29 without `--zero-bias` (a plain MLP actor).
+  - Three changes at once in v29 (the user's choice: the package as PolicyIK uses it), so
+    v29 vs v28 can't say which part helped. v29 vs v30 changes one thing.
+  - Not PolicyIK-tight: our bonus pays anywhere inside 5 mm (theirs: 1 mm), and the channel is
+    2 mm (theirs: 0.5 mm).
+- **Config:**
+  - v29: `apps/train.py --obs multi_w_fine --reward v3_hold --clean-error --sde --squash --near --action-mode expo --zero-bias --workers 8 --envs-per-worker 32 --batch-size 8192 --limit-margin 1.0 --reachable --no-glides --behind-practice 0.25 --steps 320000000 --switch-as-time-limit --actuator randomized --name v29`
+  - v30: the same without `--zero-bias`, `--name v30`.
+  - Check after launch: startup lines say "obs multi_w_fine", "clean error True", "actuator
+    randomized", "switch as time limit True", and "zero-bias True" (v29) / "False" (v30).
+- **Measurements:** held-out benchmark (`robust.py`, `heldout_v2.npz`, home start, full
+  speed, nominal and +33 ms, on the fitted servo, and the ideal servo for completeness), last
+  10 checkpoints averaged at 320M, against v28 avg10 (75.2 / 70.6 on the fitted servo) and
+  DLS gain 0.3 (83.0 / 82.8). Also median final error of held episodes and flips/s, since
+  precision and settling are what the package targets. Paired differences with bootstrap
+  CIs, as before.
+- **Decision rules (written before any results; gaps under 4 points count as ties):**
+  - *Package, v29 vs v28 on the fitted servo:* ≥ +4 (nominal or +33 ms) → it helps; keep
+    it for later runs. Within ±4 on both → no evidence; keep the simpler v28 setup. ≤ −4 on
+    either → it hurts; look first at flips/s (a steep channel overshooting, as in v18).
+  - *Zero-bias, v30 vs v29 on the fitted servo:* v30 ≥ v29 − 4 on both → zero-bias isn't
+    needed any more; drop it for later runs (and if v30 ≥ v29 + 4, it was costing us).
+    v30 ≤ v29 − 4 on either → still needed. Then check whether v30 parks (median final
+    error of reached-but-not-held episodes of several mm, flips ~0) or something else.
+  - *Against DLS:* whichever is best is compared with DLS gain 0.3 (83.0 / 82.8) for the
+    report, paired.
+- **Expectations (to be wrong about):**
+  - v29 vs v28: +4 on the fitted servo (≈ 79), mostly from fewer reached-then-lost episodes;
+    flips/s down from 3.8. Coin flip whether it clears the bar.
+  - v30 vs v29: within ±4. Early on (< 40M) v30 shows a parking offset in `eval/median_final_mm`
+    that v29 doesn't, then catches up. 60% confident it ties.
+  - The finer channel doesn't repeat v18's limit cycle (flips on the 50-problem eval stay
+    under ~2/s), because its input is clean now.
+- **Results:** TODO.
 
 
 ## Candidate ideas (not scheduled)

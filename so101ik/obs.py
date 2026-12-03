@@ -47,7 +47,8 @@ MID_ANGLE_SCALE = 0.25
 
 #: Scales of the finer "multi_w_fine" channel: position (m) and angles (rad, ~1 degree). Smaller =
 #: sharper in the last millimetre, but below ~1.2 mm (the error noise from env.OBS_NOISE) the
-#: channel would mostly read noise during training.
+#: channel would mostly read noise during training, unless the env measures the error on the
+#: noise-free joints (``ReachEnv(clean_error=True)``, v29 on).
 FINER_POS_SCALE = 0.002
 FINER_ANGLE_SCALE = 0.0175
 
@@ -105,6 +106,7 @@ def policy_obs(
     prev_action: np.ndarray,
     q_prev: np.ndarray | None = None,
     layout: str = "base",
+    q_error: np.ndarray | None = None,
 ) -> np.ndarray:
     """Build the policy's observation.
 
@@ -137,11 +139,15 @@ def policy_obs(
         q_prev: Measured joint angles one tick earlier, shape (5,), radians (None = same as q,
             i.e. zero velocity; only used by "fine_vel").
         layout: One of OBS_LAYOUTS.
+        q_error: Joint angles to measure the pose error at, shape (5,), radians (None = q).
+            Training can pass the noise-free angles here, so the reading noise stays on the
+            joint channels and off the error channels (as PolicyIK does). On the real arm
+            there is only one reading, so leave it None.
 
     Returns:
         Observation, shape (obs_dim(layout),), float32.
     """
-    error = kin.pose_error(q, target)
+    error = kin.pose_error(q if q_error is None else q_error, target)
 
     # multi_w(_fine): weight the angle errors, so an angle the target doesn't care about reads 0.
     if layout in ("multi_w", "multi_w_fine"):

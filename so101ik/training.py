@@ -133,6 +133,7 @@ def make_vec_env(
     reachable: bool = False,
     switch_as_time_limit: bool = False,
     actuator: str = "ideal",
+    clean_error: bool = False,
 ) -> VecNormalize:
     """Create n_workers x envs_per_worker ReachEnvs, wrapped in VecMonitor and VecNormalize.
 
@@ -159,6 +160,7 @@ def make_vec_env(
         switch_as_time_limit: Report each target switch to PPO as a time limit, so the value
             estimate ends at the old target (see switch_time_limit.py). Training only.
         actuator: Servo model of the simulated arms, one of env.ACTUATOR_MODES.
+        clean_error: Measure the pose error on the noise-free joints (see env.ReachEnv).
 
     Returns:
         The normalized vectorized environment.
@@ -166,7 +168,7 @@ def make_vec_env(
     env_fn = partial(ReachEnv, reward=reward, obs_layout=obs_layout, action_mode=action_mode,
                      squash=squash, near=near, raw_bound=raw_bound, limit_margin=limit_margin,
                      behind_practice=behind_practice, sampling=sampling, glides=glides,
-                     reachable=reachable, actuator=actuator)
+                     reachable=reachable, actuator=actuator, clean_error=clean_error)
     if n_workers == 1 and envs_per_worker == 1:
         venv = DummyVecEnv([env_fn])
     else:
@@ -582,6 +584,7 @@ def save_run(model: PPO, venv: VecNormalize, run_dir: Path) -> None:
         "reachable": bool(venv.get_attr("reachable")[0]),
         "switch_as_time_limit": isinstance(venv.venv, TargetSwitchAsTimeLimit),
         "actuator": venv.get_attr("actuator_mode")[0],
+        "clean_error": bool(venv.get_attr("clean_error")[0]),
     }
     (run_dir / "config.json").write_text(json.dumps(config))
 
@@ -641,7 +644,8 @@ def resume_run(
                         glides=config.get("glides", True),
                         reachable=config.get("reachable", False),
                         switch_as_time_limit=switch_as_time_limit,
-                        actuator=actuator)
+                        actuator=actuator,
+                        clean_error=config.get("clean_error", False))
     model = PPO.load(run_dir / "model.zip", env=venv, device=device,
                      tensorboard_log=tensorboard_log)
 

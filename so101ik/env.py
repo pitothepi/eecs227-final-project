@@ -201,6 +201,7 @@ class ReachEnv(gym.Env):
         glides: bool = True,
         reachable: bool = False,
         actuator: str = "ideal",
+        clean_error: bool = False,
     ):
         """Create the environment.
 
@@ -228,6 +229,10 @@ class ReachEnv(gym.Env):
                 fastest possible travel from the arm's current pose, plus the usual hold (see
                 sampling.TRAVEL_SLACK). Without it, many slow reaches can't arrive in time.
             actuator: Servo model, one of ACTUATOR_MODES.
+            clean_error: Measure the pose error (and its tanh views) on the noise-free joints;
+                the reading noise then only reaches the joint channels (q, the command gap,
+                velocity). False = everything from the noisy reading, as before v29. True lets
+                a fine error channel see the last millimetres instead of ~1-2.5 mm of noise.
 
         Raises:
             ValueError: If ``sampling`` is not one of SAMPLING_MODES, or ``actuator`` not one
@@ -250,6 +255,7 @@ class ReachEnv(gym.Env):
         self.glides = glides
         self.reachable = reachable
         self.actuator_mode = actuator
+        self.clean_error = clean_error
         self.pose_pool = load_pose_pool(limit_margin) if sampling == "voxel" else None
         self._q_seen_before = None  # the joint reading the policy saw last tick (for velocity)
         self.sim = SimArm(actuator=IDEAL_ACTUATOR if actuator == "ideal" else FITTED_ACTUATOR)
@@ -346,10 +352,10 @@ class ReachEnv(gym.Env):
         # Read the (noisy) sensors once. On a switch, build a second observation from the same
         # reading with the old target: a second read would draw different noise and consume
         # random numbers, changing every later episode.
-        q, q_prev = self._seen_q()
-        obs = self._obs_for(q, q_prev, self.target)
+        q, q_prev, q_true = self._seen_q()
+        obs = self._obs_for(q, q_prev, q_true, self.target)
         if old_target is not None:
-            info["segment_end_obs"] = self._obs_for(q, q_prev, old_target)
+            info["segment_end_obs"] = self._obs_for(q, q_prev, q_true, old_target)
 
         return obs, r, False, truncated, info
 
@@ -406,41 +412,48 @@ class ReachEnv(gym.Env):
 
     def _observe(self) -> np.ndarray:
         """The policy's observation of the current target, with noise on the joint angles."""
-        q, q_prev = self._seen_q()
+        q, q_prev, q_true = self._seen_q()
 
-        return self._obs_for(q, q_prev, self.target)
+        return self._obs_for(q, q_prev, q_true, self.target)
 
 
-    def _seen_q(self) -> tuple[np.ndarray, np.ndarray]:
+    def _seen_q(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Take one sensor reading: the joint angles the policy sees, noise included.
 
         Call once per tick: each call draws fresh noise and becomes the next tick's "previous".
 
         Returns:
-            ``(q, q_prev)``: this reading and the one before it, each shape (5,), radians.
-            The velocity input (layout "fine_vel") comes from these two *seen* readings,
-            exactly as the real arm computes it from two serial reads.
+            ``(q, q_prev, q_true)``: this reading and the one before it, each shape (5,),
+            radians, and the noise-free joints behind this reading (for ``clean_error``). The
+            velocity input (layout "fine_vel") comes from the two *seen* readings, exactly as
+            the real arm computes it from two serial reads.
         """
-        q = self.sim.read_q()
+        q_true = self.sim.read_q()
+        q = q_true
         if self.obs_noise > 0:
-            q = q + self.np_random.uniform(-self.obs_noise, self.obs_noise, size=5)
+            q = q_true + self.np_random.uniform(-self.obs_noise, self.obs_noise, size=5)
 
         q_prev = self._q_seen_before if self._q_seen_before is not None else q
         self._q_seen_before = q
 
-        return q, q_prev
+        return q, q_prev, q_true
 
 
-    def _obs_for(self, q: np.ndarray, q_prev: np.ndarray, target: Target) -> np.ndarray:
+    def _obs_for(self, q: np.ndarray, q_prev: np.ndarray, q_true: np.ndarray,
+                 target: Target) -> np.ndarray:
         """The observation for a given sensor reading and target (see obs.policy_obs).
 
         Args:
             q: Seen joint angles, shape (5,), radians.
             q_prev: The reading one tick earlier, shape (5,), radians.
+            q_true: The noise-free joint angles, shape (5,), radians. The pose error is
+                measured here only with ``clean_error``.
             target: The target to measure the error to.
 
         Returns:
             Observation, shape (obs_dim(self.obs_layout),), float32.
         """
+        q_error = q_true if self.clean_error else None
+
         return policy_obs(self.sim.kin, q, self.q_cmd, target, self.prev_action, q_prev,
-                          self.obs_layout)
+                          self.obs_layout, q_error=q_error)

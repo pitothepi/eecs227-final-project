@@ -93,6 +93,41 @@ def test_switch_observations_share_one_noisy_reading():
     np.testing.assert_array_equal(info["segment_end_obs"][:10], obs[:10])
 
 
+def test_policy_obs_measures_the_error_at_q_error_when_given():
+    """policy_obs with q_error takes the pose error (all views) from q_error, the rest from q."""
+    kin = Kinematics()
+    target = Target(pos=np.array([0.25, 0.05, 0.15]), w_pitch=1.0)
+    q_seen = HOME_Q + 0.01
+    mixed = policy_obs(kin, q_seen, HOME_Q, target, ZERO, layout="multi_w_fine", q_error=HOME_Q)
+    clean = policy_obs(kin, HOME_Q, HOME_Q, target, ZERO, layout="multi_w_fine")
+    seen = policy_obs(kin, q_seen, HOME_Q, target, ZERO, layout="multi_w_fine")
+
+    joint_entries = list(range(10))  # q and q_cmd - q
+    error_entries = [i for i in range(obs_dim("multi_w_fine")) if 10 <= i < 15 or i >= 23]
+    np.testing.assert_array_equal(mixed[joint_entries], seen[joint_entries])
+    np.testing.assert_array_equal(mixed[error_entries], clean[error_entries])
+
+
+def test_clean_error_keeps_the_noise_on_the_joint_channels_only():
+    """With clean_error, the error entries match the noise-free pose while q stays noisy."""
+    env = ReachEnv(obs_layout="multi_w_fine", clean_error=True)  # default noise on
+    obs, _ = env.reset(seed=3)
+    q_true = env.sim.read_q()
+    clean = policy_obs(env.sim.kin, q_true, env.q_cmd, env.target, ZERO, layout="multi_w_fine")
+
+    error_entries = [i for i in range(obs_dim("multi_w_fine")) if 10 <= i < 15 or i >= 23]
+    np.testing.assert_allclose(obs[error_entries], clean[error_entries], atol=1e-6)
+    assert np.abs(obs[:5] - q_true).max() > 0  # the joint channel still carries the noise
+
+
+def test_clean_error_off_leaves_observations_unchanged():
+    """clean_error=False (the default) gives the same observations as before the option."""
+    plain = ReachEnv(obs_layout="multi_w_fine")
+    explicit = ReachEnv(obs_layout="multi_w_fine", clean_error=False)
+
+    np.testing.assert_array_equal(plain.reset(seed=4)[0], explicit.reset(seed=4)[0])
+
+
 def test_randomized_actuator_draws_a_new_servo_each_episode():
     """With actuator="randomized", each reset gives the arm a different servo, within the ranges."""
     env = ReachEnv(actuator="randomized")
