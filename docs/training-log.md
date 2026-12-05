@@ -2418,7 +2418,18 @@ out-of-distribution):
     while σ is still large, and never fades.
   - **The v18/v19 diagnosis ("the noisy error input broke the 2 mm channel") is refuted, or at
     least incomplete:** v29 has clean error inputs and shakes the same way (flips 13–16 vs
-    v18's 3 → 12). v18/v19 weren't probed for self-oscillation.
+    v18's 3 → 12).
+  - **The 2 mm channel is the common factor, not the holding bonus, clean error or the
+    servo** (`self_osc.py` with `SERVO=ideal` on the ideal-trained policies, 2026-12-04). In the
+    frozen-arm test the action reverses on 87% of ticks for v18 (2 mm channel, v3_smooth, noisy
+    error) and 71% for v19 (+ holding bonus), with smaller swings than v29/v30 (0.04 and 0.09
+    action units vs ~0.37). None of v13, v17 or v26 (no 2 mm channel) does it. Their
+    d(action)/d(prev_action) at a settled state is exactly 0, the zero-bias cancellation
+    working as intended, while every 2 mm run has a most-negative eigenvalue of −0.5 to −0.8,
+    with about 20% of states below −1. *Interpretation, untested:* a negative weight on
+    `prev_action` means "undo part of what I did last tick", a brake against servo lag that
+    uses the last action as a stand-in for velocity. Once it's stronger than −1 it sustains
+    itself. Why the 2 mm channel brings it on isn't established either.
   - **The package didn't buy precision either:** median final error of held episodes 2.5 mm
     (v29) vs 1.8 (v28).
   - **My expectations:** "+4 for v29": badly wrong (−14). "Flips down from 3.8": wrong way
