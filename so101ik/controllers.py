@@ -5,6 +5,8 @@ them freely:
 
 * ``DLSController(preset="naive")``: plain Jacobian pseudo-inverse IK, as taught in class.
 * ``DLSController(preset="tuned")``: damped least squares with error clamping (robust version).
+* ``DLSController(preset="fitted")``: "tuned" with a lower gain, for the soft servos fitted to the
+  real arm (see ``so101ik/actuator.py``).
 * ``PolicyController``: the PPO-trained neural network, run in numpy (no torch needed).
 
 How a controller is used, every tick of the control loop::
@@ -43,15 +45,33 @@ ANGLE_SCALE = 0.1
 #: DLS settings. "naive" is the textbook pseudo-inverse: no damping, no error clamp. It shows the
 #: classic failures (flailing/chattering near singularities). "tuned" adds damping (lambda) and
 #: Buss's error clamping. Picked by a sweep in simulation (damping 0.05/0.1/0.2, gain 0.3/0.5):
-#: these reached the most targets from HOME_Q without chattering.
+#: these reached the most targets from HOME_Q without chattering, on the ideal servo.
+#: "fitted" is "tuned" retuned for the servo fitted to the real arm (soft, extra delay): gain 0.5
+#: overshoots there (66% held on the held-out set, 0.4% with 33 ms more delay), gain 0.3 holds
+#: ~83% on every servo. See the 2026-11-28 DLS retune in docs/training-log.md.
 #:   damping: lambda, in units of weighted task error per radian. Higher = more robust near
 #:            singularities, but slower and less precise there.
 #:   max_task_error: cap on the weighted error size the controller acts on, metres (None = no
 #:            cap). Far from the goal, or when it's out of reach, J dq ~ e is a poor
 #:            approximation and a huge e makes the arm chatter near singularities.
+#:   gain: fraction of the remaining error to correct per tick (0..1). Higher = faster, but the
+#:            servos lag, so too high overshoots and oscillates. Lower = slower, smoother.
 DLS_PRESETS = {
-    "naive": {"damping": 0.0, "max_task_error": None},
-    "tuned": {"damping": 0.1, "max_task_error": 0.05},
+    "naive": {
+        "damping": 0.0,
+        "max_task_error": None,
+        "gain": 0.5,
+    },
+    "tuned": {
+        "damping": 0.1,
+        "max_task_error": 0.05,
+        "gain": 0.5,
+    },
+    "fitted": {
+        "damping": 0.1,
+        "max_task_error": 0.05,
+        "gain": 0.3,
+    },
 }
 
 #: Success tolerance on position, metres.
@@ -251,26 +271,32 @@ class DLSController:
     for example). Damping turns that gain into sigma / (sigma^2 + lambda^2), which stays bounded
     by 1 / (2 lambda). The weights let orientation give way to position when both can't be met.
 
-    Known limitation of both presets: they only ever move "downhill" in task error, so from an
+    Known limitation of all presets: they only ever move "downhill" in task error, so from an
     awkward start they can get pinned against a joint limit and stop short of the goal.
     """
 
-    def __init__(self, kin: Kinematics, preset: str = "tuned", gain: float = 0.5):
+    def __init__(self, kin: Kinematics, preset: str = "tuned", gain: float | None = None):
         """Create the controller.
 
         Args:
             kin: Robot kinematics.
-            preset: A key of DLS_PRESETS: "naive" or "tuned".
-            gain: Fraction of the remaining error to correct per tick (0..1). Higher = faster but
-                can overshoot because the servos lag. Lower = slower, smoother.
+            preset: A key of DLS_PRESETS: "naive", "tuned" or "fitted".
+            gain: Fraction of the remaining error to correct per tick (0..1), or None to use the
+                preset's. Higher = faster but can overshoot because the servos lag. Lower =
+                slower, smoother.
         """
         self.kin = kin
         self.preset = preset
-        self.gain = gain
 
         settings = DLS_PRESETS[preset]
         self.damping = settings["damping"]
         self.max_task_error = settings["max_task_error"]
+
+        # An explicit gain (e.g. from a sweep) wins over the preset's.
+        if gain is None:
+            gain = settings["gain"]
+
+        self.gain = gain
 
 
     def step(self, q: np.ndarray, q_cmd: np.ndarray, target: Target) -> np.ndarray:
@@ -440,14 +466,14 @@ class PolicyController:
 
 
 #: Controller names accepted by make_controller (and by the apps' --controller flag).
-CONTROLLER_NAMES = ("naive", "tuned", "policy")
+CONTROLLER_NAMES = ("naive", "tuned", "fitted", "policy")
 
 
 def make_controller(name: str, kin: Kinematics, policy_path: Path | None = None) -> Controller:
     """Build a controller by name.
 
     Args:
-        name: "naive" or "tuned" (DLS presets), or "policy" (an exported PPO policy).
+        name: "naive", "tuned" or "fitted" (DLS presets), or "policy" (an exported PPO policy).
         kin: Robot kinematics.
         policy_path: The exported .npz, required when name is "policy".
 

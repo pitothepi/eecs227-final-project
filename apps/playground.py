@@ -28,7 +28,7 @@ A gamepad, if one is connected (any brand, Xbox layout), works in both modes:
 
     left stick, triggers   move the target (Target mode) or the path centre (Trajectory mode)
     right stick            pitch (up = tip up) / roll of the target, or of the path
-    A                      next controller: naive -> tuned -> the --pad-policies
+    A                      next controller: naive -> tuned -> fitted -> the --pad-policies
     X                      next orientation preset: position -> level -> full
     LB / RB                speed down / up by 0.1
     Y                      switch Target <-> Trajectory mode
@@ -77,7 +77,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--policies-dir", type=Path, default=Path("policies"),
                    help="folder scanned for exported *.npz policies")
     p.add_argument("--controller", default="tuned",
-                   help='initial controller: "naive", "tuned", or a policy file name, e.g. v7a.npz')
+                   help='initial controller: "naive", "tuned", "fitted", or a policy file name, '
+                        'e.g. v7a.npz')
     p.add_argument("--arm", choices=["sim", "real"], default="sim")
     p.add_argument("--serial", default=None,
                    help='real arm serial port, e.g. "COM5" or "/dev/ttyACM0" (needed with --arm real)')

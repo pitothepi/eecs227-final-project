@@ -444,7 +444,8 @@ class PlaygroundGui:
                 "Controller",
                 options=controller_choices(self.session.policies_dir),
                 initial_value=self.session.rigs[0].controller_name,
-                hint="naive / tuned = Jacobian DLS presets; *.npz = exported PPO policies.",
+                hint="naive / tuned / fitted = Jacobian DLS presets (fitted: lower gain, for the fitted "
+                     "servo); *.npz = exported PPO policies.",
             )
             self.rescan = gui.add_button("Rescan policies folder")
             self.controller_message = gui.add_markdown("")  # says why a policy was refused
@@ -969,7 +970,7 @@ class PlaygroundGui:
         can't be used is refused like a dropdown pick: the dropdown snaps back, with a message.
 
         Args:
-            cycle: Controller choices, e.g. ["naive", "tuned", "v24.npz"] (see pad.pad_cycle).
+            cycle: Controller choices, e.g. ["naive", "tuned", "fitted", "v24.npz"] (see pad.pad_cycle).
         """
         current = self.session.rig(0).controller_name
         position = cycle.index(current) + 1 if current in cycle else 0

@@ -90,10 +90,11 @@ def drive(gui: PlaygroundGui, polls: list[tuple[dict, dict]], cycle: list[str] =
 
 
 def test_pad_cycle_keeps_only_policies_that_exist():
-    """The A list is naive, tuned, then the named policies that are in the dropdown, in order."""
-    choices = ["naive", "tuned", "a.npz", "b.npz"]
+    """The A list is the DLS presets, then the named policies that are in the dropdown, in order."""
+    choices = ["naive", "tuned", "fitted", "a.npz", "b.npz"]
+    expected = ["naive", "tuned", "fitted", "b.npz", "a.npz"]
 
-    assert pad_cycle(choices, ["b.npz", "zz.npz", "a.npz"]) == ["naive", "tuned", "b.npz", "a.npz"]
+    assert pad_cycle(choices, ["b.npz", "zz.npz", "a.npz"]) == expected
 
 
 def test_buttons_reach_the_gui(gui):

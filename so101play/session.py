@@ -98,7 +98,7 @@ def controller_choices(policies_dir: Path) -> list[str]:
         policies_dir: Folder holding exported policies.
 
     Returns:
-        E.g. ``["naive", "tuned", "v1.npz", "v7a.npz"]``.
+        E.g. ``["naive", "tuned", "fitted", "v1.npz", "v7a.npz"]``.
     """
     return list(DLS_PRESETS) + find_policies(policies_dir)
 
@@ -107,7 +107,7 @@ def build_controller(choice: str, kin: Kinematics, policies_dir: Path) -> Contro
     """Make the controller for a dropdown choice.
 
     Args:
-        choice: A DLS preset name ("naive", "tuned") or a policy file name in policies_dir.
+        choice: A DLS preset name ("naive", "tuned", "fitted") or a policy file name in policies_dir.
         kin: Robot kinematics.
         policies_dir: Folder holding exported policies.
 

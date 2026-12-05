@@ -57,8 +57,8 @@ def test_find_policies_in_a_missing_folder_is_empty(tmp_path):
 
 
 def test_controller_choices_put_dls_presets_first(tiny_policy_dir):
-    """The dropdown lists naive, tuned, then every policy file."""
-    assert controller_choices(tiny_policy_dir) == ["naive", "tuned", "a.npz", "b.npz"]
+    """The dropdown lists naive, tuned, fitted, then every policy file."""
+    assert controller_choices(tiny_policy_dir) == ["naive", "tuned", "fitted", "a.npz", "b.npz"]
 
 
 def test_build_controller_makes_each_kind(tiny_policy_dir):
@@ -66,6 +66,7 @@ def test_build_controller_makes_each_kind(tiny_policy_dir):
     kin = Session(tiny_policy_dir).kin
     assert build_controller("naive", kin, tiny_policy_dir).preset == "naive"
     assert build_controller("tuned", kin, tiny_policy_dir).preset == "tuned"
+    assert build_controller("fitted", kin, tiny_policy_dir).gain == 0.3
     assert isinstance(build_controller("a.npz", kin, tiny_policy_dir), PolicyController)
 
     with pytest.raises(FileNotFoundError):

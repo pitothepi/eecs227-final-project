@@ -68,7 +68,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def controller_label(args: argparse.Namespace) -> str:
-    """Short name for output: "tuned", "naive", or "policy-<file stem>"."""
+    """Short name for output: "tuned", "naive", "fitted", or "policy-<file stem>"."""
     return f"policy-{args.policy.stem}" if args.controller == "policy" else args.controller
 
 

@@ -24,6 +24,7 @@ playground carries on with the mouse.
 Read next: ``apps/playground.py``.
 """
 
+from so101ik.controllers import DLS_PRESETS
 from so101ik.gamepad import Gamepad, is_moving
 
 #: Policies the A button cycles through after the DLS presets, if they're in the policies
@@ -43,9 +44,13 @@ def pad_cycle(choices: list[str], pad_policies: list[str]) -> list[str]:
         pad_policies: Policy file names wanted on the pad, in order.
 
     Returns:
-        "naive", "tuned", then each wanted policy that is in ``choices``, in the given order.
+        The DLS presets ("naive", "tuned", "fitted"), then each wanted policy that is in
+        ``choices``, in the given order.
     """
-    return ["naive", "tuned"] + [name for name in pad_policies if name in choices]
+    presets = list(DLS_PRESETS)
+    wanted = [name for name in pad_policies if name in choices]
+
+    return presets + wanted
 
 
 def open_pad() -> Gamepad | None:

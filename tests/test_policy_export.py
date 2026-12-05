@@ -82,6 +82,7 @@ def test_make_controller_builds_each_kind(tiny_trained):
     kin = ReachEnv().sim.kin
     assert make_controller("naive", kin).preset == "naive"
     assert make_controller("tuned", kin).preset == "tuned"
+    assert make_controller("fitted", kin).gain == 0.3
     assert isinstance(make_controller("policy", kin, path), PolicyController)
 
     with pytest.raises(ValueError):

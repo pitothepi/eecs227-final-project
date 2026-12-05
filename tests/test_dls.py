@@ -53,9 +53,13 @@ def test_dls_position_only_holds_still(arm, dls):
 
 
 def test_dls_step_bounded(arm):
-    """For any pose, target and speed, both presets keep every joint step within step_limit."""
+    """For any pose, target and speed, every preset keeps every joint step within step_limit."""
     rng = np.random.default_rng(2)
-    controllers = [DLSController(arm.kin, preset="tuned"), DLSController(arm.kin, preset="naive")]
+    controllers = [
+        DLSController(arm.kin, preset="tuned"),
+        DLSController(arm.kin, preset="naive"),
+        DLSController(arm.kin, preset="fitted"),
+    ]
 
     for _ in range(200):
         q = rng.uniform(arm.kin.q_lo, arm.kin.q_hi)
@@ -137,3 +141,20 @@ def test_within_tolerance_ignores_unweighted_axes():
     err = np.array([0.001, 0.0, 0.0, 1.0, 1.0])
     assert within_tolerance(err, Target(pos=np.zeros(3), w_pitch=0.1, w_roll=0.0))
     assert not within_tolerance(err, Target(pos=np.zeros(3), w_pitch=1.0))
+
+
+def test_presets_carry_their_gain():
+    """naive and tuned keep gain 0.5; fitted (retuned for the fitted servo) uses gain 0.3."""
+    kin = SimArm().kin
+    assert DLSController(kin, preset="naive").gain == 0.5
+    assert DLSController(kin, preset="tuned").gain == 0.5
+
+    fitted = DLSController(kin, preset="fitted")
+    assert fitted.gain == 0.3
+    assert fitted.damping == 0.1 and fitted.max_task_error == 0.05
+
+
+def test_explicit_gain_overrides_preset():
+    """A gain passed to the constructor wins over the preset's own."""
+    kin = SimArm().kin
+    assert DLSController(kin, preset="fitted", gain=0.4).gain == 0.4
