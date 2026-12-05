@@ -15,7 +15,10 @@ for EPISODE_TICKS, and scores it:
 * **reached**: within tolerance (5 mm, 5 deg on weighted axes) at any tick.
 * **held**: within tolerance for every one of the last HOLD_TICKS ticks.
 * **final errors**: mean over the last HOLD_TICKS ticks.
-* **time to reach**, **joint path length** (total joint travel), **compute time per step**.
+* **time to reach** (first tick within tolerance), **time to settle** (start of the final
+  unbroken stretch within tolerance, held episodes only: an arm that overshoots through the
+  target isn't settled yet), **joint path length** (total joint travel), **compute time per
+  step**.
 * **flips per second**: how often the commanded joints reverse direction in the last second,
   averaged over joints. A controller that settles scores ~0; one that thrashes scores high.
   Counted twice: with FLIP_DEADBAND (any reversal at all, the historical metric) and with a
@@ -459,6 +462,11 @@ def score_episode(
     swing_mm = hand_swing_mm(err[-HOLD_TICKS:]) if reached else float("nan")
     swing_deg = hand_swing_deg(err[-HOLD_TICKS:], target) if reached else float("nan")
 
+    # Settled: after the last tick outside tolerance (0 if it never left it).
+    held = bool(ok[-HOLD_TICKS:].all())
+    outside = np.flatnonzero(~ok)
+    settle_tick = outside[-1] + 1 if len(outside) else 0
+
     return {
         "id": problem_id,
         "controller": getattr(controller, "preset", "policy"),
@@ -468,8 +476,9 @@ def score_episode(
         "target_x": float(target.pos[0]),  # < 0 = behind the base (see eval_reach's summary)
         "mixed": problem.mixed,
         "reached": reached,
-        "held": bool(ok[-HOLD_TICKS:].all()),
+        "held": held,
         "time_to_reach_s": float(np.argmax(ok) / CONTROL_HZ) if ok.any() else float("nan"),
+        "time_to_settle_s": float(settle_tick / CONTROL_HZ) if held else float("nan"),
         "final_pos_mm": float(1000 * np.linalg.norm(err[-HOLD_TICKS:, :3], axis=1).mean()),
         "final_pitch_deg": float(np.rad2deg(final[3])),
         "final_roll_deg": float(np.rad2deg(final[4])),

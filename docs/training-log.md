@@ -2818,6 +2818,49 @@ out-of-distribution):
   - **DLS on the fitted servo swings a steady ~0.4 mm with zero flips**, the same whatever
     its time to reach, so it's not still settling. The command creeps one way and the hand
     moves in small jumps; most likely stick-slip against the servo's friction (not checked).
+- **Speed and servo effort (added the same day; `voxel_bench/run_effort.sh`).** `robust.py`
+  now also records time to *settle* (the start of the final unbroken stretch inside tolerance,
+  held episodes only, so an overshoot doesn't count as arrived) and the servo torques at every
+  physics substep: mechanical work ∫|τ·q̇| dt (motion and shaking, not static holding), ∫τ² dt
+  (the classic control-effort cost, ∝ the servos' copper heating, includes holding against
+  gravity), the share of substeps with a joint at its 3.35 N·m limit, and the work in the last
+  second (shaking at rest). Times are paired with DLS: medians over the problems both held.
+
+  | servo | controller | held % | reach / settle, s (DLS on the same problems) | work J | ∫τ² | saturated % | last-second work, mJ |
+  |---|---|---|---|---|---|---|---|
+  | fitted | DLS 0.3 | 74.0 | 2.07 / 2.10 | 4.7 | 6.3 | 0.34 | 4.3 |
+  | fitted | DLS 0.5 | 64.0 | 1.70 / 2.53 (2.07 / 2.10) | 7.7 | — | 0.53 | 4.1 |
+  | fitted | DLS 0.8 | 0.4 | unstable | 27.5 | — | 0.73 | — |
+  | fitted | v28 | 68.0 | 1.33 / 1.67 (1.97 / 2.07) | 9.4 | 11.5 | 0.09 | 3.9 |
+  | fitted | v30 | 51.4 | 1.07 / 1.78 (1.85 / 1.90) | 10.5 | 16.4 | 1.19 | **233** |
+  | fitted | v31 @ 432M | 73.6 | **1.20 / 1.28** (2.07 / 2.10) | 8.7 | 10.1 | 1.03 | 3.7 |
+  | fitted | v32 @ 432M | 55.2 | 1.13 / 1.60 (2.03 / 2.10) | 9.9 | 13.3 | 1.35 | 34.2 |
+  | ideal | DLS 0.3 | 73.2 | 2.03 / 2.03 | 19.1 | 82.2 | 28.4 | 4.6 |
+  | ideal | v26_long | 80.4 | 1.07 / 1.33 (2.03 / 2.03) | 33.3 | 74.0 | 31.4 | 0.7 |
+
+  (`summary.py` prints every policy; v27, v29 sit with v30/v32.)
+  - **The policies are ~40% faster than DLS, and DLS can't be tuned to match.** v31 settles
+    in 1.28 s where DLS 0.3 takes 2.10 s on the same problems. Raising the DLS gain doesn't
+    close the gap on the fitted servo: at 0.5 it reaches sooner (1.70 s) but overshoots and
+    settles *later* (2.53 s), holding 10 points fewer; at 0.8 it goes unstable (0.4% held).
+    The servo's delay and softness cap DLS's loop gain; the policies have learned to move
+    fast and still stop. That is a clean point for the report: on the realistic servo the
+    policy's advantage is speed at equal accuracy (v31 ties DLS on held %).
+  - **The speed costs about twice the work** (8.7–10.5 J vs 4.7 J over 8 s; ∫τ² 1.6–2.6×).
+    Expected: moving the same distance in less time takes harder accelerations and loses more
+    in the servos' damping (∝ speed²). Saturation stays rare (≤ 1.35% of substeps).
+  - **Effort at rest is a second shake detector, and agrees with hand swing:** v30 burns 233 mJ
+    in the last second against 3.7–4.3 mJ for v31, v28 and DLS (60×); v32 34 mJ.
+  - **DLS never overshoots** (reach = settle); v31 barely does (0.08 s), v30 and v32 do
+    (0.5–0.7 s).
+  - **Effort on the ideal servo says more about the servo than the controller:** the vendored
+    servo pushes at its torque limit for any error over ~3 mrad, so even DLS is saturated 28%
+    of the time. Use the fitted servo for effort.
+  - Time to reach and settle also go into the training eval (`eval/median_t_reach_s`,
+    `median_t_settle_s`, and the same under `eval_voxel/`). Effort doesn't: the eval runs
+    through the `Arm` interface, which has no torque reading (the real servos report a load
+    value, not wired up).
+
 - **Caveats:** single averaged policy per run, one seed; the in-training numbers (v31/v32)
   are interim. The swing tail is a few dozen episodes (10% of those that reached), so 90th
   percentiles move by a millimetre or so between checkpoints.

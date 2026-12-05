@@ -30,7 +30,7 @@ from so101ik.sim import SimArm
 ROW_FIELDS = (
     "id", "controller", "speed", "preset", "mixed", "reached", "held", "time_to_reach_s",
     "final_pos_mm", "final_pitch_deg", "final_roll_deg", "path_len_rad", "step_us", "flips_per_s",
-    "flips_tick_per_s", "hand_swing_mm", "hand_swing_deg", "target_x",
+    "flips_tick_per_s", "hand_swing_mm", "hand_swing_deg", "target_x", "time_to_settle_s",
 )
 
 
@@ -157,6 +157,20 @@ def test_voxel_benchmark_puts_more_targets_behind_the_base():
 
     assert len(voxel) == 500
     assert behind_voxel > 1.4 * behind_joint
+
+
+def test_time_to_settle_waits_for_the_last_exit_from_tolerance():
+    """An arm that passes through the target and comes back has reached early but settled late."""
+    target = Target(pos=np.array([0.2, 0.0, 0.1]))
+    problem = Problem(q_start=HOME_Q, target=target, mixed=False)
+    near, far = np.zeros(5), np.array([0.05, 0.0, 0.0, 0.0, 0.0])
+    errs = [far] * 10 + [near] * 5 + [far] * 15 + [near] * (2 * HOLD_TICKS)  # in at 10, back at 30
+    rows = [{"err": e, "q": HOME_Q, "q_cmd": HOME_Q, "step_us": 1.0} for e in errs]
+
+    row = score_episode(rows, HOME_Q, problem, DLSController(SimArm().kin), 1.0, 0, "home")
+
+    assert np.isclose(row["time_to_reach_s"], 10 / 30)
+    assert np.isclose(row["time_to_settle_s"], 30 / 30)
 
 
 def test_tick_deadband_ignores_sub_tick_zigzag():

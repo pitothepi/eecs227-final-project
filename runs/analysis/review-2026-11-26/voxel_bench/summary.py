@@ -10,6 +10,10 @@ how far the hand wanders in the last second, over the episodes that reached the 
 allows up to 10 mm of swing (anywhere inside its 5 mm ball), so the table also counts held
 episodes that swung more than SWING_LIMIT_MM.
 
+Last, speed and effort (voxel_bench/run_effort.sh): time to reach and to settle, paired against
+DLS on the problems both held (so neither side is scored only on its easy problems), and servo
+effort over all 500 problems.
+
 Usage (from the review folder):
     python voxel_bench/summary.py
 """
@@ -65,6 +69,9 @@ SWING_FILES = ["voxel_bench/swing_*.csv", "voxel_bench/voxel_fitted_v31v32.csv"]
 
 #: A held episode whose hand swings more than this, mm, is counted as "held but shaky".
 SWING_LIMIT_MM = 2.0
+
+#: CSVs with the time-to-settle and effort columns (t_settle, work_j, tau2, sat_frac, ...).
+EFFORT_FILES = ["voxel_bench/effort_*.csv"]
 
 #: Bootstrap resamples per difference.
 BOOT = 2000
@@ -138,6 +145,39 @@ def swing_table() -> None:
               f"{100 * shaky / max(held.sum(), 1):8.1f}% {flips:6.2f} {flips_tick:10.2f}")
 
 
+def effort_table() -> None:
+    """Times paired with DLS (same servo, problems both held) and effort, per controller."""
+    rows = [r for pattern in EFFORT_FILES for path in glob.glob(pattern)
+            for r in csv.DictReader(open(path)) if r["condition"] == "nominal"]
+    by_key = {}
+    for r in rows:
+        by_key.setdefault((r["servo"], r["controller"]), {})[int(r["id"])] = r
+
+    print("\nspeed and effort, voxel set. Times: medians over problems this AND DLS held, s.")
+    print("Effort over all problems: work J (median), tau^2 integral (median), % substeps saturated")
+    print(f"{'servo':6s} {'controller':16s} {'held%':>6s} {'n both':>6s} {'reach':>6s} {'DLS':>5s} "
+          f"{'settle':>7s} {'DLS':>5s} {'work J':>7s} {'tau2':>6s} {'sat%':>5s} {'hold work mJ':>12s}")
+    for key in ROWS:
+        if key not in by_key:
+            continue
+
+        mine, dls = by_key[key], by_key.get((key[0], "dls:g0.3"), {})
+        both = [i for i in mine if i in dls and mine[i]["held"] == "True" and dls[i]["held"] == "True"]
+        held = [r for r in mine.values() if r["held"] == "True"]
+
+        def med(source: dict, column: str) -> float:
+            return float(np.median([float(source[i][column]) for i in both]))
+
+        name = key[1].removeprefix("file:").removesuffix("_avg10")
+        print(f"{key[0]:6s} {name:16s} {100 * len(held) / len(mine):6.1f} {len(both):6d} "
+              f"{med(mine, 't_reach'):6.2f} {med(dls, 't_reach'):5.2f} "
+              f"{med(mine, 't_settle'):7.2f} {med(dls, 't_settle'):5.2f} "
+              f"{np.median([float(r['work_j']) for r in mine.values()]):7.2f} "
+              f"{np.median([float(r['tau2']) for r in mine.values()]):6.2f} "
+              f"{100 * np.mean([float(r['sat_frac']) for r in mine.values()]):5.2f} "
+              f"{1000 * np.median([float(r['work_hold_j']) for r in held]):12.2f}")
+
+
 def main() -> None:
     v2, vox = load(V2_FILES), load(VOXEL_FILES)
     rng = np.random.default_rng(0)
@@ -159,6 +199,7 @@ def main() -> None:
         print(f"  {what:40s} {cells[0]:24s} | {cells[1]}")
 
     swing_table()
+    effort_table()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,6 @@
+500/1500
+1000/1500
+1500/1500
+fitted nominal      dls:g0.5   n=500 reached  75.6 held  64.0  behind held 24/113  flips  0.46  floor eps 1  self eps 4  base eps 0
+fitted nominal      dls:g0.8   n=500 reached  21.6 held   0.4  behind held 0/113  flips  2.82  floor eps 41  self eps 8  base eps 0
+fitted nominal      dls:g1.0   n=500 reached  11.6 held   0.0  behind held 0/113  flips  2.97  floor eps 63  self eps 11  base eps 0

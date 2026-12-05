@@ -294,6 +294,31 @@ def get_ctrl(name: str, kin):
     return W["ctrls"][name]
 
 
+def physics(sim, nstep: int, effort: list) -> None:
+    """Advance the physics nstep substeps, adding this stretch's servo effort to effort.
+
+    Steps one substep at a time (same physics as one mj_step(nstep=...) call) so the servo
+    torques can be read at every substep: the ideal servo's torque swings within a tick.
+
+    Args:
+        sim: The SimArm.
+        nstep: Substeps to run.
+        effort: [work J, integral of tau^2 N^2 m^2 s, substeps at the torque limit, substeps];
+            added to in place.
+    """
+    dt = sim.model.opt.timestep
+    limit = sim.model.actuator_forcerange[:5, 1]
+
+    for _ in range(nstep):
+        mujoco.mj_step(sim.model, sim.data)
+        tau = sim.data.actuator_force[:5]
+        qdot = sim.data.qvel[:5]
+        effort[0] += float(np.abs(tau * qdot).sum()) * dt
+        effort[1] += float((tau**2).sum()) * dt
+        effort[2] += int(np.any(np.abs(tau) >= 0.99 * limit))
+        effort[3] += 1
+
+
 def episode(job):
     ctrl_name, cond_name, pid = job
     cond = CONDITIONS[cond_name]
@@ -314,6 +339,7 @@ def episode(job):
     previous = q_cmd.copy()
     servo_line = deque([q_cmd.copy()] * (SERVO_TICKS + 2), maxlen=SERVO_TICKS + 2)
     errs, cmds, floor, self_, base, lead = [], [], [], [], [], []
+    efforts = []  # per tick: [work, tau^2 integral, substeps at limit, substeps] (see physics)
 
     for tick in range(EPISODE_TICKS):
         # What the controller reads this tick.
@@ -349,6 +375,7 @@ def episode(job):
         cmd_queue.append(send.copy())
         applied = cmd_queue.popleft()
         late = cond.get("cmd_substeps", 0)
+        effort = [0.0, 0.0, 0, 0]
 
         # The servo's own delay (as SimArm.write_q_cmd): the first SERVO_SPLIT substeps follow
         # the older command in the line, the rest the newer one.
@@ -358,18 +385,19 @@ def episode(job):
             sim.data.ctrl[5] = 0.0
             if SERVO_SPLIT:
                 sim.data.ctrl[:5] = servo_line[0]
-                mujoco.mj_step(sim.model, sim.data, nstep=SERVO_SPLIT)
+                physics(sim, SERVO_SPLIT, effort)
             sim.data.ctrl[:5] = servo_line[1]
-            mujoco.mj_step(sim.model, sim.data, nstep=SUBSTEPS - SERVO_SPLIT)
+            physics(sim, SUBSTEPS - SERVO_SPLIT, effort)
             applied = None
         if applied is not None:
             sim.data.ctrl[5] = 0.0
             if late:
                 sim.data.ctrl[:5] = previous
-                mujoco.mj_step(sim.model, sim.data, nstep=late)
+                physics(sim, late, effort)
             sim.data.ctrl[:5] = applied
-            mujoco.mj_step(sim.model, sim.data, nstep=cond.get("substeps", SUBSTEPS) - late)
+            physics(sim, cond.get("substeps", SUBSTEPS) - late, effort)
             previous = applied
+        efforts.append(effort)
         q_true = sim.read_q()
         obs_queue.append(q_true)
 
@@ -387,6 +415,13 @@ def episode(job):
     lead = np.array(lead)
     last_cmds = np.array(cmds)[-(HOLD_TICKS + 1):]
     reached = bool(ok.any())
+    held = bool(ok[-HOLD_TICKS:].all())
+    efforts = np.array(efforts)
+
+    # Settled: the start of the final unbroken stretch inside tolerance (held episodes only).
+    # Unlike t_reach, an arm that overshoots through the target doesn't count as there yet.
+    outside = np.flatnonzero(~ok)
+    settle_tick = outside[-1] + 1 if len(outside) else 0
 
     return {
         "controller": ctrl_name,
@@ -397,9 +432,17 @@ def episode(job):
         "target_x": float(target.pos[0]),
         "target_z": float(target.pos[2]),
         "reached": reached,
-        "held": bool(ok[-HOLD_TICKS:].all()),
+        "held": held,
         "within_frac": float(ok.mean()),
         "t_reach": float(np.argmax(ok) / 30) if ok.any() else float("nan"),
+        # Added 2026-12-05 (CSVs before then lack these): time to settle, and servo effort over
+        # the whole episode (work: motion and shaking; tau2: also holding against gravity;
+        # sat_frac: share of substeps with a joint at its torque limit) and in the last second.
+        "t_settle": float(settle_tick / CONTROL_HZ) if held else float("nan"),
+        "work_j": float(efforts[:, 0].sum()),
+        "tau2": float(efforts[:, 1].sum()),
+        "sat_frac": float(efforts[:, 2].sum() / efforts[:, 3].sum()),
+        "work_hold_j": float(efforts[-HOLD_TICKS:, 0].sum()),
         "final_mm": float(1000 * np.linalg.norm(err[-HOLD_TICKS:, :3], axis=1).mean()),
         "flips": flips_per_second(last_cmds),
         # Added 2026-12-05 (CSVs before then lack these): one-tick flips, and hand swing over

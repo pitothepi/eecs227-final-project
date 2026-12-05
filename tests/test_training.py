@@ -188,7 +188,8 @@ def test_eval_logger_evaluates_periodically(tmp_path):
     model.learn(total_timesteps=768, callback=evaluator)
 
     assert evaluator.n_evals >= 2
-    for key in ("reached_pct", "held_pct", "median_final_mm", "flips_per_s", "hand_swing_mm"):
+    for key in ("reached_pct", "held_pct", "median_final_mm", "flips_per_s", "hand_swing_mm",
+                "median_t_reach_s", "median_t_settle_s"):
         assert key in evaluator.last_results
         assert key in evaluator.last_voxel_results
     venv.close()

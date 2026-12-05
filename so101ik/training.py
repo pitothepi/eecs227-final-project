@@ -638,7 +638,8 @@ class EvalLogger(BaseCallback):
 
         Returns:
             reached_pct, held_pct, median_final_mm, flips_per_s, hand_swing_mm; plus
-            held_front_pct and held_behind_pct (target x >= 0 / < 0; NaN if there are none).
+            held_front_pct and held_behind_pct (target x >= 0 / < 0), median_t_reach_s (over
+            reached episodes) and median_t_settle_s (over held ones); NaN where there are none.
         """
         rows = [run_episode(self._sim, policy, problem, self.speed, i, self.start)
                 for i, problem in enumerate(problems)]
@@ -647,6 +648,8 @@ class EvalLogger(BaseCallback):
         swings = [row["hand_swing_mm"] for row in rows if row["reached"]]
         behind = [row["held"] for row in rows if row["target_x"] < 0]
         front = [row["held"] for row in rows if row["target_x"] >= 0]
+        t_reach = [row["time_to_reach_s"] for row in rows if row["reached"]]
+        t_settle = [row["time_to_settle_s"] for row in rows if row["held"]]
 
         return {
             "reached_pct": 100 * float(np.mean([row["reached"] for row in rows])),
@@ -656,6 +659,8 @@ class EvalLogger(BaseCallback):
             "median_final_mm": float(np.median([row["final_pos_mm"] for row in rows])),
             "flips_per_s": float(np.median([row["flips_per_s"] for row in rows])),
             "hand_swing_mm": float(np.median(swings)) if swings else float("nan"),
+            "median_t_reach_s": float(np.median(t_reach)) if t_reach else float("nan"),
+            "median_t_settle_s": float(np.median(t_settle)) if t_settle else float("nan"),
         }
 
 def save_run(model: PPO, venv: VecNormalize, run_dir: Path) -> None:
