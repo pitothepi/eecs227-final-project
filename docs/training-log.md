@@ -973,7 +973,9 @@ out-of-distribution):
   - **It does help getting there.** Behind-the-base reached is ~1.7× (22 vs 13 and 12) and the
     median final error there falls from 82–106 mm to 36–61 mm. At speed 0.3 even held goes up
     (15 vs 8 and 3), but at speed 1.0 the extra arrivals don't stay.
-  - **Seed noise is large.** v17 (same config as v15 @ 100M, other seed) holds 13 points less
+  - **Seed noise is large.** (**[Later, 2026-12-05: ~4 points with averaged checkpoints;
+    most of the 13 was checkpoint noise. See the re-score in v17's entry.]**) v17 (same
+    config as v15 @ 100M, other seed) holds 13 points less
     overall (48.0% vs 61.6%) and jitters at speed 0.3 (2.4 flips/s). Their TensorBoard
     curves look alike (see "Two seeds look alike" in `docs/tensorboard-guide.md`). So v16's
     5.6-point gain on the overall rows is inside the seed spread and shouldn't be read as an
@@ -1031,11 +1033,35 @@ out-of-distribution):
   (58.8%), median final 4.9 and 6.2 mm (1.1 and 1.4), behind-the-base held 7 of 102 (9).
   Start-on-target: front 44/59 (53), behind 6/26 (12). Full table in v16's entry. Saved:
   `policies/v17.npz`, `runs/v17/`.
-- **Observations:** the in-training curves of v15 and v17 overlap, yet the benchmark gap is
+- **Observations:** the in-training curves of v15 and v17 overlap (**[Later: not all of them;
+  see the re-score below]**), yet the benchmark gap is
   13 points. Seed-to-seed spread is at least that large for this config, which is bigger
   than most of the effects measured since v11. Any one-seed result below ~10 points on the
   overall rows should be treated as possibly luck.
 - **Next:** for decisions that matter, run two seeds of each arm (e.g. v18/v19 with seed 1).
+  (Never done: every later comparison is one seed against one seed.)
+- **Re-scored 2026-12-05 (held-out set, ideal servo, paired 95% CIs;
+  `runs/analysis/review-2026-11-26/ab_v15v17/`): the seed gap is ~4 points, not 13.**
+
+  | held-out, ideal servo | v15 (seed 0) | v17 (seed 1) | v15 − v17 |
+  |---|---|---|---|
+  | last 10 checkpoints averaged (82–100M) | 59.0% | 54.8% | +4.2 [+0.2, +8.2] |
+  | single 100M checkpoint (as above) | 59.4% | 47.6% | +11.8 [+7.4, +16.2] |
+
+  - Most of the 13 points was v17's 100M checkpoint being a bad one: averaging adds 7.2
+    [+3.6, +11.2] to v17 and nothing to v15 (−0.4 [−3.2, +2.4]). Checkpoint noise wasn't
+    known when this entry was written (found by the 2026-11-26 review).
+  - So with averaged checkpoints, seed noise for this config is about 4 points. That fits the
+    4-point tie bars used from v25 on, and makes "~10 points" too strict for averaged
+    comparisons. It was the right caution for single checkpoints, which all comparisons up
+    to v24 used.
+  - **The difference in jitter is real, though.** "The in-training curves overlap" above was
+    true of `eval/held_pct`, `std` and `env/success_rate`, but not of `env/action_change`:
+    v15's levelled off at ~0.22 while v17's kept rising to 0.28 by 100M (a milder version of
+    v18/v19's thrashing). `eval/flips_per_s` was about twice v15's until 60M. On the held-out
+    set v17 still flips more, averaged (4.0 vs 2.9 flips/s). The seed changes the network's
+    starting weights, the exploration noise, every target and the minibatch order at once, so
+    which of them sent v17 toward a twitchier policy can't be told apart.
 
 ## v18 and v19: finer precision window, and a holding bonus — branch `experiments`
 

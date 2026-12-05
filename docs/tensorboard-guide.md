@@ -122,11 +122,15 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
   checkpoints before the onset. A small `std` alone doesn't predict it: v26_long went from
   0.0063 to 0.0041 at a constant rate (160 → 480M) with `env/success_rate` and
   `eval/held_pct` flat throughout.
-- **Two seeds look alike, the benchmark doesn't** (v15 @ 100M vs v17, same config): the
-  curves overlap (`eval/held_pct` ~55–57 at 100M for both, `std` within 10%), yet on the
-  500-problem benchmark v17 holds 48% against 62%. The in-training eval has only 50 problems,
-  so it moves ±7 points by chance and can't tell such runs apart. Rank runs on the
-  benchmark, and treat one-seed gaps of about 10 points or less as possibly luck.
+- **Two seeds: held % looks alike, jitter doesn't** (v15 @ 100M vs v17, same config):
+  `eval/held_pct` (~55–57 at 100M for both), `std` (within 10%) and `env/success_rate`
+  overlap, but `env/action_change` doesn't. v15's levels off at ~0.22, while v17's keeps rising
+  to 0.28 by 100M, and v17's `eval/flips_per_s` is about twice v15's until 60M. So a run's jitter
+  is partly luck of the seed, and `action_change` shows it from ~20–30M. The single-checkpoint
+  benchmark first said 48% vs 62%; re-scored on averaged checkpoints (2026-12-05) the seed gap is
+  4.2 points [+0.2, +8.2], and v17 still flips more (4.0 vs 2.9/s). The in-training eval has
+  only 50 problems and moves ±7 points by chance. Rank runs on the held-out benchmark with the
+  last 10 checkpoints averaged, and treat gaps under ~4 points as ties.
 - **The critic's numbers jump when target switches count as time limits** (v22_sw vs v22_ctl,
   from the first update): `value_loss` falls ~8× (0.08 → 0.01) and `explained_variance` rises
   from 0.86 to 0.99, and both stay there. That's not the critic getting smarter: the returns it
