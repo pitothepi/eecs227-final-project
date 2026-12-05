@@ -9,14 +9,16 @@ For settled episodes (fitted servo, 50 eval problems, home start):
     target fixed. If it still flips, the oscillator lives in the network, not the arm.
 
 Usage (repo root): uv run python <this> POLICY.npz [POLICY.npz ...]
+Set SERVO=ideal to run the episodes on the ideal servo (for ideal-trained policies).
 """
+import os
 import sys
 from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 
-from so101ik.actuator import FITTED_ACTUATOR
+from so101ik.actuator import FITTED_ACTUATOR, IDEAL_ACTUATOR
 from so101ik.benchmark import HOLD_TICKS, START_POSES, load_benchmark
 from so101ik.controllers import PolicyController, within_tolerance
 from so101ik.loop import run_loop
@@ -31,8 +33,10 @@ def act_from(pol, kin, q, q_cmd, target, prev_a, prev_q):
     return pol.act(obs)
 
 
+SERVO = IDEAL_ACTUATOR if os.environ.get("SERVO") == "ideal" else FITTED_ACTUATOR
+
 for path in sys.argv[1:]:
-    sim = SimArm(actuator=FITTED_ACTUATOR)
+    sim = SimArm(actuator=SERVO)
     kin = sim.kin
     pol = PolicyController(kin, Path(path))
     ac1, eig_min, frozen_flips, frozen_amp, live_amp = [], [], [], [], []
