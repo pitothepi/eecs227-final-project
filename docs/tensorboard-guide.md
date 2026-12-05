@@ -142,5 +142,15 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
   `approx_kl` reads 0.02–0.035. Not a stuck rate: the KL is measured against the rollout
   policy, so it grows through each update; the rate climbs ×1.5 per minibatch until the KL
   passes 0.02, then falls ÷1.5 for the rest of the update. Read `train/learning_rate_mean`.
+- **Flat, high flips from early on while holding improves** (v29, v30; randomized servo):
+  `eval/flips_per_s` jumps to 13–18 by ~20M and then stays flat for the rest of the run,
+  `env/action_change` sits at ~0.5–0.6 (a calm run on the same servo: ~0.28), and yet
+  `eval/held_pct` and `env/success_rate` keep climbing (v30's success_rate ended the
+  *highest* of its family). Unlike thrashing that grows (v18/v19), this doesn't get worse; it
+  just never goes away. The cause was the policy alternating its own action every tick
+  through its `prev_action` input, which the soft servo mostly smooths out. Training
+  success stays fine, but the 500-problem benchmark holds 15–20 points less and 0% on the
+  stiff ideal servo. If flips/s goes flat above ~5 this early, check the policy on a stiffer
+  servo before trusting its held %.
 - **Early learning** looks like: `ep_rew` up fast, `explained_variance` past 0.5 within ~1M
   steps, `std` barely moving.

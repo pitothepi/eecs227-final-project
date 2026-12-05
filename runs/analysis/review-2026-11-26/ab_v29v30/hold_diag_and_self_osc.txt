@@ -1,0 +1,34 @@
+Output of hold_diag.py and self_osc.py, 2026-12-04, on runs/v28|v29|v30/eval_policy.npz (final
+policies, not averaged), fitted servo, first 50 benchmark problems, home start.
+
+== hold_diag.py ==
+runs\v28\eval_policy.npz: reached 84% held 80% (reached-not-held 2)
+  median over problems: err_mm 2.51  err_p2p_mm 0.15  q_p2p_tk 4.08  step_tk 0.07
+  flips/s by deadband:  1e-5 0.0  0.1tk 0.0  0.5tk 0.0  1tk 0.0
+  reached-not-held: frac_in 0.48  err_mm 6.40  err_p2p_mm 5.47  q_p2p_tk 84.05
+
+runs\v29\eval_policy.npz: reached 86% held 66% (reached-not-held 10)
+  median over problems: err_mm 3.31  err_p2p_mm 0.59  q_p2p_tk 11.30  step_tk 1.12
+  flips/s by deadband:  1e-5 17.6  0.1tk 17.3  0.5tk 12.2  1tk 10.2
+  reached-not-held: frac_in 0.77  err_mm 4.75  err_p2p_mm 3.16  q_p2p_tk 29.92
+
+runs\v30\eval_policy.npz: reached 82% held 30% (reached-not-held 26)
+  median over problems: err_mm 2.97  err_p2p_mm 4.08  q_p2p_tk 26.91  step_tk 16.52
+  flips/s by deadband:  1e-5 18.0  0.1tk 17.5  0.5tk 15.8  1tk 15.0
+  reached-not-held: frac_in 0.90  err_mm 3.05  err_p2p_mm 5.80  q_p2p_tk 28.57
+
+== self_osc.py ==
+runs\v30\eval_policy.npz: 41 settled episodes
+  live: lag-1 autocorr of command steps, median -0.40 (share < -0.5: 36%)
+  d(action)/d(prev_action): most negative eigenvalue median -0.41, share below -1: 20%
+  frozen arm, action-only loop: share of steps that reverse 80%, action swing (max over joints) median 0.373
+
+runs\v29\eval_policy.npz: 40 settled episodes
+  live: lag-1 autocorr of command steps, median -0.62 (share < -0.5: 56%)
+  d(action)/d(prev_action): most negative eigenvalue median -0.79, share below -1: 20%
+  frozen arm, action-only loop: share of steps that reverse 92%, action swing (max over joints) median 0.368
+
+runs\v28\eval_policy.npz: 41 settled episodes
+  live: lag-1 autocorr of command steps, median +1.00 (share < -0.5: 1%)
+  d(action)/d(prev_action): most negative eigenvalue median -0.43, share below -1: 2%
+  frozen arm, action-only loop: share of steps that reverse 0%, action swing (max over joints) median 0.000

@@ -2324,11 +2324,117 @@ out-of-distribution):
     that v29 doesn't, then catches up. 60% confident it ties.
   - The finer channel doesn't repeat v18's limit cycle (flips on the 50-problem eval stay
     under ~2/s), because its input is clean now.
-- **Results:** both finished on the Windows desktop (2026-12-04). The run folders (TensorBoard,
-  checkpoints) are still on the desktop, which is unavailable right now; only the final
-  `policies/v29.npz` and `policies/v30.npz` are here. The user's read: v30 is the one they
-  like, and it needs more training. Benchmark and decision rules still to do when the folders
-  are copied over.
+- **Results** (finished 2026-12-04 16:42 (v30) and 16:47 (v29), ~27.7 h side by side).
+  **Both are worse than v28, and both shake while holding: the policy alternates its own
+  action tick to tick through the `prev_action` input. The soft servo smooths most of it out;
+  the ideal servo doesn't (0% held). v30 doesn't park, so the reason zero-bias was added is
+  gone, but without it the shake is much bigger. v28 stays the best policy.**
+  - **Held-out benchmark** (`robust.py --servo ideal|fitted`, `heldout_v2.npz`, 500 problems,
+    home start, full speed, last 10 checkpoints averaged = 304–320M, run 2026-12-04 on the
+    Windows desktop at 8 workers; output and `paired.py` in `ab_v29v30/`). v28 and DLS rows
+    are from `ab_v27v28/` and `dls_fitted/` (same problems).
+
+    | held % (behind base held, of 65; flips/s) | ideal | ideal + 33 ms | fitted | fitted + 33 ms |
+    |---|---|---|---|---|
+    | DLS gain 0.3 (retuned) | 82.2 (32; 0.0) | 82.2 (32; 0.0) | **83.0** (34; 0.0) | **82.8** (33; 0.1) |
+    | v28 avg10 @ 320M | 15.0 (7; 14.2) | 8.8 (4; 14.0) | **75.2** (36; 3.8) | **70.6** (34; 4.1) |
+    | **v29** avg10 @ 320M (zero-bias) | 0.0 (0; 16.2) | 0.0 (0; 15.8) | 60.8 (9; 12.7) | 46.2 (7; 12.8) |
+    | **v30** avg10 @ 320M (plain MLP) | 0.0 (0; 14.9) | 0.0 (0; 14.0) | 55.4 (26; 16.3) | 24.4 (10; 16.4) |
+
+    Paired on the same problems (bootstrap 95% CI), held-% points:
+
+    | A − B | ideal | ideal + 33 ms | fitted | fitted + 33 ms |
+    |---|---|---|---|---|
+    | v29 − v28 | −15.0 [−18.2, −12.2] | −8.8 [−11.4, −6.4] | **−14.4** [−18.2, −10.6] | **−24.4** [−29.0, −20.0] |
+    | v30 − v29 | 0.0 | 0.0 | **−5.4** [−10.4, −0.2] | **−21.8** [−26.8, −17.0] |
+    | v30 − v28 | −15.0 [−18.2, −12.0] | −8.8 [−11.4, −6.6] | −19.8 [−24.0, −15.4] | −46.2 [−50.8, −41.4] |
+    | v29 − DLS gain 0.3 | −82.2 [−85.6, −78.8] | −82.2 [−85.6, −78.6] | −22.2 [−26.0, −18.8] | −36.6 [−40.6, −32.4] |
+
+    Fitted servo, nominal: reached v28 79.6, v29 79.8, v30 83.0. Median final error of held
+    episodes: v28 1.8 mm, v29 2.5, v30 2.0, DLS 0.3. Reached-but-not-held: v28 22, v29 95,
+    v30 138, and those spent a median 25% / 69% / 76% of their last second inside
+    tolerance. So v29/v30 miss by shaking across the 5 mm line, not by stopping short.
+    Self-collision episodes: v28 10, v29 6, v30 15.
+  - **Training curves** (20M bins from 10M ones; v28's row is copied from its entry):
+
+    | | `env/success_rate` 0–20 / 40–60 / 140–160 / 300–320M | `eval/held_pct` 40–60 / 140–160 / 300–320M | `ep_rew_mean` 140–160 / 300–320M | `std` at 160 / 320M | `eval/flips_per_s` |
+    |---|---|---|---|---|---|
+    | v28 | 0.005 / 0.158 / 0.368 / 0.399 | 55 / 70 / 78 | −78 / −59 | 0.0093 / 0.0066 | 0.1–0.4 |
+    | v29 | 0.009 / 0.239 / 0.376 / 0.398 | 11 / 52 / 64 | −196 / −129 | 0.0130 / 0.0090 | 13–16 from 30M on |
+    | v30 | 0.035 / 0.312 / 0.403 / **0.449** | 31 / 31 / 47 | −209 / −102 | 0.0180 / 0.0121 | 16–18 from 20M on |
+
+    `env/action_change` 0.47–0.60 for both from ~20M (v28: 0.27–0.31). `train/grad_steps`
+    at 300–320M: v29 1.8, v30 2.0 (v28 1.6). Last eval (50 problems, fitted servo): v29 held
+    70%, 3.2 mm; v30 held 50%, 2.6 mm.
+  - **v30's `eval/held_pct` climbs in steps** (10M bins): ~35 at 40–50M, down to 17–25 over
+    50–120M, back to ~35 by 160M, flat at 29–37 until 240M, then a step to 44–48 that held to
+    320M. So the last flat stretch looks like the earlier ones, and v30 may not have been
+    done. But `eval/flips_per_s` sat at 17 ± 0.5 from 20M to 320M through all of it.
+  - **Diagnostics** (final policies, not averaged, on the first 50 benchmark problems, home
+    start; scripts and output in `ab_v29v30/`):
+    - *The shake is real joint motion, not sub-tick dither* (`hold_diag.py`; one encoder tick
+      = 2π/4096 rad). Median command step per tick while holding: v28 0.07 ticks, v29 1.1,
+      v30 16.5. Flips/s with steps under one tick ignored: v28 0, v29 10, v30 15. Hand error
+      swing over the last second: v28 0.15 mm, v29 0.6, v30 4.1.
+    - *It isn't caused by the servo delay* (`relay_probe.py`, fitted servo at 0 / 33 / 67 ms):
+      hand swing v30 4.0 / 4.4 / 6.9 mm, v29 0.16 / 0.56 / 3.0, v28 0.09 / 0.12 / 0.18 (and 0
+      flips at every delay). Delay makes v29/v30 worse, but v30 shakes ~4 mm with none.
+    - *It isn't a relay on the 2 mm channel* (same script: move the target a few mm from a
+      settled state and see how far one tick's command step moves the hand toward it). Near
+      zero error v29 answers as gently as v28 (0.03–0.1 mm at 0.25–1 mm of error; v28
+      0.025–0.12). No sign-like jump. v30's step barely depends on the error: median +1.7 mm
+      at −0.25 mm and −0.8 mm (the wrong way) at +0.25 mm, with an IQR of ±10 mm. Something
+      other than the error drives it.
+    - *The policy oscillates by itself* (`self_osc.py`). Freeze the arm (q, q_cmd and target
+      fixed) and feed the policy only its own previous action: v29's action reverses on 92%
+      of ticks and v30's on 80%, swinging ~0.37 in action units; v28's doesn't move at all.
+      Live lag-1 autocorrelation of the command steps: v29 −0.62, v30 −0.40 (alternating),
+      v28 +1.00 (a smooth creep).
+- **Observations:**
+  - **The decision rules:** *package (v29 vs v28)*: −14.4 / −24.4 → it hurts, and flips/s is
+    where it shows (12.7 vs 3.8), as the rule said to check. *Zero-bias (v30 vs v29)*:
+    −5.4 / −21.8 → by the rule, still needed. But the reason it was added doesn't apply:
+    v30 doesn't park. Its median final error was below v29's for the first ~100M (4.5 vs
+    8.8 mm at 20–30M), then about equal, and its held finals are 2.0 mm. Zero-bias now buys stillness, not accuracy.
+    *Against DLS*: the better of the two (v29) is 22 / 37 points behind; v28 remains the
+    best policy at −7.8 / −12.2.
+  - **The user's scepticism about the 2 mm channel was right, as far as "high gain" goes.** My
+    hypothesis was that tanh(e / 2 mm) acts like a sign function near zero, making a relay
+    that rings with the servo delay. The probe found no such step in v29, and v30 shakes
+    without any delay. What remains is an oscillator inside the network: the action feeds
+    back through `prev_action` and flips sign each tick. v28 has the same input and doesn't
+    do it. *A guess at why, untested:* with zero-bias, v28's output is ~0 near the target no
+    matter what `prev_action` says, because its error channels (1 cm, 8 cm) read nearly
+    0 there, so f(x) − f(x₀) is tiny. The 2 mm channel reads ±0.85 already at 2.5 mm, so
+    for v29 the "zero error" point is far away in input space, and the difference can depend
+    on `prev_action` freely. v30 has no zero-bias at all. The channel may still be part of
+    the cause, but through this route, not through gain.
+  - **Why it would learn to alternate is open.** It costs little in training: the soft
+    randomized servos (kp 10–20) low-pass a ~15 Hz alternation, so the hand barely moves,
+    and only the gated action-rate penalty sees it. On the stiff ideal servo it passes
+    straight through (30–40 mm swings, 0% held). It may even pay: v30 has the *highest*
+    `env/success_rate` of the three (0.449 vs 0.399), which would fit dither breaking the
+    servo friction (randomized 0.06–0.2), but that is a guess. The habit appears at 10–20M,
+    while σ is still large, and never fades.
+  - **The v18/v19 diagnosis ("the noisy error input broke the 2 mm channel") is refuted, or at
+    least incomplete:** v29 has clean error inputs and shakes the same way (flips 13–16 vs
+    v18's 3 → 12). v18/v19 weren't probed for self-oscillation.
+  - **The package didn't buy precision either:** median final error of held episodes 2.5 mm
+    (v29) vs 1.8 (v28).
+  - **My expectations:** "+4 for v29": badly wrong (−14). "Flips down from 3.8": wrong way
+    (12.7). "v30 ties v29": wrong with delay (−21.8), borderline without (−5.4). "v30 shows an
+    early parking offset": wrong, it was the more accurate of the two for the first ~100M. "The finer
+    channel doesn't repeat v18's limit cycle": wrong.
+- **Problems:** none in the runs. My first explanation (a relay from the 2 mm channel) was
+  wrong; the probes above replaced it. The 50-problem held % of a shaking policy moves a lot
+  between runs of the same file (v30's final policy: 50% in the training log, 30% rerun), so
+  trust only the 500-problem benchmark for these.
+- **Next steps** (the user is choosing the next experiment):
+  - Test the self-oscillation directly. Options: drop `prev_action` from the observation (the
+    network then can't oscillate without the arm); or charge the action-rate penalty for
+    alternation in joint terms; or widen the servo randomization towards stiff servos, so an
+    alternation stops being free.
+  - v28 stays the real-arm candidate.
 
 
 ## v31 and v32: v30 with the adaptive learning rate, 640M; joint+behind vs voxel sampling — branch `main`

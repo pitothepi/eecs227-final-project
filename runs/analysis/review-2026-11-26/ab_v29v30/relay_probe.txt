@@ -1,0 +1,68 @@
+
+runs\v30\eval_policy.npz: hand step toward the target in one tick (mm), median [IQR] over states x axes
+  error  -8.00 mm: +13.952 [+6.577, +24.003]   (n 114)
+  error  -5.00 mm: +8.572 [+1.434, +21.708]   (n 114)
+  error  -3.00 mm: +6.162 [-0.710, +18.666]   (n 114)
+  error  -2.00 mm: +4.031 [-2.652, +17.246]   (n 114)
+  error  -1.00 mm: +3.030 [-4.485, +14.935]   (n 114)
+  error  -0.50 mm: +2.032 [-6.191, +13.787]   (n 114)
+  error  -0.25 mm: +1.706 [-7.321, +12.685]   (n 114)
+  error  +0.25 mm: -0.762 [-11.364, +10.077]   (n 114)
+  error  +0.50 mm: -0.408 [-10.754, +10.788]   (n 114)
+  error  +1.00 mm: +0.215 [-9.205, +13.031]   (n 114)
+  error  +2.00 mm: +1.338 [-5.621, +17.790]   (n 114)
+  error  +3.00 mm: +4.288 [-3.764, +18.936]   (n 114)
+  error  +5.00 mm: +9.133 [-1.457, +25.354]   (n 114)
+  error  +8.00 mm: +13.972 [+2.623, +29.062]   (n 114)
+
+runs\v30\eval_policy.npz: servo sweep, 50 problems
+  ideal       reached  84% held   0%  err p2p 35.92 mm  flips(1 tick)  14.3/s
+  fit d=0     reached  82% held  40%  err p2p  3.97 mm  flips(1 tick)  16.4/s
+  fit d=33ms  reached  82% held  30%  err p2p  4.44 mm  flips(1 tick)  15.0/s
+  fit d=67ms  reached  82% held  18%  err p2p  6.92 mm  flips(1 tick)  16.0/s
+
+runs\v29\eval_policy.npz: hand step toward the target in one tick (mm), median [IQR] over states x axes
+  error  -8.00 mm: +11.818 [+6.132, +18.168]   (n 117)
+  error  -5.00 mm: +6.580 [+1.752, +11.286]   (n 117)
+  error  -3.00 mm: +2.835 [-0.364, +6.769]   (n 117)
+  error  -2.00 mm: +1.607 [-0.399, +4.559]   (n 117)
+  error  -1.00 mm: +0.689 [-0.599, +3.027]   (n 117)
+  error  -0.50 mm: +0.108 [-0.427, +1.388]   (n 117)
+  error  -0.25 mm: +0.032 [-0.381, +0.570]   (n 117)
+  error  +0.25 mm: +0.022 [-0.295, +0.679]   (n 117)
+  error  +0.50 mm: -0.026 [-0.512, +0.597]   (n 117)
+  error  +1.00 mm: +0.106 [-0.702, +0.778]   (n 117)
+  error  +2.00 mm: +0.318 [-0.482, +1.822]   (n 117)
+  error  +3.00 mm: +0.951 [-0.131, +3.702]   (n 117)
+  error  +5.00 mm: +4.177 [+1.377, +10.282]   (n 117)
+  error  +8.00 mm: +11.679 [+5.061, +18.931]   (n 117)
+
+runs\v29\eval_policy.npz: servo sweep, 50 problems
+  ideal       reached  80% held   0%  err p2p 40.05 mm  flips(1 tick)  15.3/s
+  fit d=0     reached  82% held  68%  err p2p  0.16 mm  flips(1 tick)   7.2/s
+  fit d=33ms  reached  86% held  66%  err p2p  0.56 mm  flips(1 tick)   9.0/s
+  fit d=67ms  reached  82% held  40%  err p2p  2.99 mm  flips(1 tick)   8.8/s
+
+runs\v28\eval_policy.npz: hand step toward the target in one tick (mm), median [IQR] over states x axes
+  error  -8.00 mm: +7.362 [+3.674, +12.478]   (n 123)
+  error  -5.00 mm: +2.847 [+1.204, +5.645]   (n 123)
+  error  -3.00 mm: +0.813 [+0.315, +1.538]   (n 123)
+  error  -2.00 mm: +0.390 [+0.078, +0.664]   (n 123)
+  error  -1.00 mm: +0.121 [+0.006, +0.281]   (n 123)
+  error  -0.50 mm: +0.057 [-0.004, +0.135]   (n 123)
+  error  -0.25 mm: +0.025 [-0.012, +0.083]   (n 123)
+  error  +0.25 mm: +0.024 [-0.055, +0.071]   (n 123)
+  error  +0.50 mm: +0.046 [-0.068, +0.123]   (n 123)
+  error  +1.00 mm: +0.095 [-0.105, +0.234]   (n 123)
+  error  +2.00 mm: +0.284 [-0.069, +0.625]   (n 123)
+  error  +3.00 mm: +0.745 [+0.151, +1.504]   (n 123)
+  error  +5.00 mm: +3.484 [+1.146, +5.939]   (n 123)
+  error  +8.00 mm: +9.362 [+4.098, +14.339]   (n 123)
+
+runs\v28\eval_policy.npz: servo sweep, 50 problems
+  ideal       reached  78% held  10%  err p2p 29.61 mm  flips(1 tick)  13.2/s
+  fit d=0     reached  84% held  82%  err p2p  0.09 mm  flips(1 tick)   0.0/s
+  fit d=33ms  reached  84% held  80%  err p2p  0.12 mm  flips(1 tick)   0.0/s
+  fit d=67ms  reached  86% held  76%  err p2p  0.18 mm  flips(1 tick)   0.0/s
+
+[exited with code 0]
