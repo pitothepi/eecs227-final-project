@@ -4,6 +4,11 @@ A running record of every policy training run: why it was run, what changed, wha
 and what we learned. Newest runs at the bottom. Update an entry **before** launching a run
 (goal, changes, config) and **after** it finishes (results, observations, problems, next).
 
+Notes in brackets starting **Later, date:** were added afterwards, when a later run or
+analysis confirmed, overturned or settled what an entry says. The text around them is left as
+it was written, so the reasoning at the time stays readable; where they disagree, the
+bracketed note is the current understanding (reviewed for consistency 2026-12-05).
+
 How to read the numbers (full graph-by-graph guide: [tensorboard-guide.md](tensorboard-guide.md)):
 
 - `pos_err` / `success` / `action_change` are training-time averages over the random-path
@@ -14,7 +19,11 @@ How to read the numbers (full graph-by-graph guide: [tensorboard-guide.md](tenso
 - `ep_rew` is only comparable between runs with the same reward version.
 - Benchmark = `apps/eval_reach.py`: 500 fixed problems, 8 s each; "reached" = within
   5 mm / 5° at any tick, "held" = for the whole last second. Reference (tuned DLS, home start,
-  full speed): 87% reached / 86% held.
+  full speed): 87% reached / 86% held. [**Later, 2026-11-26/28:** that is the committed
+  benchmark, which every decision up to v24 used. From v22_sw on, runs are judged on the
+  held-out set (`runs/analysis/review-2026-11-26/heldout_v2.npz`), with the last 10
+  checkpoints averaged: there tuned DLS holds 83.0% (ideal servo), and DLS retuned to gain 0.3
+  holds 83.0% on the fitted servo and 82.8% with 33 ms more delay.]
 
 ---
 
@@ -28,7 +37,9 @@ below whenever a new layout, reward version or action mode is added. Source of t
 ### Observation layouts (`obs.py`)
 
 Every entry is then normalized by SB3's `VecNormalize` (running mean/std per entry, clipped).
-The joint angles the policy sees carry ±0.005 rad uniform noise (`env.OBS_NOISE`).
+The joint angles the policy sees carry ±0.005 rad uniform noise (`env.OBS_NOISE`). Before
+v29 the pose error was computed from those noisy angles; with `--clean-error` (v29 on) it is
+computed from the true ones, so the noise reaches only the joint channels.
 
 | Layout | Size | Contents |
 |---|---|---|
@@ -61,6 +72,7 @@ g(d) = 1 − tanh(d / 0.08) if gated (full strength at the target, ~0 beyond 15�
 | `v3` | 1 | 1 | 0 | – | 0 |
 | `v3_smooth` | 1 | 1 | 0.1 | yes | 0 |
 | `v3_hold` | 1 | 1 | 0.1 | yes | 0.5 |
+| `v3_hold_calm` | 1 | 1 | 0.5 | yes | 0.5 |
 
 ### Actor networks
 
@@ -86,7 +98,8 @@ Action a: clipped to [−1, 1], or with `squash` a = tanh(a_raw), a_raw ∈ [−
 ### Runs
 
 Common to all: PPO, MLP 2×256 (separate actor and critic), n_steps 128, 10 epochs,
-lr 3e-4, γ 0.99, λ 0.95, clip 0.2, ent 0. Exploration "Gauss" = SB3's default independent
+lr 3e-4, γ 0.99, λ 0.95, clip 0.2, ent 0 (exceptions: the `_xl` runs decay the rate, v22_ent
+has ent 0.005, and v31/v32 use the adaptive rate with 5 epochs and no KL stop). Exploration "Gauss" = SB3's default independent
 per-tick noise; "gSDE" = state-dependent noise redrawn once per rollout (log_std_init −2).
 "Minibatch" = transitions averaged per gradient step (SB3's `batch_size`). "Joint margin" =
 fraction of each joint's range that training start poses and targets come from (the benchmark
@@ -211,8 +224,6 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
   1 − tanh(error / scale) are added (position scale 1 cm, weighted angles 0.05 rad, weight 1);
   action-rate penalty 0.02·|a − a_prev|² is added. Fresh network (not resumed).
 - **Config:** 8 workers × 16 envs = 128 envs, GPU updates, 40M steps; otherwise as v1.
-- **Results:** (pending)
-- **Observations:** (pending)
 - **Caveat:** changes three reward terms at once; if it works, ablate (especially the
   action-rate penalty, which the user is lukewarm on).
 - **Results (stopped at ~31M):** pos_err ~85–92 mm, success ~0.2%; σ 1.0 → 0.08; still
@@ -220,7 +231,10 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
   (KL 0.11, clip fraction 0.52). Stopped early: stalled, and its question was answered.
 - **Observations:** the reward change alone (fine terms + action-rate penalty) does **not**
   stop the thrashing. Consistent with the hypothesis that the policy can't *perceive* small
-  errors (normalized 3 mm ≈ 0.03), so incentives alone can't help.
+  errors (normalized 3 mm ≈ 0.03), so incentives alone can't help. [**Later, 2026-11-22:**
+  perception wasn't the bottleneck either. v3a/v3b gave it a magnified view and v4a/v4b a
+  second scale, and all still thrashed; the cause was saturated outputs and the clip's flat
+  gradient (see "Diagnosis after v4").]
 
 ## v3a: fine-scale error input
 
@@ -234,7 +248,10 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
   `EvalLogger` (eval/* graphs and trace pictures every 2M steps).
 - **Results (37.4M):** eval reached 40%, **held 0%**, median final 31 mm, flips 18.7/s; square
   39 mm, overhead 48 mm RMS. Training success 0.7% (~20× v2b's at matched steps); KL 0.030,
-  clip 0.24: **target_kl prevented the small-σ stall.**
+  clip 0.24: **target_kl prevented the small-σ stall.** [**Later, 2026-11-23 (v14):** it
+  did, at a price found later: once σ was small the KL stop ended nearly every update after
+  ~2 of its 10 passes (~5–7 gradient steps per rollout). v31/v32 (2026-12-04) replace it with
+  a KL-adaptive learning rate.]
 - **Observations:** aims much better (7–10× more visits to the 5 mm window than v1) but each
   visit lasts 1–2 ticks; flips/s *rose* during training (10 → ~19). Measured on v3b near the
   end of episodes: median 32 mm from target, moving ~13 mm/tick, where the 1 cm tanh reward is
@@ -255,7 +272,8 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
   freeze. The policy never saw such glitches in training and could react badly (e.g. jerk).
   Before trusting v3b on the real arm, measure the real read timing during calibration
   (Task 7). If v3a performs about as well in sim, prefer it for the real arm. (Possible
-  mitigations if needed: divide by the actual elapsed time, or train with timing noise.)
+  mitigations if needed: divide by the actual elapsed time, or train with timing noise.) [**Later:** moot. No run after v3b has a velocity input (v4a on use `multi` and its
+  descendants).]
 
 ## v4a: second (8 cm) scale in reward and observation
 
@@ -324,7 +342,10 @@ out-of-distribution):
 - **Sim servo rings.** A 0.1 rad command step reaches ~50% after 1 tick, overshoots to ~130%
   on tick 2, settles by tick 4 (all joints). Full-gain per-tick control oscillates on this
   plant. Unknown whether the real STS3215 does this: check in the Task 7 step-response test
-  and retune the MJCF servo if not.
+  and retune the MJCF servo if not. [**Later, 2026-11-27:** it doesn't. The real servo
+  answers 2–3 ticks later, rises slowly with no overshoot and stops short
+  (`docs/real-arm-characterization.md`). The fitted servo (`--actuator fitted|randomized`,
+  v27 on) models that.]
 - **Checked and fine:** time-limit truncation is bootstrapped (SB3 + our vec env); training
   and eval use the same sampler and observation code; jump-and-hold segments are 47% of
   training ticks, and a good controller (tuned DLS) spends ~10% of ticks holding within 5 mm,
@@ -408,7 +429,10 @@ out-of-distribution):
     settles where pull ≈ bias: ~0.25 e ≈ 10–15 mm → e ≈ 4–6 cm, and wanders there (9 mm/tick,
     ~50% sign flips). DLS has zero bias by construction (dq = J⁺e = 0 at e = 0). Chicken and
     egg: the policy rarely gets within a centimetre, so it never gets the data to learn
-    "output exactly 0 here".
+    "output exactly 0 here". [**Later:** confirmed by v11–v13: the zero-bias actor
+    removed the parking. And on 2026-12-04, v30 (a plain MLP again, but with clean advantages
+    from the switch option and clean error inputs) no longer parks, so the chicken-and-egg
+    could also be broken by a cleaner training signal.]
 
 ## v6b: gSDE with the old clip (no squashing), fixed action units
 
@@ -599,7 +623,9 @@ out-of-distribution):
   true one (the target) is **unstable**: near it, mean ≈ gain × error, and the learned gain
   pushes away. Likely untrained there: near practice spans 0–5 cm, and the ±0.005 rad joint
   noise in training (~1–2 mm at the hand) means it never saw clean sub-mm errors. Left
-  running: still improving fast.
+  running: still improving fast. [**Later:** the instability was cured by the expo
+  action curve in v13 (10× less gain near zero), not by cleaner inputs. v29's clean error
+  inputs (2026-12-04) didn't improve holding.]
 - **Interim (24–56M):** plateau, reached 18–54%, median 21–35 mm, flips 13–15/s, square RMS
   down to 17–20 mm (best of any run). `std` shrinking ~2× faster than v7a_rerun's (0.020 vs
   0.049 at 36M). First holds: 2% at 32M and 48M, then **10% at 56M** (5 of 50). Two of those
@@ -623,7 +649,8 @@ out-of-distribution):
 - **Next:** v12 (weighted angle errors, `multi_w`) tests the full-weight concentration. If
   it also plateaus with σ collapsing, try an entropy bonus or a σ floor. Training never shows
   clean sub-mm errors (±0.005 rad joint noise ≈ 1–2 mm), a candidate cause of the unstable
-  near-target gain.
+  near-target gain. [**Later:** v13's expo curve fixed the unstable gain. The entropy
+  bonus was tried much later (v22_ent, 2026-11-26): it held σ up but gave no clear gain.]
 
 ## v12: v11 + weighted angle errors in the observation (`multi_w`) — branch `experiments`
 
@@ -713,6 +740,9 @@ out-of-distribution):
     (v11's "reaches and leaves"). Expo's slope at 0 is 10× shallower, which turns the same
     network's gain near zero down by 10× and makes the resting point stable. Without
     zero-bias (v10), expo only slowed the drift toward the false resting point.
+    [**Later, 2026-12-04:** v30 (expo without zero-bias, clean error inputs, switch option)
+    doesn't park, so zero-bias is no longer what makes it accurate. It still makes it still:
+    v30 shakes while holding far more than its zero-bias twin v29.]
   - Reaching, not holding, is now the gap to DLS (63% vs 87%), plus the moving targets:
     the overhead circle got *worse* (55–82 mm late in training, vs v11's 31–45 mm), while
     the square improved (15–16 mm; tuned DLS ~11). The overhead circle runs through the
@@ -803,6 +833,10 @@ out-of-distribution):
     The training reward kept rising over the same stretch, so the policy is improving at
     something the benchmark doesn't count (smoothness, moving targets, faster arrival) or
     trading a little holding for it. "More of the same training" is used up near 100M.
+    [**Later:** these rows are single checkpoints on the committed set. Neighbouring
+    checkpoints were later found to swing 5–7 points (review 2026-11-26), so a plateau this
+    flat can't be read from them. Longer runs differed: v22_long gained 18 points from 160M
+    to 260M, v26_long only 1.8 from 160M to 480M (within noise).]
   - Behind the base is unchanged (1–4 of 51 held) and jittery (11–14 flips/s there vs 0
     elsewhere). Hypothesis, not checked: close to the base axis and high, small joint moves
     swing the gripper a lot (big Jacobian), so the near-target gain is high again and the
@@ -813,7 +847,8 @@ out-of-distribution):
   The remaining gap to DLS is holding and the behind-the-base region. For holding, the
   parked "finer precision window + holding reward" candidate fits the doubled
   reached-then-lost count. Also an adaptive learning rate (the KL stop is still cutting every
-  update to ~2 passes).
+  update to ~2 passes). [**Later:** the holding window and bonus became v18/v19; the
+  adaptive rate became v31/v32 (2026-12-04).]
 
 ## v15: v14 + training targets from the full joint range — branch `experiments`
 
@@ -865,7 +900,9 @@ out-of-distribution):
     goes up 2–3.5×), but it holds only ~8–10% of them (DLS 51%). The doubt going in
     mostly stands: holding there fails for another reason. The jitter there is unchanged
     (11 flips/s vs 0 elsewhere), which fits the "high gain near the base axis" hypothesis in
-    v14's entry better than the "never saw these targets" one.
+    v14's entry better than the "never saw these targets" one. [**Later, same day:** the
+    gain probe below found the opposite: the gain behind the base is lower, and often points
+    the wrong way. And v23 (2026-11-25) showed it was a practice problem after all.]
   - Spending training time on harder targets didn't cost anything on the ordinary targets
     (if anything, a little better), and v15 was still improving later than v14. Full range
     can be the default from here.
@@ -973,8 +1010,8 @@ out-of-distribution):
   - **It does help getting there.** Behind-the-base reached is ~1.7× (22 vs 13 and 12) and the
     median final error there falls from 82–106 mm to 36–61 mm. At speed 0.3 even held goes up
     (15 vs 8 and 3), but at speed 1.0 the extra arrivals don't stay.
-  - **Seed noise is large.** (**[Later, 2026-12-05: ~4 points with averaged checkpoints;
-    most of the 13 was checkpoint noise. See the re-score in v17's entry.]**) v17 (same
+  - **Seed noise is large.** [**Later, 2026-12-05:** ~4 points with averaged checkpoints;
+    most of the 13 was checkpoint noise. See the re-score in v17's entry.] v17 (same
     config as v15 @ 100M, other seed) holds 13 points less
     overall (48.0% vs 61.6%) and jitters at speed 0.3 (2.4 flips/s). Their TensorBoard
     curves look alike (see "Two seeds look alike" in `docs/tensorboard-guide.md`). So v16's
@@ -1010,7 +1047,10 @@ out-of-distribution):
   for an unrelated reason (the 2 mm channel). Going forward, v16's config
   (`--behind-practice 0.25`) is the better base. Still one seed of v16. Open question: why
   1.0 is different. Perhaps the speed cap clips the policy's wrong-way jumps at lower
-  speeds and not at full speed. Not checked.
+  speeds and not at full speed. Not checked. [**Later, 2026-11-26 (review):** the sweep
+  has only 51 targets; resampling them gives it a standard deviation of 21–29, so v16's ~2×
+  at 0.2–0.7 is suggestive rather than established. Behind practice was adopted anyway
+  through v23/v24, where the gains (+105 to +144) are well outside that.]
 - **Next:** the wrong-way correction behind the base remains. The policy has the joint angles,
   so it could in principle compute which side of the axis it is on; more practice didn't
   make it learn that. A later candidate is an explicit input for it (the signed horizontal
@@ -1033,8 +1073,8 @@ out-of-distribution):
   (58.8%), median final 4.9 and 6.2 mm (1.1 and 1.4), behind-the-base held 7 of 102 (9).
   Start-on-target: front 44/59 (53), behind 6/26 (12). Full table in v16's entry. Saved:
   `policies/v17.npz`, `runs/v17/`.
-- **Observations:** the in-training curves of v15 and v17 overlap (**[Later: not all of them;
-  see the re-score below]**), yet the benchmark gap is
+- **Observations:** the in-training curves of v15 and v17 overlap [**Later:** not all of them;
+  see the re-score below], yet the benchmark gap is
   13 points. Seed-to-seed spread is at least that large for this config, which is bigger
   than most of the effects measured since v11. Any one-seed result below ~10 points on the
   overall rows should be treated as possibly luck.
@@ -1133,6 +1173,10 @@ out-of-distribution):
     to it near the target. The result is a limit cycle around the target instead of a
     settle. Hypothesis, not verified: the channel itself is the cause, not something else
     in the change; the only difference from v15 @ 100M is the 5 extra inputs.
+    [**Later, 2026-12-04:** the channel is the common factor, but the noise explanation is
+    refuted, or at least incomplete. v29 has clean error inputs and shakes the same way, and
+    a frozen-arm test shows v18/v19 oscillating by themselves through `prev_action` (action
+    reverses on 87% / 71% of ticks; no run without the 2 mm channel does it). See v29/v30.]
   - Full-orientation targets suffer most (held 0–6%): the 1° angle channel sits even closer
     to its noise than the 2 mm position channel.
   - **Why PolicyIK's 0.5 mm channel works (from its Appendix A, read after these runs):**
@@ -1152,6 +1196,8 @@ out-of-distribution):
   training is smaller than the window, so a 2 mm channel would need less noise, or a wider
   window (≥5 mm, which the 1 cm channel already nearly covers). If the holding bonus is still
   of interest, the clean test is v15's config with only `--reward v3_hold` (multi_w obs).
+  [**Later:** the channel came back in v29/v30 with clean error inputs, and broke holding
+  again (see there). The bonus-only test was never run.]
 
 ## v18_long and v19_long: v18 and v19 continued open-ended — branch `experiments`
 
@@ -1168,8 +1214,9 @@ out-of-distribution):
   for v19). The step count is just "until stopped". Stop with SIGINT so the run saves.
 - **Results:** stopped by the user 2026-11-24 ~14:53 at ~138M (SIGINT; both saved
   `runs/v*_long/model.zip`, `policies/v*_long.npz`, checkpoints every 2M). Last in-training
-  eval at 138M: v18 held 8%, 12.2 flips/s; v19 held 20%, 10.6 flips/s. Trend analysis and the
-  benchmark: (pending)
+  eval at 138M: v18 held 8%, 12.2 flips/s; v19 held 20%, 10.6 flips/s. The trend analysis and
+  benchmark were never done: the v20–v23 ladder started the same day and the 2 mm channel was
+  dropped.
 
 ## v20–v23: reachable segments, glides, voxel sampling, behind practice — a one-change ladder — branch `experiments`
 
@@ -1206,8 +1253,10 @@ out-of-distribution):
   checkpoints because single evals jump around.
 - **Decision rules (written before any results):**
   - *Seed noise:* overall held (speed 1.0) differences under 10 points are inconclusive (v15
-    vs v17: 13.6). On the behind-the-base sweep, a difference counts only if it is over 16 of
-    510 (the v15 @ 100M vs v17 gap: 40 vs 24).
+    vs v17: 13.6). [**Later, 2026-12-05:** with averaged checkpoints the seed gap is ~4
+    points; ~10 was the right caution for the single checkpoints used here.] On the
+    behind-the-base sweep, a difference counts only if it is over 16 of 510 (the v15 @ 100M
+    vs v17 gap: 40 vs 24).
   - *v20 vs v15:* reachable segments become the default if overall held doesn't fall by more
     than 5 points and the behind-the-base sweep doesn't fall by more than 16.
   - *v21 vs v20:* glides "add nothing" if the reach rows are within noise and the tracking
@@ -1280,6 +1329,10 @@ out-of-distribution):
     still climbing steeply (26 → 53% from 100M to 160M). So **voxel sampling helps behind the
     base enormously but needs more training, and isn't adopted yet**. The harder training mix
     (more far, awkward targets, lower training reward: −586 vs −90) slows learning.
+    [**Later, 2026-11-26 (review):** judged on single checkpoints of the committed set.
+    Averaged and on the held-out set, voxel policies tie v24 (v22_const 76.2, v22_ent 75.0
+    vs 75.2) and stay far better behind the base. With the switch option, though, voxel
+    sampling did badly (v25, v27).]
   - *v23 vs v20: pass, by a lot.* Sweep +105 / +144. v23 vs v16 (same behind practice, without
     reachable segments): 145 @100M vs 69, and on-target holding behind 22/26 vs 10/26.
 - **Observations:**
@@ -1426,13 +1479,16 @@ out-of-distribution):
     (26–51 mm), the final 160M policy doesn't swing (14–17 mm, base 56–111°).
 - **Rules applied (v24):**
   - *New baseline: pass.* Overall held 78.6% vs v21's 76.2% (bar: no more than 5 below), sweep
-    214 vs 121 (bar: more than 16 above). **v24 is the new baseline.**
+    214 vs 121 (bar: more than 16 above). **v24 is the new baseline.** [**Later, 2026-11-26
+    (review):** on the held-out set v24 drops to 72.0% and v21 to 71.4%, so the overall lead
+    disappears; the behind-the-base gain stands.]
   - *"Adds up fully": almost.* Sweep 214 beats v23's 191, but start-on-target behind is 18/26
     against v23's 22/26 (bar: within 3), a miss by one. At speed 0.5 it is within 3 (21 vs 24).
   - *v22_long against the new baseline: fails.* Overall 71.0% vs 78.6% is 7.6 points lower
     (bar 5); the sweep is far higher (303 vs 214). **Voxel sampling isn't adopted as the
     default;** v22_long stays the behind-the-base specialist, and both go on to fine-tuning
-    (v22_xl, v24_xl) as the user asked.
+    (v22_xl, v24_xl) as the user asked. [**Later:** see the note under v22 above:
+    averaged and on the held-out set, voxel sampling ties.]
 - **Observations (v24):**
   - Expectation about right (75% / 180–200 predicted; 78.6% / 214 measured).
   - The gains over v21 are almost all behind the base. In front, with random starts and at
@@ -1561,7 +1617,9 @@ out-of-distribution):
     adaptive scheme (used by PolicyIK) always runs a fixed number of passes and adapts the
     rate instead. PolicyIK also uses an entropy bonus (0.01), which would hold σ up. The test
     is v22_const below: v22_long continued at a constant rate, with the steps per update
-    logged.
+    logged. [**Later:** small σ was cleared. v22_const (constant rate) went past the
+    same σ without collapsing, and v26_long reached σ 0.0041 healthy. The decaying rate is
+    implicated; the mechanism is still open.]
   - **The 50-problem in-training eval lagged the damage.** At 380M it still read 66–68%
     held, while the 500-problem benchmark had already dropped to 57.6% and the training
     `env/success_rate` had started falling at ~370M. Watch `env/success_rate` and
@@ -1620,7 +1678,10 @@ out-of-distribution):
   - Expectation wrong again: predicted +3–6 points overall, measured −1.8 at best.
 - **What this means for the report:** report v24 @ 160M as the main policy (78.6% held
   overall, sweep 214) and v22_xl @ 340M as the behind-the-base specialist (70.6%, sweep 332).
-  Don't use either `_xl` final policy.
+  Don't use either `_xl` final policy. [**Later:** superseded. v22_const @ 420M replaced
+  v22_xl as the specialist the same day; then, judged on the held-out set with averaged
+  checkpoints, v22_sw (2026-11-27), v26_long (ideal servo) and v28 (fitted servo, the one
+  for the real arm) took over.]
 - **Next steps (not scheduled):** if fine-tuning comes back, decay `target_kl` (or the clip
   range) along with the rate, since that's what actually limits each update, and save
   model.zip checkpoints too so a run can be restarted from before a collapse. Whether the
@@ -1723,6 +1784,8 @@ out-of-distribution):
   - **Voxel sampling keeps gaining behind the base with training** (sweep 255 → 303 → 386 over
     160 → 260 → 420M) while overall stays at ~70%; the front gap to v24 (71 vs 85%) doesn't
     close. 160M of extra training bought +83 on the sweep and nothing overall.
+    [**Later, 2026-11-26 (review):** the front gap was mostly checkpoint noise: averaged, on
+    the held-out set, v22_const holds 85.3% in front against v24's 89.1%.]
 
 ## v22_ent: v22_const plus an entropy bonus tuned to hold σ at a safe level — branch `main`
 
@@ -1804,7 +1867,8 @@ out-of-distribution):
     so a larger σ allows larger moves in real units, and each update changes the policy more.
   - **380M is the best balance of any run** (2 points below v24 overall, ~+126 on the sweep),
     but it is the best of three noisy checkpoints, so some of that is selection luck. Its
-    neighbours 40M either side are 9–11 points worse. Treat it as a candidate, not a finding.
+    neighbours 40M either side are 9–11 points worse. Treat it as a candidate, not a finding. [**Later, 2026-11-26 (review):** on the held-out set it drops to 72.8%: much of the 76.6
+    was selection luck.]
   - My expectations: σ rose but less than predicted; no collapse (right, but for the wrong
     reason); "overall within ±3 of v22_long" wrong both ways (+5.6 at 380M, −5.6 at 420M).
   - **Training experiments stop here** (user, 2026-11-26: "good enough for now"; on to the
@@ -1909,7 +1973,8 @@ out-of-distribution):
 - **Rules applied:**
   - *v22_sw ≥ v22_ctl + 4, nominal or with delay:* yes, both (+8.6 and +40.4). **The fix
     helps: keep `--switch-as-time-limit` on for later runs. v22_sw (averaged) is the new
-    candidate policy for the arm.**
+    candidate policy for the arm.** [**Later:** confirmed from scratch by v26; for the
+    real arm, v28 (fitted servo) replaced v22_sw on 2026-11-28.]
   - *Control vs. its parent:* v22_ctl's average is 4.0 points below v22_const's (−14.2 with
     delay), right at the 4-point line I set. So 80M more at this rate is itself a small change
     (downhill), and part of v22_sw's lead over the control is the control slipping. Against
@@ -1994,7 +2059,8 @@ out-of-distribution):
     self, 11 floor, 8 base episodes; the others have ≤ 7, 2 and 0). The 50-problem eval's
     flip count (6/s) was a real warning. Untested guess: v25 hasn't left an early aggressive
     phase that v22 had by 160M, or the voxel recipe needs longer with the option on; v25_long
-    will show which.
+    will show which. [**Later, 2026-12-03:** neither. v25_long got worse with more
+    training (−6.4 points by 480M) and kept thrashing.]
   - **The fitted servo breaks every policy** (4–21% held, 7–13 flips/s), while tuned DLS
     still holds 66%. That matches what the user saw on the real arm. It's not just the delay:
     ideal + 33 ms costs v26 only 8 points, while fitted (the same 33 ms plus a soft, damped,
@@ -2543,6 +2609,23 @@ out-of-distribution):
     rate change alone (at 320M) is a tie.
   - v32 vs v31: a tie overall, v32 better behind the base and v31 in front, as with v27/v28.
   - The mean rate settles around 3e-5–1e-4 by 100M and keeps falling with σ.
+- **Later, 2026-12-05 (after pulling the v29/v30 results, written while v31/v32 run):** this
+  entry was planned without them, and three things in them matter here.
+  - **v30's package shakes.** Its 2 mm channel drives a self-oscillation through
+    `prev_action` (flips 17 ± 0.5/s from 20M to 320M, unchanged by training), and v29/v30
+    both fall well short of v28. v31/v32 inherit that package, so expect the shake too; judge
+    them also on `eval/flips_per_s` and `ab_v29v30/self_osc.py`, not only on held %.
+  - **v30_long** (v30 continued at a constant rate to 640M, on the desktop) is the closer
+    control for v31 at 640M than v30 @ 320M, and v33 tests the shake directly.
+  - **v32's sampling has a poor record with the switch option.** v25 (voxel + switch, ideal
+    servo) got worse with training and thrashed; v27 (voxel + switch, randomized servo)
+    plateaued from ~180M, flipped 3–4/s and held fewer behind the base than v28 (11 vs 36 of
+    65 on the fitted servo). So "v32 better behind the base, as with v27/v28" above rests on
+    a wrong recollection: v27 was worse there. I didn't check this before recommending v32.
+  - **A possible risk in the adaptive rate:** late in training it spends many steps per
+    update at rates of 1e-5–5e-5. The `_xl` collapses happened when a decaying rate reached
+    ~1e-4 with several steps per update, by a mechanism never found. Watch
+    `env/success_rate` and `ep_rew_mean` for a slide, as for the `_xl` runs.
 - **Results:** TODO.
 
 
@@ -2631,7 +2714,8 @@ out-of-distribution):
 
 ## Candidate ideas (not scheduled)
 
-- **Voxel-balanced sampling, v20 / v21 (user idea, 2026-11-24; built, not yet run).** Uniform
+- **Voxel-balanced sampling, v20 / v21 (user idea, 2026-11-24; built, not yet run).**
+  [**Later:** run as v22 (2026-11-24), then v22_long/const/ent/sw, v25, v27 and v32.] Uniform
   joint sampling puts about half as many targets per litre behind the base as in front, because
   the joint-to-position map stretches space unevenly. `--sampling voxel` draws start poses and
   far targets from a cached pool, with every 4 cm voxel equally likely. Measured on the pool:
@@ -2655,7 +2739,8 @@ out-of-distribution):
   *length* while keeping its direction. Per-axis squashing (tanh or log of each component)
   distorts direction far away: (20 cm, 1 cm) → tanh → (1.0, 0.76). That's harmless in v3
   only because the raw error is also fed in. Try only if v3a doesn't fix the thrashing;
-  decided to keep the PolicyIK setup for now.
+  decided to keep the PolicyIK setup for now. [**Later:** never tried; the thrashing
+  turned out to be an output problem (v4 diagnosis), not an input one.]
 - **Targets near the joint limits** (user idea, 2026-11-23): `sampling.LIMIT_MARGIN` (0.9)
   keeps every training and benchmark target away from the hard stops, so the policy has never
   seen e.g. low points behind the base (around (−0.2, 0, 0.1), reachable only with elbow ≈ −90°
@@ -2674,6 +2759,8 @@ out-of-distribution):
   v1 had a +1/tick bonus inside 5 mm / 5°, but no run before v11 could settle, so it never got
   a fair test. Next pair if v14 doesn't improve holding precision by itself. Half of v13's
   5–20 mm near misses carry > 5° tilt error, so the angle channels matter too.
+  [**Later:** run as v18/v19 (2026-11-24) and again with clean error inputs as v29/v30
+  (2026-12-04). The 2 mm channel broke holding both times; see those entries.]
 - **Adaptive learning rate** (user, 2026-11-23; **scheduled as v31/v32**, 2026-12-04): PolicyIK adapts the learning rate (raise it
   when an update's KL is small, lower it when large; RSL-RL's scheme) instead of our fixed
   3e-4 with a KL stop. Pairs naturally with bigger minibatches, which can take bigger steps.
@@ -2687,14 +2774,15 @@ out-of-distribution):
   also turns with wrist roll, which changes the error's coordinates without moving the hand.
   User's preference: the full gripper frame, as PolicyIK. Lower priority for now. A new
   observation layout, numpy only (runtime-safe). May stack with v15's joint range for the
-  behind-the-base gap.
+  behind-the-base gap. [**Later:** never tried. The behind-the-base sign flip it
+  aimed at was learned with practice instead (v23, v24).]
 - **Plain per-tick Gaussian noise instead of gSDE** (ablation, user, 2026-11-23): PolicyIK
   explores with white noise and a state-independent σ. That plausibly works for them because
   (a) the action is a step on the reference, so noise is integrated (smoothed), and (b) the
   error-dependent gain β shrinks it 10× near the target. We moved to gSDE in v5 partly
   because per-tick noise made near-target thrashing worse, but v13 now has both ingredients
   (Δq is added to q_cmd; expo's slope at 0 is 0.1). So "v13 without `--sde`" would test whether
-  gSDE is still needed.
+  gSDE is still needed. [**Later:** never tried.]
 - **Others from the v11–v13 discussion:** joint-reading noise only on the q input channels
   (PolicyIK) rather than on q before the error is computed (ours puts ~1–2 mm of noise on the
   error inputs); PolicyIK's progress reward (paid only for beating the best-so-far error) with
@@ -2702,7 +2790,10 @@ out-of-distribution):
   centroid 91% of the time, and v11's leftover offsets lean that way); an entropy bonus or a
   floor on σ (it collapses ~2× faster with the zero-bias actor); oversampling targets that
   cross over the top of the base, if v15's wider range isn't enough; PolicyIK's
-  error-dependent gain β instead of expo.
+  error-dependent gain β instead of expo. [**Later:** noise only on the q channels became
+  `--clean-error` (v29); fewer glides became `--no-glides` (v21, a clear win); the entropy bonus
+  became v22_ent (no clear gain). The progress reward, the crossing targets and β were never
+  tried.]
 
 ---
 
@@ -2760,7 +2851,9 @@ out-of-distribution):
     12 × 16: 4,780, 6 × 32: 3,690. The CPU saturates at ~10 workers, so use
     `--workers 10` here (the default 16 is for the old 18-thread laptop). About 2.6× slower
     than the laptop's 12,400: the env physics is CPU-bound, and 12 Zen+ threads are fewer
-    and slower than the laptop's 18.
+    and slower than the laptop's 18. [**Later, 2026-11-27:** with two runs side by
+    side, `8 × 32` per run turned out best here (see "Worker counts on the Windows desktop"
+    above).]
 
 - **2026-11-25: WSL restarted (2026-11-24 19:35) and wiped `/tmp`, including the session
   scratchpad** with the analysis scripts (`gain_probe.py`, `tb_curve.py`, `practice_count.py`,
@@ -2799,7 +2892,9 @@ Things that cost time and are worth remembering.
 - **GPU.** torch 2.14.1+cu130 works in WSL on this machine. With 256 batched envs the updates
   are ~2× faster on the GPU than the CPU, despite SB3's warning. More torch CPU threads (12 vs
   4) made CPU updates slower.
-- **Memory budget.** WSL gets 9.3 GB; VS Code and the rest use ~3 GB. One 16×16 run ≈ 2.7 GB;
+- **Memory budget.** WSL gets 9.3 GB; VS Code and the rest use ~3 GB. [**Later,
+  2026-11-23:** raised to 13.9 GB (v12 entry); two 8 × 32 runs then fit with ~1–2 GB to
+  spare.] One 16×16 run ≈ 2.7 GB;
   two 8×16 runs side by side leave ~3 GB free. Don't run the 8-worker benchmark alongside
   training.
 - **Ctrl-C mid-step broke saving (v2b).** Stopping a run while it waited for workers' step
