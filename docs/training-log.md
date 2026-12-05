@@ -2425,8 +2425,9 @@ out-of-distribution):
     error) and 71% for v19 (+ holding bonus), with smaller swings than v29/v30 (0.04 and 0.09
     action units vs ~0.37). None of v13, v17 or v26 (no 2 mm channel) does it. Their
     d(action)/d(prev_action) at a settled state is exactly 0, the zero-bias cancellation
-    working as intended, while every 2 mm run has a most-negative eigenvalue of −0.5 to −0.8,
-    with about 20% of states below −1. *Interpretation, untested:* a negative weight on
+    working as intended. The median most-negative eigenvalue doesn't separate the groups
+    (v30 −0.41, v28 −0.43 on the fitted servo), but the share of settled states below −1 does:
+    19–23% for every 2 mm run, 2% for v28, 0% for v13/v17/v26. *Interpretation, untested:* a negative weight on
     `prev_action` means "undo part of what I did last tick", a brake against servo lag that
     uses the last action as a stand-in for velocity. Once it's stronger than −1 it sustains
     itself. Why the 2 mm channel brings it on isn't established either.
