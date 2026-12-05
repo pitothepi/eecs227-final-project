@@ -1,0 +1,6 @@
+﻿v30      per episode: task   334.7  effort 191.2  rate cost  99.2  |  holding zone (< 10 mm)   273 ticks/ep: task/tick 3.339  success 0.76  rate units/tick 3.269  jerk units/tick 9.484  |  1-5 cm rate units/ep 86.8
+v30_fir  per episode: task   189.1  effort 184.8  rate cost  37.8  |  holding zone (< 10 mm)   240 ticks/ep: task/tick 3.079  success 0.60  rate units/tick 1.097  jerk units/tick 1.386  |  1-5 cm rate units/ep 103.3
+v28      per episode: task   211.1  effort 136.0  rate cost  26.7  |  holding zone (< 10 mm)   254 ticks/ep: task/tick 3.410  success 0.75  rate units/tick 0.615  jerk units/tick 2.160  |  1-5 cm rate units/ep 94.1
+break-even weight on rate: 0.237 [0.150, 0.328]  (task gain +145.6/ep, extra units 613.4/ep)
+break-even weight on jerk: 0.063 [0.039, 0.088]  (task gain +145.6/ep, extra units 2294.1/ep)
+v28 would pay per episode, at weight w: rate 267.2 w, jerk 903.3 w (of which 1-5 cm rate 94.1 w)

@@ -114,6 +114,11 @@ REWARDS = {
     # what the fine position term pays at the target). Aimed at "reached, then lost" (v14).
     "v3_hold": RewardWeights(mid_weight=1.0, action_rate_cost=0.1, gate_action_rate=True,
                              success_bonus=0.5),
+    # v3_hold with a 5x louder (still distance-gated) action-rate penalty, against the
+    # tick-to-tick shake of v29/v30. Measured break-even for v30's shake: ~0.24 (95% CI
+    # 0.15-0.33; runs/analysis/review-2026-11-26/ab_v29v30/break_even.py); 0.5 is ~2x that.
+    "v3_hold_calm": RewardWeights(mid_weight=1.0, action_rate_cost=0.5, gate_action_rate=True,
+                                  success_bonus=0.5),
 }
 
 #: Reward version used unless another is asked for.

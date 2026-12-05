@@ -616,3 +616,18 @@ def test_v3_hold_adds_a_bonus_inside_the_success_tolerance_only():
 
     assert np.isclose(extra(0.003), 0.5)
     assert extra(0.008) == 0.0
+
+
+def test_v3_hold_calm_charges_5x_more_for_changing_the_action_and_nothing_else():
+    """"v3_hold_calm" = "v3_hold" with the (gated) action-rate penalty 5x louder."""
+    target = Target(pos=np.zeros(3))
+    err = np.array([0.003, 0, 0, 0, 0])
+    a, prev = np.full(5, 0.5), np.full(5, -0.5)
+
+    def rate_cost(name):
+        return (reward(err, target, a, a, REWARDS[name])
+                - reward(err, target, a, prev, REWARDS[name]))
+
+    assert np.isclose(rate_cost("v3_hold_calm"), 5 * rate_cost("v3_hold"))
+    assert reward(err, target, a, a, REWARDS["v3_hold_calm"]) == reward(err, target, a, a,
+                                                                         REWARDS["v3_hold"])

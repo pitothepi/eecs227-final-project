@@ -42,6 +42,7 @@ from so101ik.training import (  # noqa: E402
     GradStepLogger,
     N_WORKERS,
     PPO_KWARGS,
+    RunSaver,
     SuccessLogger,
     eval_actuator,
     export_policy,
@@ -216,12 +217,14 @@ def main() -> None:
 
     # Callbacks: training-time averages every rollout, the gradient steps each update took
     # ("train/grad_steps"), a deterministic benchmark eval every EVAL_EVERY steps (TensorBoard
-    # "eval/..." graphs), and, for a zero-bias policy, keeping its "zero error" input in step
-    # with the normalization (does nothing otherwise).
+    # "eval/..." graphs), a resumable save every SAVE_EVERY steps (in case the machine dies),
+    # and, for a zero-bias policy, keeping its "zero error" input in step with the
+    # normalization (does nothing otherwise).
     run_dir.mkdir(parents=True, exist_ok=True)
     # The evaluation runs on the servo being trained on (the fitted one for a randomized run).
     evaluator = EvalLogger(workdir=run_dir, actuator=eval_actuator(venv.get_attr("actuator_mode")[0]))
-    callbacks = CallbackList([ZeroErrorSync(), SuccessLogger(), GradStepLogger(), evaluator])
+    callbacks = CallbackList([ZeroErrorSync(), SuccessLogger(), GradStepLogger(), evaluator,
+                              RunSaver(run_dir)])
 
     try:
         model.learn(total_timesteps=args.steps, callback=callbacks, tb_log_name="ppo",

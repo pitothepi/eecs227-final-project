@@ -12,7 +12,7 @@ from so101ik.batched_vec_env import BatchedSubprocVecEnv
 from so101ik.env import REWARDS
 from so101ik.switch_time_limit import TargetSwitchAsTimeLimit
 from so101ik.actuator import FITTED_ACTUATOR, IDEAL_ACTUATOR
-from so101ik.training import (EvalLogger, GradStepLogger, LinearDecay, make_model,
+from so101ik.training import (EvalLogger, GradStepLogger, LinearDecay, RunSaver, make_model,
                                make_vec_env, resume_run, save_run, set_lr_decay, eval_actuator)
 from so101ik.zero_bias import ZeroBiasPolicy, ZeroErrorSync
 
@@ -344,6 +344,20 @@ def test_eval_logger_keeps_a_policy_per_evaluation(tmp_path):
     saved = sorted(p.name for p in (tmp_path / "checkpoints").glob("*.npz"))
     assert saved == ["000000256.npz", "000000512.npz"]
     venv.close()
+
+
+def test_run_saver_leaves_a_resumable_run_mid_training(tmp_path):
+    """RunSaver writes a full run (model, normalization, config) that resumes at its step count."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1)
+    model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=1)
+
+    model.learn(total_timesteps=768, callback=RunSaver(tmp_path, every_steps=512))
+
+    # Saved once, at 512 steps; the run went on to 768 without saving again.
+    resumed, resumed_venv = resume_run(tmp_path, n_workers=1, envs_per_worker=1, device="cpu")
+    assert resumed.num_timesteps == 512
+    venv.close()
+    resumed_venv.close()
 
 
 def test_eval_logger_on_a_resumed_run_waits_for_the_next_multiple(tmp_path):

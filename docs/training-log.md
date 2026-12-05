@@ -148,6 +148,7 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v31 | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | **adaptive lr** (KL 0.01, 5 passes, no stop) | 640M, reachable, no glides, switch = time limit, randomized servo, clean error | 8192 | 1.0 | 0.25 |
 | v32 | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | adaptive lr | as v31 with **voxel** sampling | 8192 | 1.0 | 0 |
 | v30_long | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | v30 + 320M (→ 640M), constant lr 3e-4 | 8192 | 1.0 | 0.25 |
+| v33 | MLP | **v3_hold_calm** | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | v30 + 320M (→ 640M), action-rate penalty 0.5 (was 0.1) | 8192 | 1.0 | 0.25 |
 
 ---
 
@@ -2521,7 +2522,9 @@ out-of-distribution):
 
 ## v30_long: v30 continued as-is for 320M — branch `main`
 
-- **Date:** 2026-12-04, launched alone on the Windows desktop.
+- **Date:** first launched 2026-12-04 alone on the Windows desktop; it died at ~372M when the
+  machine hung (see Problems). Relaunched from v30 @ 320M on 2026-12-05, side by side with
+  v33 (the same resume with a 5× action-rate penalty), so the two compare step for step.
 - **Goal:** v30 is the user's favourite in the playground (fast, reliable reaching; its one
   flaw is a gentle shake while holding), and its `eval/held_pct` was still climbing in
   steps (35 → 47 over 160–320M). Does more of the same training (1) keep raising held %, and
@@ -2540,6 +2543,63 @@ out-of-distribution):
 - **Expectations:** held % rises a few more points (+3 to +8 on the fitted servo by 640M),
   still below v28. Flips/s doesn't move (70% confident), because nothing in the training
   changed and 300M steps didn't move it.
+- **Problems:** the first attempt reached ~372M (last checkpoint 2026-12-04 22:57), then the
+  desktop hung hard: Windows logged an unexpected shutdown (Kernel-Power 41, no bugcheck code,
+  no dump) and it was rebooted the next day at 12:50. The training script saved the full run
+  only when it exits, so nothing resumable was left; the 2M checkpoints hold only the actor and
+  normalization. Its 320–372M eval (50 problems): held 30–56%, flips 17–18.6/s, i.e. no clear
+  change from v30's end. The folder is kept as `runs/v30_long_crashed/` (log
+  `runs/v30_long_crashed.log`). The relaunch uses the same command; training now also saves the
+  full run every 10M steps (`training.RunSaver`).
+- **Results:** TODO.
+
+
+## v33: v30 resumed with a 5× louder action-rate penalty (`v3_hold_calm`) — branch `main`
+
+- **Date:** 2026-12-05, launched on the Windows desktop side by side with the v30_long relaunch.
+- **Goal:** charge v30 directly for its tick-to-tick shake. The break-even measurement
+  (`ab_v29v30/break_even.py`, 100 training episodes, see the v29/v30 entry's diagnostics)
+  found that removing the shake costs v30 ~146 task reward per episode and saves 613 units of
+  the gated action-rate penalty. So the shake stops paying at a weight of ~0.24 (95% CI
+  0.15–0.33), against today's 0.1. A smooth policy (v28) holds just as well per tick in
+  training (success 0.75 vs 0.76), so the shake is a local optimum v30 is built around, not
+  something holding needs. The question: at 0.5 (~2× break-even), does v30 unlearn the shake
+  and keep its fast reaching?
+- **Changes vs. the parent (v30 @ 320M):** `--reward v3_hold_calm` (new): v3_hold with
+  `action_rate_cost` 0.5 instead of 0.1, still distance-gated. Nothing else. The user preferred
+  this to a flip-count or second-difference penalty for its simplicity. The second difference
+  turned out barely more selective in the break-even run (it charges v30's shake 3.7× and
+  v28's smooth motion 3.4×, per unit of rate penalty), because most of a smooth policy's
+  penalty comes from reading-noise jitter, which it also charges.
+- **Config:** `apps/train.py --resume runs/v30 --reward v3_hold_calm --name v33 --steps 320000000 --workers 8 --envs-per-worker 32`
+  (→ 640M). Check after launch: "zero-bias False", "obs multi_w_fine", "clean error True",
+  "actuator randomized", "switch as time limit True", "action_rate_cost=0.5", starting at step
+  320,012,288. The user may stop it early once the answer is clear.
+- **Measurements:** against v30_long at the same steps (same parent, same machine, side by
+  side): `eval/flips_per_s` and `env/action_change` over time (`ep_rew_mean` doesn't compare:
+  the rewards differ). Held-out benchmark on the fitted servo (nominal and +33 ms) and the
+  ideal servo, avg10 at 480M and 640M (or wherever the runs stop), paired against v30_long,
+  v30 @ 320M (55.4 / 24.4), v28 (75.2 / 70.6) and DLS gain 0.3 (83.0 / 82.8). Shake:
+  `self_osc.py` (frozen-arm reversal share) and `hold_diag.py` (command step per tick, flips
+  above one encoder tick, hand swing). Reach speed: median time to reach on the benchmark,
+  since a louder change penalty could slow the braking.
+- **Decision rules (written before any results; gaps under 4 points count as ties):**
+  - *The shake:* `eval/flips_per_s` below ~5 and the frozen-arm reversal share below ~20% by
+    480M → the penalty removed it. Still above ~10 at 400M → 0.5 can't pull v30 out of it by
+    fine-tuning; next is a run from scratch with the penalty (or the network's prev_action
+    weights), not a bigger weight.
+  - *Held, v33 vs v30_long at the same step on the fitted servo:* ≥ +4 on either condition →
+    the penalty helps; use `v3_hold_calm` for later runs. ≤ −4 → it costs more than it buys;
+    look at time to reach and reached % (slower braking, or giving up on targets).
+  - *Against v28 and DLS:* whichever is best is compared with both for the report.
+- **Expectations (to be wrong about):**
+  - The shake shrinks fast: `eval/flips_per_s` under 5 within ~40M (60% confident), since
+    the measured break-even is well below 0.5.
+  - Held on the fitted servo: v33 beats v30_long by ≥ +10 (nominal) and by more with 33 ms,
+    and gets within ~5 of v28 by 640M. On the ideal servo it climbs off 0% (to 20–40%).
+  - Reaching slows a little (median time to reach +5–15%), since braking gets more expensive.
+  - `ep_rew_mean` drops at the switch (the same behaviour now costs ~5× more for changing the
+    action), then recovers.
 - **Results:** TODO.
 
 
@@ -2621,6 +2681,14 @@ out-of-distribution):
 ---
 
 ## Infrastructure notes
+
+- **The Windows desktop hung overnight and took a run with it (2026-12-04).** v30_long died at
+  ~372M of 640M: an unexpected shutdown (Kernel-Power 41, no bugcheck, no dump: a hard hang
+  or power loss, not a crash in Python), and the event log holds 27 earlier ones. The training
+  script saved only at exit, so ~3 h of training was lost and the run had to restart from its
+  parent. Since 2026-12-05 `apps/train.py` also saves the full, resumable run (model.zip,
+  vecnorm.pkl, config.json) every 10M steps (`training.RunSaver`, `SAVE_EVERY`), so a hang
+  costs at most ~35 min. Resume a dead run with `--resume runs/<name>` as usual.
 
 - **Real arm recalibrated (2026-11-30).** New LeRobot calibration (`lerobot-calibrate`, same
   `--robot.id`). The sim mirror (`apps/check_calibration.py`) matched with

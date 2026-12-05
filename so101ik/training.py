@@ -110,6 +110,11 @@ warnings.filterwarnings("ignore", message="You are trying to run PPO on the GPU"
 #: How often to evaluate the policy during training (EvalLogger), environment steps.
 EVAL_EVERY = 2_000_000
 
+#: How often to save the full, resumable run (RunSaver), environment steps. A crash or power
+#: loss then costs at most this many steps (~35 min at 4,700 steps/s) instead of the whole run.
+#: Smaller = less to lose, more (cheap, ~2 MB) writes.
+SAVE_EVERY = 10_000_000
+
 #: Benchmark problems per evaluation (the first N of the committed reach benchmark). More = less
 #: noisy eval curves, but each evaluation takes longer (~0.1 s per problem).
 EVAL_PROBLEMS = 50
@@ -415,6 +420,44 @@ class GradStepLogger(BaseCallback):
 
         self._steps = 0
         self._epochs_seen = self.model._n_updates
+
+
+
+class RunSaver(BaseCallback):
+    """Every so often, save the full run (``save_run``), so it can be resumed after a crash.
+
+    The training script also saves when it stops, but only if it gets the chance: a hard hang
+    or power loss (v30_long, 2026-12-04, 52M steps lost) skips that. The per-evaluation
+    checkpoints (EvalLogger) hold only the deployable actor, not the critic, optimizer and
+    exploration noise a resume needs. Each save overwrites the last one in the run folder.
+    """
+
+
+    def __init__(self, run_dir: Path, every_steps: int = SAVE_EVERY) -> None:
+        """Set up the saver.
+
+        Args:
+            run_dir: The run's folder; model.zip, vecnorm.pkl and config.json go there.
+            every_steps: Save whenever this many more environment steps have passed.
+        """
+        super().__init__()
+        self.run_dir = Path(run_dir)
+        self.every_steps = every_steps
+        self._next_save = every_steps
+
+
+    def _on_training_start(self) -> None:
+        # A resumed run starts at its saved step count: wait for the next multiple, as EvalLogger does.
+        saves_already_passed = self.num_timesteps // self.every_steps
+        self._next_save = (saves_already_passed + 1) * self.every_steps
+
+
+    def _on_step(self) -> bool:
+        if self.num_timesteps >= self._next_save:
+            self._next_save += self.every_steps
+            save_run(self.model, self.model.get_env(), self.run_dir)
+
+        return True
 
 
 
