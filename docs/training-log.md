@@ -147,6 +147,7 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v30 | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | as v29 **without zero-bias** | 8192 | 1.0 | 0.25 |
 | v31 | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | **adaptive lr** (KL 0.01, 5 passes, no stop) | 640M, reachable, no glides, switch = time limit, randomized servo, clean error | 8192 | 1.0 | 0.25 |
 | v32 | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | adaptive lr | as v31 with **voxel** sampling | 8192 | 1.0 | 0 |
+| v30_long | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | v30 + 320M (→ 640M), constant lr 3e-4 | 8192 | 1.0 | 0.25 |
 
 ---
 
@@ -2515,6 +2516,30 @@ out-of-distribution):
     rate change alone (at 320M) is a tie.
   - v32 vs v31: a tie overall, v32 better behind the base and v31 in front, as with v27/v28.
   - The mean rate settles around 3e-5–1e-4 by 100M and keeps falling with σ.
+- **Results:** TODO.
+
+
+## v30_long: v30 continued as-is for 320M — branch `main`
+
+- **Date:** 2026-12-04, launched alone on the Windows desktop.
+- **Goal:** v30 is the user's favourite in the playground (fast, reliable reaching; its one
+  flaw is a gentle shake while holding), and its `eval/held_pct` was still climbing in
+  steps (35 → 47 over 160–320M). Does more of the same training (1) keep raising held %, and
+  (2) ever shrink the self-oscillation (`eval/flips_per_s` flat at 17 ± 0.5 from 20M to 320M)?
+- **Changes vs. the parent (v30 @ 320M):** none. Same reward (v3_hold), observation,
+  randomized servo, switch option and constant learning rate. The user chose this over
+  resuming with a larger action-rate penalty.
+- **Config:** `apps/train.py --resume runs/v30 --name v30_long --steps 320000000 --workers 8 --envs-per-worker 32`
+  (→ 640M). Check after launch: "zero-bias False", "obs multi_w_fine", "clean error True",
+  "actuator randomized", "switch as time limit True", starting at step 320,012,288.
+- **Measurements:** the held-out benchmark on the fitted servo (nominal and +33 ms), avg10 at
+  480M and 640M, paired against v30 avg10 @ 320M (55.4 / 24.4), v28 (75.2 / 70.6) and DLS gain
+  0.3 (83.0 / 82.8). Self-oscillation with `ab_v29v30/self_osc.py` (frozen-arm reversal
+  share, settled states with an eigenvalue below −1) and the hold shake with `hold_diag.py`.
+  Watch `eval/flips_per_s` and `env/action_change` for any downward trend.
+- **Expectations:** held % rises a few more points (+3 to +8 on the fitted servo by 640M),
+  still below v28. Flips/s doesn't move (70% confident), because nothing in the training
+  changed and 300M steps didn't move it.
 - **Results:** TODO.
 
 
