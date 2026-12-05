@@ -9,6 +9,7 @@ The pieces, in the order they're used:
   reason.
 * ``make_model``: the PPO learner with a 2x256 MLP actor (the policy) and a separate 2x256 MLP
   critic (the value function, used only during training to judge how good a state is).
+  Optionally with a KL-adaptive learning rate (``adaptive_lr.AdaptiveLRPPO``).
 * ``SuccessLogger``: puts the env's ``success`` and ``pos_err`` into TensorBoard.
 * ``GradStepLogger``: puts the number of gradient steps each update took into TensorBoard.
 * ``export_policy``: writes the actor's weights and the normalization statistics to an .npz file
@@ -32,6 +33,8 @@ from stable_baselines3.common.logger import Figure as LoggedFigure
 from stable_baselines3.common.vec_env import DummyVecEnv, VecMonitor, VecNormalize
 
 from so101ik.actuator import FITTED_ACTUATOR, IDEAL_ACTUATOR, Actuator
+from so101ik.adaptive_lr import N_EPOCHS as ADAPTIVE_N_EPOCHS
+from so101ik.adaptive_lr import AdaptiveLRPPO
 from so101ik.batched_vec_env import BatchedSubprocVecEnv
 from so101ik.benchmark import load_benchmark, run_episode
 from so101ik.controllers import RAW_ACTION_BOUND, PolicyController
@@ -197,6 +200,7 @@ def make_model(
     device: str = DEVICE,
     sde: bool = False,
     zero_bias: bool = False,
+    adaptive_lr: bool = False,
     **overrides,
 ) -> PPO:
     """Create the PPO learner.
@@ -209,12 +213,25 @@ def make_model(
             noise.
         zero_bias: Use ``ZeroBiasPolicy`` (action mean exactly 0 at zero pose error; see
             zero_bias.py). Train it with the ``ZeroErrorSync`` callback.
+        adaptive_lr: Use ``AdaptiveLRPPO``: the learning rate adapts to each minibatch's KL
+            (starting at 3e-4), every one of its ADAPTIVE_N_EPOCHS passes runs, and there is
+            no KL early stop (see adaptive_lr.py).
         **overrides: Replace any of PPO_KWARGS (e.g. n_steps=512 for a quick test).
 
     Returns:
-        An untrained PPO model.
+        An untrained PPO model (an AdaptiveLRPPO with ``adaptive_lr``).
     """
-    kwargs = {**PPO_KWARGS, **overrides}
+    learner = PPO
+    adaptive_defaults = {}
+
+    if adaptive_lr:
+        learner = AdaptiveLRPPO
+        adaptive_defaults = {
+            "n_epochs": ADAPTIVE_N_EPOCHS,
+            "target_kl": None,
+        }
+
+    kwargs = {**PPO_KWARGS, **adaptive_defaults, **overrides}
     policy_kwargs = {"net_arch": {"pi": NET_ARCH, "vf": NET_ARCH}}
     policy = "MlpPolicy"
 
@@ -227,7 +244,7 @@ def make_model(
         layout = venv.get_attr("obs_layout")[0]
         policy_kwargs["error_idx"] = error_indices(layout).tolist()
 
-    return PPO(
+    return learner(
         policy,
         venv,
         policy_kwargs=policy_kwargs,
@@ -585,6 +602,7 @@ def save_run(model: PPO, venv: VecNormalize, run_dir: Path) -> None:
         "switch_as_time_limit": isinstance(venv.venv, TargetSwitchAsTimeLimit),
         "actuator": venv.get_attr("actuator_mode")[0],
         "clean_error": bool(venv.get_attr("clean_error")[0]),
+        "adaptive_lr": isinstance(model, AdaptiveLRPPO),
     }
     (run_dir / "config.json").write_text(json.dumps(config))
 
@@ -646,8 +664,10 @@ def resume_run(
                         switch_as_time_limit=switch_as_time_limit,
                         actuator=actuator,
                         clean_error=config.get("clean_error", False))
-    model = PPO.load(run_dir / "model.zip", env=venv, device=device,
-                     tensorboard_log=tensorboard_log)
+    # Load with the class it was trained with: PPO.load would quietly drop the adaptive rate.
+    learner = AdaptiveLRPPO if config.get("adaptive_lr", False) else PPO
+    model = learner.load(run_dir / "model.zip", env=venv, device=device,
+                         tensorboard_log=tensorboard_log)
 
     return model, venv
 

@@ -48,6 +48,7 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
 | `policy_gradient_loss` | −(PPO's clipped objective), advantages normalized per batch | Small, negative, noisy | Not a progress measure. Drifting *toward 0* while KL/clip rise = clipping is eating the updates |
 | `loss` | Actor + 0.5 × critic loss (last minibatch) | — | Ignore; targets change every update, unlike supervised learning |
 | `learning_rate`, `clip_range` | Settings (3e-4, 0.2) | Flat | — |
+| `learning_rate`, `learning_rate_mean` (with `--adaptive-lr`, v31 on) | The KL-adapted rate at the *end* of each update, and its mean over the update's 20 steps | `_mean` falling slowly as σ shrinks; the end value often at the 1e-5 floor | `_mean` at the floor too: every step of the update is at the floor, so the KL can't be held near 0.01 any more |
 
 `time/fps` is training speed (env steps per second).
 
@@ -136,5 +137,10 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
   Over a whole run from scratch the trend flips too (v25/v26 vs v22/v24): without the option
   `value_loss` *climbs* as the policy improves (0.05 → 0.08–0.09 over 160M), probably because holding
   longer makes the drop at each unseen switch bigger; with it, it *falls* (0.02 → 0.013).
+- **The adaptive rate ends most updates at its floor** (v31 smoke run, 2026-12-04): with
+  `--adaptive-lr`, `train/learning_rate` sits at 1e-5 from the first updates while
+  `approx_kl` reads 0.02–0.035. Not a stuck rate: the KL is measured against the rollout
+  policy, so it grows through each update; the rate climbs ×1.5 per minibatch until the KL
+  passes 0.02, then falls ÷1.5 for the rest of the update. Read `train/learning_rate_mean`.
 - **Early learning** looks like: `ep_rew` up fast, `explained_variance` past 0.5 within ~1M
   steps, `std` barely moving.

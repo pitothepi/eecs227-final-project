@@ -30,6 +30,7 @@ from pathlib import Path  # noqa: E402
 import torch  # noqa: E402
 from stable_baselines3.common.callbacks import CallbackList  # noqa: E402
 
+from so101ik.adaptive_lr import AdaptiveLRPPO  # noqa: E402
 from so101ik.controllers import ACTION_MODES, RAW_ACTION_BOUND  # noqa: E402
 from so101ik.env import ACTUATOR_MODES, DEFAULT_REWARD, REWARDS, SAMPLING_MODES  # noqa: E402
 from so101ik.obs import OBS_LAYOUTS  # noqa: E402
@@ -114,6 +115,11 @@ def parse_args() -> argparse.Namespace:
                    help="measure the pose error (and its tanh views) on the noise-free joints, "
                         "so the reading noise only reaches the joint channels (as PolicyIK); "
                         "see env.ReachEnv; ignored when resuming")
+    p.add_argument("--adaptive-lr", action="store_true",
+                   help="adapt the learning rate to each minibatch's KL (RSL-RL's scheme, as "
+                        "PolicyIK) instead of a constant rate with a KL early stop; runs all "
+                        "passes (see so101ik/adaptive_lr.py). Ignored when resuming (the saved "
+                        "run decides)")
     p.add_argument("--lr-decay-start", type=int, default=None,
                    help="step count (the run's own, e.g. 260000000) at which the learning rate "
                         "starts falling linearly from 3e-4 to 0 (see training.LinearDecay); "
@@ -142,8 +148,19 @@ def parse_args() -> argparse.Namespace:
     args = p.parse_args()
     if (args.lr_decay_start is None) != (args.lr_decay_steps is None):
         p.error("--lr-decay-start and --lr-decay-steps go together")
+    if args.adaptive_lr and args.lr_decay_start is not None:
+        p.error("--adaptive-lr sets its own rate; it can't be combined with --lr-decay-*")
 
     return args
+
+
+def describe_lr(model) -> str:
+    """How the model's learning rate behaves, for the startup line."""
+    if isinstance(model, AdaptiveLRPPO):
+        return (f"adaptive (now {model.adaptive_lr:.3g}, KL target {model.desired_kl}, "
+                f"{model.n_epochs} passes, no KL stop)")
+
+    return f"{model.learning_rate} constant"
 
 
 def main() -> None:
@@ -166,12 +183,17 @@ def main() -> None:
                             switch_as_time_limit=bool(args.switch_as_time_limit),
                             actuator=args.actuator or "ideal", clean_error=args.clean_error)
         model = make_model(venv, tensorboard_log=str(run_dir), device=args.device, sde=args.sde,
-                           zero_bias=args.zero_bias, seed=args.seed, batch_size=args.batch_size)
+                           zero_bias=args.zero_bias, adaptive_lr=args.adaptive_lr,
+                           seed=args.seed, batch_size=args.batch_size)
 
-    lr_note = "constant"
+    lr_note = describe_lr(model)
     if args.lr_decay_start is not None:
+        if isinstance(model, AdaptiveLRPPO):
+            raise SystemExit("this run adapts its own learning rate; drop --lr-decay-*")
+
         set_lr_decay(model, args.steps, args.lr_decay_start, args.lr_decay_steps)
-        lr_note = f"decaying to 0 from step {args.lr_decay_start:,} over {args.lr_decay_steps:,}"
+        lr_note = (f"{model.learning_rate} decaying to 0 from step {args.lr_decay_start:,} "
+                   f"over {args.lr_decay_steps:,}")
 
     if args.ent_coef is not None:
         model.ent_coef = args.ent_coef
@@ -188,7 +210,7 @@ def main() -> None:
           f"switch as time limit {isinstance(venv.venv, TargetSwitchAsTimeLimit)}, "
           f"actuator {venv.get_attr('actuator_mode')[0]}, "
           f"clean error {venv.get_attr('clean_error')[0]}, "
-          f"lr {model.learning_rate} {lr_note}, entropy bonus {model.ent_coef}, "
+          f"lr {lr_note}, entropy bonus {model.ent_coef}, "
           f"starting at step {model.num_timesteps:,}, "
           f"reward {reward}", flush=True)
 

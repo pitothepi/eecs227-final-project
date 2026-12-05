@@ -145,6 +145,8 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v28 | zero-bias | v3_smooth | multi_w | expo | gSDE | env tanh | yes | 3 | 0.02 | 320M, reachable, no glides, target switch = time limit, **randomized servo** | 8192 | 1.0 | 0.25 |
 | v29 | zero-bias | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 320M, reachable, no glides, switch = time limit, randomized servo, **clean error inputs** | 8192 | 1.0 | 0.25 |
 | v30 | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | as v29 **without zero-bias** | 8192 | 1.0 | 0.25 |
+| v31 | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | **adaptive lr** (KL 0.01, 5 passes, no stop) | 640M, reachable, no glides, switch = time limit, randomized servo, clean error | 8192 | 1.0 | 0.25 |
+| v32 | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | adaptive lr | as v31 with **voxel** sampling | 8192 | 1.0 | 0 |
 
 ---
 
@@ -2322,6 +2324,79 @@ out-of-distribution):
     that v29 doesn't, then catches up. 60% confident it ties.
   - The finer channel doesn't repeat v18's limit cycle (flips on the 50-problem eval stay
     under ~2/s), because its input is clean now.
+- **Results:** both finished on the Windows desktop (2026-12-04). The run folders (TensorBoard,
+  checkpoints) are still on the desktop, which is unavailable right now; only the final
+  `policies/v29.npz` and `policies/v30.npz` are here. The user's read: v30 is the one they
+  like, and it needs more training. Benchmark and decision rules still to do when the folders
+  are copied over.
+
+
+## v31 and v32: v30 with the adaptive learning rate, 640M; joint+behind vs voxel sampling — branch `main`
+
+- **Date:** 2026-12-04, launched side by side on the WSL laptop (the Windows desktop is down).
+- **Goal:** two questions.
+  1. **Does the adaptive learning rate (RSL-RL's scheme, as PolicyIK) learn more per sample?**
+     (v31 vs v30). Since v13 the KL early stop has ended nearly every update after ~1.2 of
+     its 10 passes (~5–7 gradient steps per 32,768 samples). The adaptive rate runs every pass
+     and shrinks the step instead. v31 at 320M vs v30 at 320M isolates that change; v31 at
+     640M says whether v30's setup was still improving (the user's read of v30).
+  2. **Joint sampling + behind practice vs voxel sampling, on the v30 package** (v32 vs
+     v31). The last such pair was v27 (voxel) vs v28 (joint + behind), on the older package.
+     Note: the user first asked for "v30 with voxel sampling replaced by joint + behind", but
+     v30 already uses joint + behind (its config has no `--sampling`); v32 is therefore the
+     swap the other way, the user's choice.
+- **Changes vs. the parent (v30):**
+  - Both: `--adaptive-lr` (new, `so101ik/adaptive_lr.py`): SB3's PPO with `train()` replaced.
+    Before each minibatch's step, the KL from the rollout policy to the current one (SB3's
+    estimator) sets the rate: above 2 × 0.01 → ÷ 1.5, below 0.01 / 2 → × 1.5, kept in
+    [1e-5, 1e-2], starting at 3e-4; carried across updates and saved with the model. 5 passes
+    (20 gradient steps per update), no KL early stop. RSL-RL's defaults throughout, except that
+    the first minibatch of each update (KL exactly 0) doesn't adapt the rate. TensorBoard gets
+    `train/learning_rate` (end of the update) and `train/learning_rate_mean` (over its steps).
+  - Both: 640M steps (v30: 320M).
+  - v32 only: `--sampling voxel`, no `--behind-practice`.
+- **Checks before launch (2026-12-04):**
+  - With the rate pinned, one update of `AdaptiveLRPPO` gives bit-identical weights to SB3's
+    `PPO.train()` on the same rollout (gSDE + zero-bias policy, 3 passes): the loop is a
+    faithful copy apart from the rate.
+  - 3M-step smoke run of v31's config, alone: ~8,500 fps; `ep_rew_mean` and `std` on track
+    with v28's first 3M (−2,220 vs −2,160 at 3M; `std` 0.124 vs 0.093, falling more slowly).
+  - **`train/learning_rate` sat at the 1e-5 floor in the smoke run, and that's expected.** The
+    KL is measured against the rollout policy, so it only grows within an update. Within each
+    update the rate climbs ×1.5 per minibatch until the KL passes 0.02, then falls ÷1.5 for the
+    remaining minibatches, often back to the floor by the end. Pinned at 1e-5 the KL over a
+    whole update was only 0.0012, at 3e-4 it peaked at 0.097. Hence the new `_mean` graph.
+  - Late in training (v28's final model, σ = 0.0066) the adaptive rate ends an update at a KL
+    of 0.038, with the floor binding for the second half (1e-5 alone: 0.032). That is about the
+    0.03 the old KL stop allowed, so late updates are no bigger than v28's.
+- **Config:**
+  - v31: `apps/train.py --obs multi_w_fine --reward v3_hold --clean-error --sde --squash --near --action-mode expo --workers 8 --envs-per-worker 32 --batch-size 8192 --limit-margin 1.0 --reachable --no-glides --behind-practice 0.25 --steps 640000000 --switch-as-time-limit --actuator randomized --adaptive-lr --name v31`
+  - v32: `apps/train.py --obs multi_w_fine --reward v3_hold --clean-error --sde --squash --near --action-mode expo --workers 8 --envs-per-worker 32 --batch-size 8192 --limit-margin 1.0 --reachable --no-glides --sampling voxel --steps 640000000 --switch-as-time-limit --actuator randomized --adaptive-lr --name v32`
+  - Check after launch: startup lines say "zero-bias False", "clean error True", "actuator
+    randomized", "lr adaptive (now 0.0003, KL target 0.01, 5 passes, no KL stop)", and
+    "sampling joint, behind practice 0.25" (v31) / "sampling voxel, behind practice 0.0" (v32).
+  - Expected ~20–26 h side by side (v27/v28 ran at ~9,900 fps each here; each update now
+    takes 20 gradient steps instead of ~6). The deadline is ~2026-12-06: if the runs have to
+    stop early, the 320M checkpoints answer question 1 by themselves.
+- **Measurements:** held-out benchmark (`robust.py`, `heldout_v2.npz`, home start, full
+  speed, nominal and +33 ms, on the fitted servo), last 10 checkpoints averaged, at 320M and
+  at 640M. v30 is compared with its final `policies/v30.npz` until its checkpoints are
+  copied over (then avg10). DLS gain 0.3 (83.0 / 82.8) for the report. Paired differences
+  with bootstrap CIs, as before. Also `train/grad_steps` (should be 20 throughout) and how fast
+  `eval/held_pct` climbs against v30's curve once its TensorBoard files are here.
+- **Decision rules (written before any results; gaps under 4 points count as ties):**
+  - *Adaptive rate, v31 @ 320M vs v30 @ 320M, fitted servo:* ≥ +4 (nominal or +33 ms) → it
+    helps; keep it. Within ±4 on both → no evidence either way; keep it only if v31 got there
+    in fewer steps (its eval curve reaching v30's level clearly earlier). ≤ −4 on either → it
+    hurts; look at `std` and `approx_kl` for updates that were too big or too small.
+  - *Longer training, v31 @ 640M vs v31 @ 320M:* ≥ +4 → the extra time was worth it.
+  - *Sampling, v32 vs v31 @ 640M:* ≥ +4 either way picks the sampling; otherwise also look
+    behind the base (the policies' edge over DLS there) before choosing.
+- **Expectations (to be wrong about):**
+  - v31 reaches v30's 320M level by ~200M and ends +3–5 above it at 640M. 55% confident the
+    rate change alone (at 320M) is a tie.
+  - v32 vs v31: a tie overall, v32 better behind the base and v31 in front, as with v27/v28.
+  - The mean rate settles around 3e-5–1e-4 by 100M and keeps falling with σ.
 - **Results:** TODO.
 
 
@@ -2370,7 +2445,7 @@ out-of-distribution):
   v1 had a +1/tick bonus inside 5 mm / 5°, but no run before v11 could settle, so it never got
   a fair test. Next pair if v14 doesn't improve holding precision by itself. Half of v13's
   5–20 mm near misses carry > 5° tilt error, so the angle channels matter too.
-- **Adaptive learning rate** (user, 2026-11-23): PolicyIK adapts the learning rate (raise it
+- **Adaptive learning rate** (user, 2026-11-23; **scheduled as v31/v32**, 2026-12-04): PolicyIK adapts the learning rate (raise it
   when an update's KL is small, lower it when large; RSL-RL's scheme) instead of our fixed
   3e-4 with a KL stop. Pairs naturally with bigger minibatches, which can take bigger steps.
 - **Pose error in an arm-relative frame** (from PolicyIK, user, 2026-11-23): our position error
