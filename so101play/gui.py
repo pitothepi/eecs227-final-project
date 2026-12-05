@@ -608,7 +608,9 @@ class PlaygroundGui:
                 "Orientation assist",
                 initial_value=True,
                 hint="Target mode. On: pitch and roll are kept as the target moves, yaw snaps "
-                "out, and the pad has pitch and roll limits. Off: the gizmo is never rewritten.",
+                "out, the pad has pitch and roll limits, and the left stick steers around the "
+                "base (up/down = out/in, left/right = swing). Off: the gizmo is never "
+                "rewritten, and the left stick moves along x/y.",
             )
 
         self.mode.on_update(lambda _event: self.set_mode(self.mode.value))
@@ -1020,7 +1022,9 @@ class PlaygroundGui:
     def nudge_goal(self, axes: dict, dt: float) -> None:
         """Move the goal by one tick of stick input (see ``so101ik.gamepad.integrate``).
 
-        Target mode moves the target gizmo (position, pitch and roll). Trajectory mode moves the
+        Target mode moves the target gizmo (position, pitch and roll): with orientation assist
+        on, the left stick steers in polar coordinates about the base; off, along x and y.
+        Trajectory mode moves the
         path centre (the plane gizmo) and the pitch and roll sliders (whole degrees, the
         sliders' step). The position is not limited (see ``integrate``).
 
@@ -1054,9 +1058,13 @@ class PlaygroundGui:
 
 
     def _nudge_target(self, axes: dict, dt: float) -> None:
-        """Target-mode half of ``nudge_goal``: move and turn the target gizmo."""
+        """Target-mode half of ``nudge_goal`` with orientation assist on: move and turn the
+        target gizmo. The left stick steers in polar coordinates about the base (up/down =
+        out/in along the radius, left/right = swing along the arc), so the gizmo, which is kept
+        facing out from the base, moves the way it points.
+        """
         pos, pitch, roll = self._target_gizmo_pose()
-        moved = integrate(self._setpoint(pos, pitch, roll), axes, dt, self.session.kin)
+        moved = integrate(self._setpoint(pos, pitch, roll), axes, dt, self.session.kin, polar=True)
 
         self.target_gizmo.position = moved.pos
         rotation = rotation_from_pitch_roll(moved.pos, moved.pitch, moved.roll)
@@ -1064,8 +1072,9 @@ class PlaygroundGui:
 
 
     def _nudge_target_raw(self, axes: dict, dt: float) -> None:
-        """``_nudge_target`` with orientation assist off: the sticks move the gizmo's position,
-        and turn its rotation about its own axes only when the right stick asks, with no limits.
+        """``_nudge_target`` with orientation assist off: the sticks move the gizmo's position
+        along the base frame's x, y and z (Cartesian), and turn its rotation about its own axes
+        only when the right stick asks, with no limits.
         """
         pos, pitch, roll = self._target_gizmo_pose()
         moved = integrate(self._setpoint(pos, pitch, roll), axes, dt, self.session.kin)

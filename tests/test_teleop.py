@@ -4,8 +4,8 @@ workspace. No gamepad needed: the tests feed axis dicts straight to ``integrate`
 import numpy as np
 import pytest
 
-from so101ik.gamepad import (PITCH_RATE, PRESETS, ROLL_RATE, Setpoint, change_speed,
-                             integrate, is_moving, next_preset, to_target)
+from so101ik.gamepad import (MIN_SWING_RADIUS, PITCH_RATE, PRESETS, ROLL_RATE, Setpoint,
+                             change_speed, integrate, is_moving, next_preset, to_target)
 from so101ik.kinematics import Kinematics
 
 #: Every axis at rest (sticks centred, triggers released).
@@ -61,6 +61,67 @@ def test_left_stick_up_moves_forward_at_the_linear_speed():
         sp = integrate(sp, axes, DT, kin)
 
     np.testing.assert_allclose(sp.pos, [0.35, 0.0, 0.20], atol=1e-9)
+
+
+def polar_setpoint(azimuth: float) -> Setpoint:
+    """A setpoint 0.20 m from the base's z axis at this azimuth (radians, 0 = +x), 0.20 m up."""
+    pos = np.array([0.20 * np.cos(azimuth), 0.20 * np.sin(azimuth), 0.20])
+
+    return Setpoint(pos=pos, pitch=0.0, roll=0.0, preset="position", speed=1.0)
+
+
+def hold(sp: Setpoint, axes: dict, seconds: float, polar: bool) -> Setpoint:
+    """Integrate the same axes for this long at DT."""
+    kin = Kinematics()
+
+    for _ in range(round(seconds / DT)):
+        sp = integrate(sp, axes, DT, kin, polar=polar)
+
+    return sp
+
+
+def test_polar_left_stick_up_moves_straight_out():
+    """Polar: left stick up for 1 s moves 0.10 m out along the radius, keeping azimuth and z."""
+    sp = hold(polar_setpoint(0.6), {**REST, "left_y": 1.0}, 1.0, polar=True)
+
+    expected = [0.30 * np.cos(0.6), 0.30 * np.sin(0.6), 0.20]
+    np.testing.assert_allclose(sp.pos, expected, atol=1e-9)
+
+
+def test_polar_left_stick_swings_along_the_arc():
+    """Polar: left stick left for 1 s swings 0.10 m of arc counter-clockwise (toward +y),
+    keeping the radius and height exactly (no outward drift)."""
+    sp = hold(polar_setpoint(0.0), {**REST, "left_x": -1.0}, 1.0, polar=True)
+
+    x, y, z = sp.pos
+    assert np.hypot(x, y) == pytest.approx(0.20, abs=1e-12)
+    assert np.arctan2(y, x) == pytest.approx(0.10 / 0.20, abs=1e-9)
+    assert z == pytest.approx(0.20)
+
+
+def test_polar_triggers_stay_cartesian():
+    """Polar: the triggers still move straight up and down at the linear speed."""
+    up = {**REST, "right_trigger": 1.0}
+
+    polar = hold(polar_setpoint(0.6), up, 1.0, polar=True)
+    cartesian = hold(polar_setpoint(0.6), up, 1.0, polar=False)
+
+    np.testing.assert_allclose(polar.pos, cartesian.pos, atol=1e-12)
+    assert polar.pos[2] == pytest.approx(0.30)
+
+
+def test_polar_pulling_back_stops_short_of_the_base():
+    """Polar: holding the left stick back stops at MIN_SWING_RADIUS on the same side (it never
+    passes over the base and flips the heading), and the triggers alone don't push it out."""
+    sp = hold(polar_setpoint(0.6), {**REST, "left_y": -1.0}, 5.0, polar=True)
+
+    assert np.hypot(sp.pos[0], sp.pos[1]) == pytest.approx(MIN_SWING_RADIUS)
+    assert np.arctan2(sp.pos[1], sp.pos[0]) == pytest.approx(0.6)
+
+    inside = Setpoint(pos=np.array([0.01, 0.0, 0.20]), pitch=0.0, roll=0.0, preset="position",
+                      speed=1.0)
+    lifted = hold(inside, {**REST, "right_trigger": 1.0}, 1.0, polar=True)
+    np.testing.assert_allclose(lifted.pos[:2], [0.01, 0.0], atol=1e-12)
 
 
 def test_preset_weights():

@@ -8,7 +8,9 @@ controllers take. ``Gamepad`` reads an Xbox-style pad through pygame-ce's SDL
 game-controller API, which names buttons and axes the same way on every platform.
 
 Axis directions assume you stand behind the arm, facing the way it points at shoulder_pan = 0
-(+x): left stick up = forward, right = to your right (-y).
+(+x): left stick up = forward, right = to your right (-y). With ``polar=True`` the left stick
+instead steers about the base: up/down = out/in along the radius, left/right = swing along the
+circle (the playground does this when orientation assist is on).
 
 Numpy only at import (pygame is imported when a Gamepad is opened), so this runs on native
 Windows ARM.
@@ -38,6 +40,12 @@ DEADZONE = 0.12
 LINEAR_SPEED = 0.10
 PITCH_RATE = 1.0
 ROLL_RATE = 1.5
+
+#: Polar steering (``integrate(..., polar=True)``): the smallest horizontal radius, metres.
+#: Pulling the stick back stops here instead of passing over the base (which would flip the
+#: heading by 180°), and the swing rate is worked out as if the radius were at least this, so
+#: it stays finite near the base. Larger = the setpoint stops further from the base column.
+MIN_SWING_RADIUS = 0.03
 
 #: Which way the right stick turns the gripper: +1 or -1. +1 for pitch = stick up tips the
 #: gripper up; +1 for roll = stick right rolls it positive. Flip one to -1 if that direction
@@ -126,12 +134,73 @@ def stick_turn(axes: dict, dt: float) -> tuple[float, float]:
     return dpitch, droll
 
 
-def integrate(sp: Setpoint, axes: dict, dt: float, kin: Kinematics) -> Setpoint:
+def cartesian_step(pos: np.ndarray, forward: float, right: float, up: float,
+                   dt: float) -> np.ndarray:
+    """Move a position along the base frame's axes: forward = +x, right = -y, up = +z.
+
+    Args:
+        pos: Position, shape (3,), metres, base frame.
+        forward: Stick deflection forward, -1..1 (after the dead zone).
+        right: Stick deflection right, -1..1 (after the dead zone).
+        up: Trigger difference, -1..1 (right trigger up).
+        dt: Tick length, s.
+
+    Returns:
+        The moved position, shape (3,), metres.
+    """
+    # Standing behind the arm, "right" is -y.
+    velocity = LINEAR_SPEED * np.array([forward, -right, up])
+
+    return pos + velocity * dt
+
+
+def polar_step(pos: np.ndarray, forward: float, right: float, up: float,
+               dt: float) -> np.ndarray:
+    """Move a position in cylindrical coordinates about the base's z axis.
+
+    Forward/back changes the horizontal radius (straight out from, or in toward, the base);
+    left/right swings the point along its circle about the base, at LINEAR_SPEED along the arc;
+    up changes z. Pulling in stops at MIN_SWING_RADIUS.
+
+    Args:
+        pos: Position, shape (3,), metres, base frame.
+        forward: Stick deflection forward (outward), -1..1 (after the dead zone).
+        right: Stick deflection right, -1..1 (after the dead zone). Right swings clockwise
+            seen from above (toward -y when the arm points along +x).
+        up: Trigger difference, -1..1 (right trigger up).
+        dt: Tick length, s.
+
+    Returns:
+        The moved position, shape (3,), metres.
+    """
+    x, y, z = pos
+    radius = float(np.hypot(x, y))
+    azimuth = float(np.arctan2(y, x))  # 0 along +x; +y (the arm's left) is positive
+
+    # Radial: straight in or out. Pulling in stops at MIN_SWING_RADIUS (or where the point
+    # already is, if it was dragged closer than that), so it never passes over the base.
+    new_radius = radius + LINEAR_SPEED * forward * dt
+    if forward < 0.0:
+        new_radius = max(new_radius, min(radius, MIN_SWING_RADIUS))
+
+    # Tangential: arc length = LINEAR_SPEED * dt, so the angle is arc / radius. Rotating the
+    # point (rather than adding a sideways velocity) keeps it exactly on its circle.
+    swing_radius = max(radius, MIN_SWING_RADIUS)
+    new_azimuth = azimuth - LINEAR_SPEED * right * dt / swing_radius
+
+    new_z = z + LINEAR_SPEED * up * dt
+
+    return np.array([new_radius * np.cos(new_azimuth), new_radius * np.sin(new_azimuth), new_z])
+
+
+def integrate(sp: Setpoint, axes: dict, dt: float, kin: Kinematics,
+              polar: bool = False) -> Setpoint:
     """Move the setpoint by one tick of stick input, then limit pitch and roll.
 
     The position is not limited, so it can be steered out of the arm's reach.
 
-    Left stick: x/y; triggers: z (right up, left down); right stick: pitch (y) and roll (x).
+    Left stick: x/y (or, with ``polar``, radius and swing about the base); triggers: z (right
+    up, left down); right stick: pitch (y) and roll (x).
 
     Args:
         sp: The current setpoint (not changed).
@@ -139,6 +208,8 @@ def integrate(sp: Setpoint, axes: dict, dt: float, kin: Kinematics) -> Setpoint:
             "right_trigger" in 0..1 (see Gamepad.poll).
         dt: Tick length, s.
         kin: Kinematics, for the wrist-roll joint limits.
+        polar: If True, the left stick steers in polar coordinates (see ``polar_step``);
+            otherwise along the base frame's x and y (see ``cartesian_step``).
 
     Returns:
         The new setpoint.
@@ -147,9 +218,11 @@ def integrate(sp: Setpoint, axes: dict, dt: float, kin: Kinematics) -> Setpoint:
     right = apply_deadzone(axes["left_x"])
     up = axes["right_trigger"] - axes["left_trigger"]
 
-    # Position: standing behind the arm, "right" is -y.
-    velocity = LINEAR_SPEED * np.array([forward, -right, up])
-    pos = sp.pos + velocity * dt
+    # Position.
+    if polar:
+        pos = polar_step(sp.pos, forward, right, up, dt)
+    else:
+        pos = cartesian_step(sp.pos, forward, right, up, dt)
 
     # Orientation, kept within what the wrist can do.
     dpitch, droll = stick_turn(axes, dt)

@@ -483,11 +483,39 @@ def test_nudge_starts_from_where_the_gizmo_was_dragged(gui):
     gui.push_goal()
     nudge_for(gui, FORWARD, 0.5)
 
-    gui.target_gizmo.position = (0.20, 0.05, 0.25)  # the user drags it somewhere else
+    gui.target_gizmo.position = (0.20, 0.0, 0.25)  # the user drags it somewhere else
     gui.push_goal()
     nudge_for(gui, FORWARD, 0.5)
 
-    np.testing.assert_allclose(gui.target_gizmo.position, [0.25, 0.05, 0.25], atol=1e-6)
+    np.testing.assert_allclose(gui.target_gizmo.position, [0.25, 0.0, 0.25], atol=1e-6)
+
+
+def test_assisted_pad_swings_the_target_around_the_base(gui):
+    """With assist on (the default), left stick right for 1 s swings the target clockwise seen
+    from above along its circle (0.10 m of arc), keeping its radius and height."""
+    start = np.array([0.0, 0.20, 0.15])  # on the arm's left, 0.20 m out
+    gui.target_gizmo.position = start
+    gui.push_goal()
+    right = {**FORWARD, "left_y": 0.0, "left_x": 1.0}
+
+    nudge_for(gui, right, 1.0)
+
+    x, y, z = gui.target_gizmo.position
+    assert np.hypot(x, y) == pytest.approx(0.20, abs=1e-9)
+    assert np.arctan2(y, x) == pytest.approx(np.pi / 2 - 0.10 / 0.20, abs=1e-6)
+    assert z == pytest.approx(0.15)
+
+
+def test_assisted_pad_forward_moves_the_target_straight_out(gui):
+    """With assist on, left stick up moves the target away from the base along its radius."""
+    direction = np.array([np.cos(0.6), np.sin(0.6), 0.0])
+    gui.target_gizmo.position = 0.20 * direction + [0.0, 0.0, 0.15]
+    gui.push_goal()
+
+    nudge_for(gui, FORWARD, 1.0)
+
+    expected = 0.30 * direction + [0.0, 0.0, 0.15]
+    np.testing.assert_allclose(gui.target_gizmo.position, expected, atol=1e-6)
 
 
 def test_nudge_in_trajectory_mode_moves_the_path_centre(gui):
