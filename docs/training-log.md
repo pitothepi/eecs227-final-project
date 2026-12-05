@@ -2509,7 +2509,10 @@ out-of-distribution):
     straight through (30–40 mm swings, 0% held). It may even pay: v30 has the *highest*
     `env/success_rate` of the three (0.449 vs 0.399), which would fit dither breaking the
     servo friction (randomized 0.06–0.2), but that is a guess. The habit appears at 10–20M,
-    while σ is still large, and never fades.
+    while σ is still large, and never fades. [**Later, 2026-12-05 (user):** the shake
+    turned out not to break servo friction, so that guess is out. Why the policy learns and
+    keeps the alternation is open again. v31 (the same package with the adaptive rate) did
+    unlearn it, from 16 flips/s to ~0 by 300M; see v31/v32.]
   - **The v18/v19 diagnosis ("the noisy error input broke the 2 mm channel") is refuted, or at
     least incomplete:** v29 has clean error inputs and shakes the same way (flips 13–16 vs
     v18's 3 → 12).
@@ -2670,7 +2673,13 @@ out-of-distribution):
   (`ab_v29v30/break_even.py`, 100 training episodes, see the v29/v30 entry's diagnostics)
   found that removing the shake costs v30 ~146 task reward per episode and saves 613 units of
   the gated action-rate penalty. So the shake stops paying at a weight of ~0.24 (95% CI
-  0.15–0.33), against today's 0.1. A smooth policy (v28) holds just as well per tick in
+  0.15–0.33), against today's 0.1. [**Later, 2026-12-05:** that break-even isn't
+  reliable. It removed the shake by averaging the policy's last two actions near the target,
+  a filter v30 was never trained with, and that hurt the policy in other ways: holding success
+  fell from 0.76 to 0.60 (`ab_v29v30/break_even.txt`). So most of the 146-point "cost of
+  removing the shake" is damage from the filter, not value from the shake, and the weight at
+  which the shake stops paying is unknown (likely well below 0.24). v33's test stands
+  regardless: does a larger penalty remove the shake, whatever causes it.] A smooth policy (v28) holds just as well per tick in
   training (success 0.75 vs 0.76), so the shake is a local optimum v30 is built around, not
   something holding needs. The question: at 0.5 (~2× break-even), does v30 unlearn the shake
   and keep its fast reaching?
