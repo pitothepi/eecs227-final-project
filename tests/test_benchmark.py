@@ -5,25 +5,32 @@ import numpy as np
 from so101ik import benchmark as benchmark_module
 from so101ik.benchmark import (
     BENCHMARK_PATH,
+    ENCODER_TICK,
     EPISODE_TICKS,
+    HOLD_TICKS,
+    VOXEL_BENCHMARK_PATH,
+    Problem,
     REAL_MIN_X,
     REAL_MIN_Z,
     flips_per_second,
+    hand_swing_deg,
+    hand_swing_mm,
     load_benchmark,
     make_benchmark,
     real_arm_ids,
     run_episode,
     run_episode_from_home,
+    score_episode,
 )
 from so101ik.controllers import DLSController
-from so101ik.kinematics import HOME_Q
+from so101ik.kinematics import HOME_Q, Target
 from so101ik.sampling import WEIGHT_CHOICES, sample_target, sample_valid_q
 from so101ik.sim import SimArm
 
 ROW_FIELDS = (
     "id", "controller", "speed", "preset", "mixed", "reached", "held", "time_to_reach_s",
     "final_pos_mm", "final_pitch_deg", "final_roll_deg", "path_len_rad", "step_us", "flips_per_s",
-    "target_x",
+    "flips_tick_per_s", "hand_swing_mm", "hand_swing_deg", "target_x",
 )
 
 
@@ -137,6 +144,62 @@ def test_dls_barely_flips_when_holding():
     problem = make_benchmark(1, seed=8)[0]
     row = run_episode(sim, DLSController(sim.kin), problem, speed=1.0, problem_id=0, start="home")
     assert row["held"] and row["flips_per_s"] < 1.0
+    assert row["hand_swing_mm"] < 1.0
+
+
+def test_voxel_benchmark_puts_more_targets_behind_the_base():
+    """The committed voxel set has 500 problems and far more targets behind the base than reach_v1."""
+    joint = load_benchmark(BENCHMARK_PATH)
+    voxel = load_benchmark(VOXEL_BENCHMARK_PATH)
+
+    behind_joint = sum(p.target.pos[0] < 0 for p in joint)
+    behind_voxel = sum(p.target.pos[0] < 0 for p in voxel)
+
+    assert len(voxel) == 500
+    assert behind_voxel > 1.4 * behind_joint
+
+
+def test_tick_deadband_ignores_sub_tick_zigzag():
+    """A zigzag smaller than one encoder tick counts as flips by default, but not with the tick."""
+    ticks = 31
+    zigzag = np.zeros((ticks, 5))
+    zigzag[:, 0] = 0.5 * ENCODER_TICK * (np.arange(ticks) % 2)
+
+    assert flips_per_second(zigzag) > 0
+    assert flips_per_second(zigzag, deadband=ENCODER_TICK) == 0.0
+
+
+def test_hand_swing_mm_is_the_widest_gap_between_hand_positions():
+    """A still hand swings 0 mm; one moving 2 mm either side of the target along x swings 4 mm."""
+    still = np.zeros((30, 5))
+    shaking = np.zeros((30, 5))
+    shaking[:, 0] = 0.002 * np.where(np.arange(30) % 2, 1.0, -1.0)
+
+    assert hand_swing_mm(still) == 0.0
+    assert np.isclose(hand_swing_mm(shaking), 4.0)
+
+
+def test_hand_swing_deg_counts_only_checked_angles():
+    """Roll shaking counts when roll is checked (weight >= 0.5) and is ignored when it isn't."""
+    err = np.zeros((30, 5))
+    err[:, 4] = np.deg2rad(3.0) * np.where(np.arange(30) % 2, 1.0, -1.0)  # roll +-3 deg
+    pos = np.array([0.2, 0.0, 0.1])
+
+    assert np.isclose(hand_swing_deg(err, Target(pos=pos, w_roll=1.0)), 6.0)
+    assert hand_swing_deg(err, Target(pos=pos, w_roll=0.3)) == 0.0
+    assert hand_swing_deg(err, Target(pos=pos)) == 0.0
+
+
+def test_hand_swing_is_nan_when_the_target_was_never_reached():
+    """An arm that sits still far from the target gets no swing score, not a perfect one."""
+    far = np.array([0.05, 0.0, 0.0, 0.0, 0.0])  # 50 mm off, every tick
+    rows = [{"err": far, "q": HOME_Q, "q_cmd": HOME_Q, "step_us": 1.0}] * (2 * HOLD_TICKS)
+    problem = Problem(q_start=HOME_Q, target=Target(pos=np.array([0.2, 0.0, 0.1])), mixed=False)
+
+    row = score_episode(rows, HOME_Q, problem, DLSController(SimArm().kin), 1.0, 0, "home")
+
+    assert not row["reached"]
+    assert np.isnan(row["hand_swing_mm"]) and np.isnan(row["hand_swing_deg"])
 
 
 

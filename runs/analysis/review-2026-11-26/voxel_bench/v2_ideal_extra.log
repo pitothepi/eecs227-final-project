@@ -1,0 +1,6 @@
+500/1500
+1000/1500
+1500/1500
+ideal  nominal      file:v21_160_avg10 n=500 reached  80.2 held  75.2  behind held 21/65  flips  2.32  floor eps 1  self eps 7  base eps 0
+ideal  nominal      file:v23_160_avg10 n=500 reached  74.2 held  69.4  behind held 22/65  flips  4.04  floor eps 1  self eps 7  base eps 0
+ideal  nominal      file:v22_const_avg10 n=500 reached  86.6 held  76.2  behind held 49/65  flips  2.55  floor eps 1  self eps 5  base eps 0

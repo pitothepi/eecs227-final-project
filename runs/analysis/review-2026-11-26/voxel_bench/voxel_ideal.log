@@ -1,0 +1,20 @@
+500/5000
+1000/5000
+1500/5000
+2000/5000
+2500/5000
+3000/5000
+3500/5000
+4000/5000
+4500/5000
+5000/5000
+ideal  nominal      dls        n=500 reached  73.8 held  73.2  behind held 33/113  flips  0.00  floor eps 1  self eps 5  base eps 0
+ideal  nominal      dls:g0.3   n=500 reached  73.8 held  73.2  behind held 33/113  flips  0.00  floor eps 1  self eps 2  base eps 0
+ideal  nominal      file:v21_160_avg10 n=500 reached  74.4 held  69.0  behind held 23/113  flips  3.18  floor eps 5  self eps 20  base eps 0
+ideal  nominal      file:v23_160_avg10 n=500 reached  68.2 held  63.8  behind held 28/113  flips  4.30  floor eps 10  self eps 12  base eps 0
+ideal  nominal      file:v24_160_avg10 n=500 reached  76.6 held  69.4  behind held 30/113  flips  2.18  floor eps 9  self eps 12  base eps 0
+ideal  nominal      file:v22_160_avg10 n=500 reached  78.6 held  54.6  behind held 51/113  flips  2.99  floor eps 22  self eps 8  base eps 0
+ideal  nominal      file:v22_const_avg10 n=500 reached  85.6 held  75.4  behind held 78/113  flips  2.74  floor eps 7  self eps 6  base eps 0
+ideal  nominal      file:v22_sw_avg10 n=500 reached  87.2 held  81.8  behind held 92/113  flips  2.00  floor eps 11  self eps 7  base eps 0
+ideal  nominal      file:v25_long_480_avg10 n=500 reached  79.4 held  39.8  behind held 32/113  flips  6.57  floor eps 70  self eps 61  base eps 24
+ideal  nominal      file:v26_long_480_avg10 n=500 reached  82.8 held  80.4  behind held 75/113  flips  1.48  floor eps 16  self eps 15  base eps 0

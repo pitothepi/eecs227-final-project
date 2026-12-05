@@ -20,9 +20,29 @@ overlay them. Run history and conclusions live in [training-log.md](training-log
 |---|---|---|
 | `reached_pct` / `held_pct` | Of 50 fixed benchmark problems (home start, full speed): got within 5 mm / 5° at all / for the whole last second | Up; held ≈ reached. Tuned DLS: ~90% |
 | `median_final_mm` | Typical error over the last second of those episodes | Down; DLS ≈ 0 |
-| `flips_per_s` | Commanded joints reversing direction, per joint per second (last second). **The clean jitter metric** | ≈ 0 when settled; DLS < 1 |
+| `flips_per_s` | Commanded joints reversing direction, per joint per second (last second). Counts any reversal over 1e-5 rad (~1/150 of an encoder tick), so it also counts dither too small to move the hand | ≈ 0 when settled; DLS < 1 |
+| `hand_swing_mm` (runs from 2026-12-05 on) | How far the hand wanders in the last second: the widest gap between any two of its positions, median over the episodes that *reached* the target. **The jitter metric that matters at the hand.** `held_pct` allows up to 10 mm of swing (anywhere in its 5 mm ball) | Down; DLS: ~0 on the ideal servo, ~0.35 mm on the fitted one (steady creep, not shaking) |
+| `held_front_pct` / `held_behind_pct` (2026-12-05 on) | `held_pct` split by target in front of / behind the base (x ≥ 0 / x < 0). Only 5 of these 50 targets are behind, so read the behind-the-base trend from `eval_voxel/` | Up |
 | `square_level_rms_mm`, `overhead_circle_rms_mm` | Tracking error on one lap of each shape | Down; tuned DLS ≈ 11 / 10 mm |
 | Images tab: `square_level`, `overhead_circle` | Desired vs. actual path + error over time; drag the step slider | |
+
+## `eval_voxel/`: the same, on targets spread evenly over reachable space (2026-12-05 on)
+
+The `eval/` problems are sampled uniformly in *joint* space, which crowds them in front of the
+base. `eval_voxel/` runs the same episodes (home start, full speed, same servo) on the first 50
+problems of `benchmarks/reach_voxel_v1.npz`, whose targets are spread evenly over the reachable
+space (19 of the 50 behind the base). Same graph names as `eval/` (no shape traces). This is the
+score for "good everywhere in reach", the project's goal.
+
+| Graph | DLS reference (ideal servo, gain 0.5 / fitted servo, gain 0.3) |
+|---|---|
+| `held_pct` | 68 / 70 (on `eval/`: 88 / 88) |
+| `held_front_pct` | 100 / 100 |
+| `held_behind_pct` | 16 / 21: DLS's weak spot, where a policy can win |
+| `hand_swing_mm` | ~0 / 0.4 |
+
+With 19 targets behind the base, `held_behind_pct` moves in steps of ~5 points; read its
+trend, not single points.
 
 ## `rollout/` and `env/`: training-time averages
 

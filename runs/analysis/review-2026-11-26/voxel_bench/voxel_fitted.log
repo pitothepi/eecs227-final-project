@@ -1,0 +1,10 @@
+500/2500
+1000/2500
+1500/2500
+2000/2500
+2500/2500
+fitted nominal      dls:g0.3   n=500 reached  74.4 held  74.0  behind held 36/113  flips  0.00  floor eps 1  self eps 0  base eps 0
+fitted nominal      file:v27_avg10 n=500 reached  73.4 held  46.4  behind held 16/113  flips  7.73  floor eps 7  self eps 3  base eps 0
+fitted nominal      file:v28_avg10 n=500 reached  76.6 held  68.0  behind held 47/113  flips  4.31  floor eps 2  self eps 17  base eps 0
+fitted nominal      file:v29_avg10 n=500 reached  73.4 held  55.4  behind held 17/113  flips 12.93  floor eps 6  self eps 6  base eps 0
+fitted nominal      file:v30_avg10 n=500 reached  77.6 held  51.4  behind held 29/113  flips 15.64  floor eps 8  self eps 34  base eps 0

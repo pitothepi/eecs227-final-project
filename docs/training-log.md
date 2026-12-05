@@ -2629,7 +2629,18 @@ out-of-distribution):
     update at rates of 1e-5–5e-5. The `_xl` collapses happened when a decaying rate reached
     ~1e-4 with several steps per update, by a mechanism never found. Watch
     `env/success_rate` and `ep_rew_mean` for a slide, as for the `_xl` runs.
-- **Results:** TODO.
+- **Interim, 2026-12-05 (432M of 640M, last 10 checkpoints averaged, fitted servo, nominal;
+  not the planned 320M/640M measurements):** held-out held % on `heldout_v2` / on the new
+  voxel-uniform set (see "Analysis: a voxel-uniform held-out set, and hand swing" below):
+  - v31: **82.4 / 73.6**, level with DLS gain 0.3 (−0.6 [−3.8, +2.4] / −0.4 [−2.6, +1.8]),
+    ahead of v28 (+7.2 / +5.6) and of v30 @ 320M (+27.0 / +22.2). Its eval flips fell from
+    ~16/s to ~0 by 300M: **the shake predicted above did not carry over; v31 unlearned it.**
+    Hand swing (voxel set, reached episodes) median 0.17 mm, 90th percentile 1.95 mm.
+  - v32: **53.8 / 55.2**, −28.6 / −18.4 against v31, and still shaking (flips 12/s, median
+    swing 3.3 mm, 42% of its held episodes swing > 2 mm). Behind the base it ties v31 on the
+    voxel set (38.6 both) and is behind on `heldout_v2` (56.0 vs 60.7): voxel sampling has
+    bought nothing behind the base yet.
+- **Results:** TODO (640M).
 
 
 ## v30_long: v30 continued as-is for 320M — branch `main`
@@ -2719,6 +2730,107 @@ out-of-distribution):
   - `ep_rew_mean` drops at the switch (the same behaviour now costs ~5× more for changing the
     action), then recovers.
 - **Results:** TODO.
+
+
+## Analysis: a voxel-uniform held-out set, and hand swing (2026-12-05) — no training
+
+- **Why:** the user's goal is an arm that behaves well everywhere in reach, with no preferred
+  region. Every benchmark so far (the committed set, `heldout_v2.npz`) draws targets by
+  uniform *joint* sampling, which puts about twice as many targets per litre in front of the
+  base as behind. So the benchmarks have been scoring against that goal, and every
+  "voxel sampling loses" verdict was measured on front-heavy problems. Second, held % allows
+  up to 10 mm of swing (anywhere inside its 5 mm ball) and the flip counter counts reversals
+  ~150 times smaller than an encoder tick, so neither says how much the *hand* shakes.
+- **What was built:**
+  - `runs/analysis/review-2026-11-26/heldout_voxel.npz` (`make_heldout_voxel.py`): 500
+    problems, new seed 20261205, targets drawn from the voxel-balanced pose pool (every 4 cm
+    voxel of reachable space equally likely), filtered to the usual 0.9 joint margin
+    (3,201 voxels; voxels with < 20 poses left dropped). 132 of 500 targets are behind the
+    base (heldout_v2: 84).
+  - **Hand swing** (`so101ik/benchmark.py`, also in `robust.py` and as `eval/hand_swing_mm`
+    for new runs): the largest distance between any two hand positions in the last second,
+    plus the same for the checked angles, only for episodes that reached the target (NaN
+    otherwise, so sitting still far away doesn't score as steady). Also `flips_tick`: flips
+    with a one-encoder-tick deadband. Held % stays as it was so old numbers compare.
+  - `voxel_bench/run.sh`, `run_swing.sh`, `summary.py` score the averaged policies.
+- **Held %, `heldout_v2` → voxel set (all / front / behind on the voxel set):**
+
+  | servo | controller | heldout_v2 | voxel set | voxel front / behind |
+  |---|---|---|---|---|
+  | ideal | DLS (gain 0.5 or 0.3) | 83.0 | 73.2 | 89.1 / 28.8 |
+  | ideal | v21 @ 160M (joint) | 75.2 | 69.0 | 85.9 / 22.0 |
+  | ideal | v24 @ 160M (joint + behind) | 73.4 | 69.4 | 84.2 / 28.0 |
+  | ideal | v22 @ 160M (voxel) | 56.6 | 54.6 | 58.2 / 44.7 |
+  | ideal | v22_const (voxel, 420M) | 76.2 | 75.4 | 79.1 / 65.2 |
+  | ideal | v22_sw (voxel, switch added late) | 80.8 | **81.8** | 83.7 / **76.5** |
+  | ideal | v26_long (joint + behind, switch) | 83.6 | 80.4 | 87.0 / 62.1 |
+  | ideal | v25_long (voxel, switch from scratch) | 42.2 | 39.8 | 43.5 / 29.5 |
+  | fitted | DLS gain 0.3 | 83.0 | 74.0 | 89.4 / 31.1 |
+  | fitted | v28 (joint + behind) | 75.2 | 68.0 | 78.3 / 39.4 |
+  | fitted | v27 (voxel) | 48.8 | 46.4 | 58.4 / 12.9 |
+  | fitted | v31 @ 432M (joint + behind) | 82.4 | 73.6 | 86.1 / 38.6 |
+  | fitted | v32 @ 432M (voxel) | 53.8 | 55.2 | 61.1 / 38.6 |
+
+- **What it shows:**
+  - **DLS loses ~10 points on the voxel set** (83 → 73): it is strong in front and weak
+    behind (29%), and the voxel set has more behind. The policies lose less, so on the
+    voxel set **the best policies beat DLS**: v22_sw +8.6 [+4.8, +12.2], v26_long +7.2
+    [+4.2, +10.2] (on `heldout_v2` both tie it). The report's "policy vs DLS" depends on the
+    target distribution, and the voxel set is the one that matches the stated goal.
+  - **The best "everywhere" policy is voxel-trained:** v22_sw, the only one above 75% behind
+    the base. Voxel sampling *can* work; it learns more slowly at equal steps (v22 @ 160M
+    −14.4 vs v21 on the voxel set; v22_const at 420M +6.0 [+2.0, +10.2] vs v24 at 160M).
+  - **Voxel sampling with the switch option from scratch fails every time** (v25_long −40.6
+    vs v26_long, v27 −21.6 vs v28, v32 −18.4 vs v31, all on the voxel set), while the
+    switch option added to an already-trained voxel policy (v22_sw) is the best result. So
+    the failure is in learning from scratch with both, not in either alone.
+  - **Thrashing and recovery so far:** v22 (voxel, no switch) thrashed and recovered;
+    v25, v27 (voxel + switch) never did; v30 (constant rate) never did; v31 (adaptive rate)
+    recovered by 300M; v32 (voxel + switch + adaptive) hasn't by 432M.
+- **Hand swing (voxel set, last second, over reached episodes):**
+
+  | servo | controller | held % | swing median / 90th pct, mm | held but swing > 2 mm | flips/s (any / ≥ 1 tick) |
+  |---|---|---|---|---|---|
+  | ideal | DLS 0.3 | 73.2 | 0.01 / 0.31 | 0% | 0.0 / 0.0 |
+  | ideal | v21 @ 160M | 69.0 | 0.01 / 0.54 | 1% | 3.2 / 1.6 |
+  | ideal | v24 @ 160M | 69.4 | 0.01 / 1.74 | 3% | 2.2 / 1.0 |
+  | ideal | v22_const | 75.4 | 0.03 / 8.46 | 7% | 2.7 / 1.2 |
+  | ideal | v22_sw | 81.8 | 0.03 / 2.98 | 8% | 2.0 / 0.8 |
+  | ideal | v26_long | 80.4 | 0.02 / 0.16 | 0% | 1.5 / 1.1 |
+  | fitted | DLS 0.3 | 74.0 | 0.40 / 0.66 | 0% | 0.0 / 0.0 |
+  | fitted | v28 | 68.0 | 0.36 / 3.55 | 12% | 4.3 / 2.5 |
+  | fitted | v27 | 46.4 | 2.72 / 9.86 | 43% | 7.7 / 4.5 |
+  | fitted | v29 | 55.4 | 1.08 / 9.85 | 26% | 12.9 / 8.1 |
+  | fitted | v30 | 51.4 | **6.44** / 10.96 | **84%** | 15.6 / 12.1 |
+  | fitted | v31 @ 432M | 73.6 | 0.17 / 1.95 | 8% | 6.5 / 2.6 |
+  | fitted | v32 @ 432M | 55.2 | 3.27 / 10.59 | 42% | 12.3 / 6.8 |
+
+  - **Held % hid v30's shake almost completely:** 84% of the episodes it "held" swung more
+    than 2 mm (median 6.4 mm). The user's favourite in the playground is, at the hand, the
+    shakiest policy measured. v29 and v27 are partway there.
+  - **Most policies are steady in a typical episode and shaky in a tail.** Medians are
+    ≤ 0.4 mm apart from v27/v29/v30/v32; the 90th percentile is where they part (v26_long
+    0.16 mm, v22_sw 3 mm, v22_const 8.5 mm). Look at the tail, not the median.
+  - **The flip counters overstate shaking.** On the ideal servo v21 flips 3.2/s and its median
+    swing is 0.01 mm; v31 flips 6.5/s (2.6 at one tick) with a median swing of 0.17 mm.
+    Dither below a tick, or flips that cancel across joints, don't move the hand. Flips and
+    swing still rank the bad cases the same way (v30, v29, v32, v27 top both).
+  - **DLS on the fitted servo swings a steady ~0.4 mm with zero flips**, the same whatever
+    its time to reach, so it's not still settling. The command creeps one way and the hand
+    moves in small jumps; most likely stick-slip against the servo's friction (not checked).
+- **Caveats:** single averaged policy per run, one seed; the in-training numbers (v31/v32)
+  are interim. The swing tail is a few dozen episodes (10% of those that reached), so 90th
+  percentiles move by a millimetre or so between checkpoints.
+- **Next:** judge v31/v32 at 640M on the voxel set as well as `heldout_v2`, and on swing (90th
+  percentile, held-but-shaky share), not only on held %.
+- **Done the same day, for runs launched from now on:** a committed voxel benchmark,
+  `benchmarks/reach_voxel_v1.npz` (seed 1, 500 problems, 137 behind the base; made with
+  `apps/make_benchmark.py`, which also remakes `reach_v1` exactly). Training logs it as
+  `eval_voxel/` (first 50 problems, 19 behind the base; ~5.5 s per eval), alongside
+  `eval/held_front_pct`, `held_behind_pct` and `hand_swing_mm`; `eval_reach.py --benchmark
+  voxel` runs it offline. The held-out `heldout_voxel.npz` (other seed) stays held out for
+  final numbers. DLS on the first 50: held 68 (ideal) / 70 (fitted, gain 0.3), 16 / 21
+  behind the base.
 
 
 ## Candidate ideas (not scheduled)

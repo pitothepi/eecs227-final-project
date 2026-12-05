@@ -5,9 +5,12 @@ Examples (from the repo root)::
     uv run python apps/eval_reach.py --controller tuned              # all 500, speeds 0.3 and 1.0
     uv run python apps/eval_reach.py --controller naive --viewer --ids 3 17 42 --speeds 1.0
     uv run python apps/eval_reach.py --controller policy --policy policies/v1.npz
+    uv run python apps/eval_reach.py --controller fitted --benchmark voxel --starts home
 
 Headless runs use several CPU cores and write ``results/reach_<controller>_<start>_s<speed>.csv``
-(start = "random": the problem's own, sometimes awkward, start pose; "home": HOME_Q). With
+(start = "random": the problem's own, sometimes awkward, start pose; "home": HOME_Q), or
+``results/reach_voxel_...`` for ``--benchmark voxel`` (targets uniform over reachable space
+instead of joint space; see ``so101ik/benchmark.py``). With
 ``--viewer`` the episodes play one by one in real time (space pauses, right arrow steps), the
 arm teleports to each problem's start pose, and each result is printed as it finishes.
 
@@ -28,7 +31,8 @@ from pathlib import Path
 
 import numpy as np  # noqa: E402
 
-from so101ik.benchmark import load_benchmark, run_episode  # noqa: E402
+from so101ik.benchmark import (BENCHMARK_PATH, VOXEL_BENCHMARK_PATH,  # noqa: E402
+                               load_benchmark, run_episode)
 from so101ik.controllers import CONTROLLER_NAMES, make_controller  # noqa: E402
 from so101ik.sim import SimArm  # noqa: E402
 
@@ -38,6 +42,12 @@ TRAIL_POINTS = 240
 #: Default number of worker processes. Each holds its own MuJoCo copy (~430 MB measured). More =
 #: faster until the cores run out; too many on a memory-limited WSL can trigger the OOM killer.
 WORKERS = min(8, os.cpu_count() or 1)
+
+#: The committed benchmarks, by how their targets were sampled.
+BENCHMARKS = {
+    "joint": BENCHMARK_PATH,
+    "voxel": VOXEL_BENCHMARK_PATH,
+}
 
 
 def parse_args() -> argparse.Namespace:
@@ -50,6 +60,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--speeds", type=float, nargs="+", default=[0.3, 1.0])
     p.add_argument("--starts", choices=["random", "home"], nargs="+", default=["random", "home"])
     p.add_argument("--ids", type=int, nargs="+", default=None, help="only these problem ids")
+    p.add_argument("--benchmark", choices=list(BENCHMARKS), default="joint",
+                   help="joint: the original set (front-heavy); voxel: uniform over reachable space")
 
     p.add_argument("--viewer", action="store_true", help="watch episodes in real time")
     p.add_argument("--workers", type=int, default=WORKERS)
@@ -63,11 +75,11 @@ def parse_args() -> argparse.Namespace:
 _worker = {}
 
 
-def _init_worker(controller_name: str, policy_path: Path | None) -> None:
+def _init_worker(controller_name: str, policy_path: Path | None, bench_path: Path) -> None:
     sim = SimArm()
     _worker["sim"] = sim
     _worker["controller"] = make_controller(controller_name, sim.kin, policy_path)
-    _worker["problems"] = load_benchmark()
+    _worker["problems"] = load_benchmark(bench_path)
 
 
 def _run_one(job: tuple[int, float, str]) -> dict:
@@ -78,19 +90,21 @@ def _run_one(job: tuple[int, float, str]) -> dict:
 
 def run_parallel(
     controller_name: str, policy_path: Path | None, ids: list[int], speed: float, start: str,
-    workers: int,
+    workers: int, bench_path: Path,
 ) -> list[dict]:
     """Run the given problems at one speed and start kind across worker processes."""
-    with Pool(workers, initializer=_init_worker, initargs=(controller_name, policy_path)) as pool:
+    initargs = (controller_name, policy_path, bench_path)
+    with Pool(workers, initializer=_init_worker, initargs=initargs) as pool:
         return pool.map(_run_one, [(i, speed, start) for i in ids], chunksize=4)
 
 
 # --- with the viewer -----------------------------------------------------------------------------
 def run_in_viewer(
-    controller_name: str, policy_path: Path | None, ids: list[int], speed: float, start: str
+    controller_name: str, policy_path: Path | None, ids: list[int], speed: float, start: str,
+    bench_path: Path,
 ) -> list[dict]:
     """Run problems one at a time in the viewer, drawing the target and the gripper trail."""
-    problems = load_benchmark()
+    problems = load_benchmark(bench_path)
     sim = SimArm(viewer=True)
     controller = make_controller(controller_name, sim.kin, policy_path)
     results = []
@@ -158,19 +172,23 @@ def print_summary(rows: list[dict]) -> None:
 
 def main() -> None:
     args = parse_args()
-    ids = args.ids if args.ids is not None else list(range(len(load_benchmark())))
+    bench_path = BENCHMARKS[args.benchmark]
+    ids = args.ids if args.ids is not None else list(range(len(load_benchmark(bench_path))))
     policy_path = args.policy if args.controller == "policy" else None
     label = f"policy-{args.policy.stem}" if policy_path else args.controller
+    prefix = "reach" if args.benchmark == "joint" else "reach_voxel"
 
     for start in args.starts:
         for speed in args.speeds:
-            print(f"\n== {label}, {start} start, speed {speed}, {len(ids)} problems")
+            print(f"\n== {label}, {args.benchmark} benchmark, {start} start, speed {speed}, "
+                  f"{len(ids)} problems")
 
             if args.viewer:
-                rows = run_in_viewer(args.controller, policy_path, ids, speed, start)
+                rows = run_in_viewer(args.controller, policy_path, ids, speed, start, bench_path)
             else:
-                rows = run_parallel(args.controller, policy_path, ids, speed, start, args.workers)
-                write_csv(rows, args.out_dir / f"reach_{label}_{start}_s{speed}.csv")
+                rows = run_parallel(args.controller, policy_path, ids, speed, start, args.workers,
+                                    bench_path)
+                write_csv(rows, args.out_dir / f"{prefix}_{label}_{start}_s{speed}.csv")
 
             print_summary(rows)
 

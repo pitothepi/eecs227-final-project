@@ -36,7 +36,7 @@ from so101ik.actuator import FITTED_ACTUATOR, IDEAL_ACTUATOR, Actuator
 from so101ik.adaptive_lr import N_EPOCHS as ADAPTIVE_N_EPOCHS
 from so101ik.adaptive_lr import AdaptiveLRPPO
 from so101ik.batched_vec_env import BatchedSubprocVecEnv
-from so101ik.benchmark import load_benchmark, run_episode
+from so101ik.benchmark import VOXEL_BENCHMARK_PATH, Problem, load_benchmark, run_episode
 from so101ik.controllers import RAW_ACTION_BOUND, PolicyController
 from so101ik.env import DEFAULT_REWARD, REWARDS, ReachEnv
 from so101ik.kinematics import HOME_Q
@@ -118,6 +118,11 @@ SAVE_EVERY = 10_000_000
 #: Benchmark problems per evaluation (the first N of the committed reach benchmark). More = less
 #: noisy eval curves, but each evaluation takes longer (~0.1 s per problem).
 EVAL_PROBLEMS = 50
+
+#: Problems from the voxel-sampled benchmark per evaluation (``eval_voxel/`` graphs; 0 = skip).
+#: The first 50 have 19 targets behind the base (the joint set's first 50: 5), so
+#: ``eval_voxel/held_behind_pct`` moves in steps of ~5 points. More = finer, slower.
+VOXEL_EVAL_PROBLEMS = 50
 
 #: Observations are clipped to +/- this many standard deviations after normalizing.
 CLIP_OBS = 10.0
@@ -483,16 +488,25 @@ class EvalLogger(BaseCallback):
     exploration noise switched on. This evaluation instead runs the *deterministic* policy
     (through the same numpy PolicyController the real arm uses) on the first few problems of
     the fixed reach benchmark, from the home pose. TensorBoard gets ``eval/reached_pct``,
-    ``eval/held_pct``, ``eval/median_final_mm`` and ``eval/flips_per_s`` (thrashing).
+    ``eval/held_pct``, ``eval/median_final_mm``, ``eval/flips_per_s`` (thrashing) and
+    ``eval/hand_swing_mm`` (how far the hand shakes in the last second, median over the episodes
+    that reached; NaN if none did).
 
     It also traces two shapes (the level square and the overhead circle, one lap each) and logs
     their pictures to TensorBoard's Images tab, plus their RMS errors as ``eval/..._rms_mm``.
+
+    The joint-sampled benchmark is front-heavy, so the same episodes also run on the first few
+    problems of the voxel-sampled one (targets uniform over reachable space), logged as the same
+    names under ``eval_voxel/``. Both groups also get ``held_front_pct`` and ``held_behind_pct``
+    (targets in front of / behind the base; only 5 of the joint set's 50 are behind, so read
+    behind-the-base progress from ``eval_voxel/``).
     """
 
     def __init__(
         self,
         every_steps: int = EVAL_EVERY,
         n_problems: int = EVAL_PROBLEMS,
+        voxel_problems: int = VOXEL_EVAL_PROBLEMS,
         workdir: Path = Path("runs"),
         start: str = "home",
         speed: float = 1.0,
@@ -503,6 +517,7 @@ class EvalLogger(BaseCallback):
         Args:
             every_steps: Evaluate whenever this many more environment steps have passed.
             n_problems: How many benchmark problems to run each time.
+            voxel_problems: How many voxel-benchmark problems to run each time (0 = none).
             workdir: Folder for the exported policy (eval_policy.npz) and a copy of it per
                 evaluation (checkpoints/<steps>.npz, e.g. 064000000.npz), so a good moment
                 mid-training can be loaded in the playground or traced later.
@@ -513,6 +528,7 @@ class EvalLogger(BaseCallback):
         super().__init__()
         self.every_steps = every_steps
         self.problems = load_benchmark()[:n_problems]
+        self.voxel_problems = load_benchmark(VOXEL_BENCHMARK_PATH)[:voxel_problems]
         self.policy_path = Path(workdir) / "eval_policy.npz"
         self.checkpoint_dir = Path(workdir) / "checkpoints"
         self.start = start
@@ -521,6 +537,7 @@ class EvalLogger(BaseCallback):
 
         self.n_evals = 0
         self.last_results: dict = {}
+        self.last_voxel_results: dict = {}
         self.last_figures: dict = {}
         self._next_eval = every_steps
         self._sim = None
@@ -578,7 +595,8 @@ class EvalLogger(BaseCallback):
         """Run the benchmark subset with the current policy and log the summary.
 
         Returns:
-            The summary: reached_pct, held_pct, median_final_mm, flips_per_s.
+            The joint-benchmark summary (see _score) plus the trace RMS errors. The voxel
+            summary is kept in ``last_voxel_results``.
         """
         if self._sim is None:
             self._sim = SimArm(actuator=self.actuator)
@@ -591,26 +609,54 @@ class EvalLogger(BaseCallback):
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy(self.policy_path, self.checkpoint_dir / f"{self.num_timesteps:09d}.npz")
 
-        rows = [run_episode(self._sim, policy, problem, self.speed, i, self.start)
-                for i, problem in enumerate(self.problems)]
-
-        results = {
-            "reached_pct": 100 * float(np.mean([row["reached"] for row in rows])),
-            "held_pct": 100 * float(np.mean([row["held"] for row in rows])),
-            "median_final_mm": float(np.median([row["final_pos_mm"] for row in rows])),
-            "flips_per_s": float(np.median([row["flips_per_s"] for row in rows])),
-        }
+        results = self._score(policy, self.problems)
         results.update(self._trace_pictures(policy))
+        voxel_results = self._score(policy, self.voxel_problems) if self.voxel_problems else {}
 
         for key, value in results.items():
             self.logger.record(f"eval/{key}", value)
+        for key, value in voxel_results.items():
+            self.logger.record(f"eval_voxel/{key}", value)
 
         self.n_evals += 1
         self.last_results = results
+        self.last_voxel_results = voxel_results
         print(f"[eval @ {self.num_timesteps:,} steps] " +
               ", ".join(f"{k} {v:.1f}" for k, v in results.items()))
+        if voxel_results:
+            print("  [voxel] " + ", ".join(f"{k} {v:.1f}" for k, v in voxel_results.items()))
 
         return results
+
+
+    def _score(self, policy: PolicyController, problems: list[Problem]) -> dict:
+        """Run problems from the home pose and summarize them.
+
+        Args:
+            policy: The exported policy.
+            problems: The benchmark problems to run.
+
+        Returns:
+            reached_pct, held_pct, median_final_mm, flips_per_s, hand_swing_mm; plus
+            held_front_pct and held_behind_pct (target x >= 0 / < 0; NaN if there are none).
+        """
+        rows = [run_episode(self._sim, policy, problem, self.speed, i, self.start)
+                for i, problem in enumerate(problems)]
+
+        # Swing is NaN for episodes that never reached; leave those out of its median.
+        swings = [row["hand_swing_mm"] for row in rows if row["reached"]]
+        behind = [row["held"] for row in rows if row["target_x"] < 0]
+        front = [row["held"] for row in rows if row["target_x"] >= 0]
+
+        return {
+            "reached_pct": 100 * float(np.mean([row["reached"] for row in rows])),
+            "held_pct": 100 * float(np.mean([row["held"] for row in rows])),
+            "held_front_pct": 100 * float(np.mean(front)) if front else float("nan"),
+            "held_behind_pct": 100 * float(np.mean(behind)) if behind else float("nan"),
+            "median_final_mm": float(np.median([row["final_pos_mm"] for row in rows])),
+            "flips_per_s": float(np.median([row["flips_per_s"] for row in rows])),
+            "hand_swing_mm": float(np.median(swings)) if swings else float("nan"),
+        }
 
 def save_run(model: PPO, venv: VecNormalize, run_dir: Path) -> None:
     """Save everything needed to resume or deploy a run: model, normalization, reward version.

@@ -48,8 +48,9 @@ import mujoco  # noqa: E402
 import numpy as np  # noqa: E402
 
 from basecol import build_checker  # noqa: E402
-from so101ik.benchmark import (EPISODE_TICKS, HOLD_TICKS, START_POSES,  # noqa: E402
-                               flips_per_second, load_benchmark, weight_preset)
+from so101ik.benchmark import (ENCODER_TICK, EPISODE_TICKS, HOLD_TICKS,  # noqa: E402
+                               START_POSES, flips_per_second, hand_swing_deg,
+                               hand_swing_mm, load_benchmark, weight_preset)
 from so101ik.controllers import (DLSController, PolicyController, apply_dq,  # noqa: E402
                                  within_tolerance)
 from so101ik.actuator import FITTED_ACTUATOR, IDEAL_ACTUATOR  # noqa: E402
@@ -384,6 +385,8 @@ def episode(job):
     ok = np.array([within_tolerance(e, target) for e in err])
     floor, self_, base = np.array(floor), np.array(self_), np.array(base)
     lead = np.array(lead)
+    last_cmds = np.array(cmds)[-(HOLD_TICKS + 1):]
+    reached = bool(ok.any())
 
     return {
         "controller": ctrl_name,
@@ -393,12 +396,17 @@ def episode(job):
         "mixed": problem.mixed,
         "target_x": float(target.pos[0]),
         "target_z": float(target.pos[2]),
-        "reached": bool(ok.any()),
+        "reached": reached,
         "held": bool(ok[-HOLD_TICKS:].all()),
         "within_frac": float(ok.mean()),
         "t_reach": float(np.argmax(ok) / 30) if ok.any() else float("nan"),
         "final_mm": float(1000 * np.linalg.norm(err[-HOLD_TICKS:, :3], axis=1).mean()),
-        "flips": flips_per_second(np.array(cmds)[-(HOLD_TICKS + 1):]),
+        "flips": flips_per_second(last_cmds),
+        # Added 2026-12-05 (CSVs before then lack these): one-tick flips, and hand swing over
+        # the last second, NaN unless the target was reached (see so101ik/benchmark.py).
+        "flips_tick": flips_per_second(last_cmds, deadband=ENCODER_TICK),
+        "swing_mm": hand_swing_mm(err[-HOLD_TICKS:]) if reached else float("nan"),
+        "swing_deg": hand_swing_deg(err[-HOLD_TICKS:], target) if reached else float("nan"),
         "floor_ticks": int((floor > 0).sum()),
         "self_ticks": int((self_ > 0).sum()),
         "base_ticks": int((base > 0).sum()),

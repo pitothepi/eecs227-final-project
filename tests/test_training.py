@@ -183,13 +183,14 @@ def test_eval_logger_evaluates_periodically(tmp_path):
     """EvalLogger runs the deterministic benchmark subset during training and keeps its results."""
     venv = make_vec_env(n_workers=1, envs_per_worker=1)
     model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=1)
-    evaluator = EvalLogger(every_steps=256, n_problems=2, workdir=tmp_path)
+    evaluator = EvalLogger(every_steps=256, n_problems=2, voxel_problems=2, workdir=tmp_path)
 
     model.learn(total_timesteps=768, callback=evaluator)
 
     assert evaluator.n_evals >= 2
-    for key in ("reached_pct", "held_pct", "median_final_mm", "flips_per_s"):
+    for key in ("reached_pct", "held_pct", "median_final_mm", "flips_per_s", "hand_swing_mm"):
         assert key in evaluator.last_results
+        assert key in evaluator.last_voxel_results
     venv.close()
 
 
@@ -197,7 +198,7 @@ def test_eval_logger_draws_trace_pictures(tmp_path):
     """Each evaluation also traces the level square and the overhead circle, as figures."""
     venv = make_vec_env(n_workers=1, envs_per_worker=1)
     model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=1)
-    evaluator = EvalLogger(every_steps=10_000, n_problems=1, workdir=tmp_path)
+    evaluator = EvalLogger(every_steps=10_000, n_problems=1, voxel_problems=0, workdir=tmp_path)
 
     model.learn(total_timesteps=256, callback=evaluator)  # evaluates once, at the end
 
@@ -336,7 +337,7 @@ def test_eval_logger_keeps_a_policy_per_evaluation(tmp_path):
     """Every evaluation leaves a deployable checkpoint, named by its step count."""
     venv = make_vec_env(n_workers=1, envs_per_worker=1)
     model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=1)
-    evaluator = EvalLogger(every_steps=256, n_problems=1, workdir=tmp_path)
+    evaluator = EvalLogger(every_steps=256, n_problems=1, voxel_problems=0, workdir=tmp_path)
 
     model.learn(total_timesteps=512, callback=evaluator)
 
@@ -365,7 +366,7 @@ def test_eval_logger_on_a_resumed_run_waits_for_the_next_multiple(tmp_path):
     venv = make_vec_env(n_workers=1, envs_per_worker=1)
     model = make_model(venv, device="cpu", n_steps=256, batch_size=64, n_epochs=1)
     model.learn(total_timesteps=1024)  # stands in for the earlier run: 4 eval points passed
-    evaluator = EvalLogger(every_steps=256, n_problems=1, workdir=tmp_path)
+    evaluator = EvalLogger(every_steps=256, n_problems=1, voxel_problems=0, workdir=tmp_path)
 
     model.learn(total_timesteps=512, callback=evaluator, reset_num_timesteps=False)
 
