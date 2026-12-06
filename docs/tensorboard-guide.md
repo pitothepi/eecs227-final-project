@@ -45,6 +45,12 @@ score for "good everywhere in reach", the project's goal.
 With 19 targets behind the base, `held_behind_pct` moves in steps of ~5 points; read its
 trend, not single points.
 
+**Runs from before 2026-12-05** didn't log these, or the 2026-12-05 additions to `eval/`. They
+were added afterwards from the saved checkpoints by `apps/backfill_eval.py` and appear as a
+separate TensorBoard run, `<run>/backfill` (e.g. `v28/backfill`), holding only the new graphs.
+Same problems, servo and settings as the live evaluation (checked: recomputed `held_pct`
+matches the logged value exactly). Runs without checkpoints (v1–v13) have none.
+
 ## `rollout/` and `env/`: training-time averages
 
 | Graph | Meaning | Notes |

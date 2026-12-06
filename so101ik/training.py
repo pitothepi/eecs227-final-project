@@ -595,7 +595,7 @@ class EvalLogger(BaseCallback):
         """Run the benchmark subset with the current policy and log the summary.
 
         Returns:
-            The joint-benchmark summary (see _score) plus the trace RMS errors. The voxel
+            The joint-benchmark summary (see eval_summary) plus the trace RMS errors. The voxel
             summary is kept in ``last_voxel_results``.
         """
         if self._sim is None:
@@ -609,9 +609,11 @@ class EvalLogger(BaseCallback):
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy(self.policy_path, self.checkpoint_dir / f"{self.num_timesteps:09d}.npz")
 
-        results = self._score(policy, self.problems)
+        results = eval_summary(self._run(policy, self.problems))
         results.update(self._trace_pictures(policy))
-        voxel_results = self._score(policy, self.voxel_problems) if self.voxel_problems else {}
+        voxel_results = {}
+        if self.voxel_problems:
+            voxel_results = eval_summary(self._run(policy, self.voxel_problems))
 
         for key, value in results.items():
             self.logger.record(f"eval/{key}", value)
@@ -629,39 +631,51 @@ class EvalLogger(BaseCallback):
         return results
 
 
-    def _score(self, policy: PolicyController, problems: list[Problem]) -> dict:
-        """Run problems from the home pose and summarize them.
-
-        Args:
-            policy: The exported policy.
-            problems: The benchmark problems to run.
-
-        Returns:
-            reached_pct, held_pct, median_final_mm, flips_per_s, hand_swing_mm; plus
-            held_front_pct and held_behind_pct (target x >= 0 / < 0), median_t_reach_s (over
-            reached episodes) and median_t_settle_s (over held ones); NaN where there are none.
-        """
-        rows = [run_episode(self._sim, policy, problem, self.speed, i, self.start)
+    def _run(self, policy: PolicyController, problems: list[Problem]) -> list[dict]:
+        """Run problems with the evaluation's start and speed; one benchmark row each."""
+        return [run_episode(self._sim, policy, problem, self.speed, i, self.start)
                 for i, problem in enumerate(problems)]
 
-        # Swing is NaN for episodes that never reached; leave those out of its median.
-        swings = [row["hand_swing_mm"] for row in rows if row["reached"]]
-        behind = [row["held"] for row in rows if row["target_x"] < 0]
-        front = [row["held"] for row in rows if row["target_x"] >= 0]
-        t_reach = [row["time_to_reach_s"] for row in rows if row["reached"]]
-        t_settle = [row["time_to_settle_s"] for row in rows if row["held"]]
 
-        return {
-            "reached_pct": 100 * float(np.mean([row["reached"] for row in rows])),
-            "held_pct": 100 * float(np.mean([row["held"] for row in rows])),
-            "held_front_pct": 100 * float(np.mean(front)) if front else float("nan"),
-            "held_behind_pct": 100 * float(np.mean(behind)) if behind else float("nan"),
-            "median_final_mm": float(np.median([row["final_pos_mm"] for row in rows])),
-            "flips_per_s": float(np.median([row["flips_per_s"] for row in rows])),
-            "hand_swing_mm": float(np.median(swings)) if swings else float("nan"),
-            "median_t_reach_s": float(np.median(t_reach)) if t_reach else float("nan"),
-            "median_t_settle_s": float(np.median(t_settle)) if t_settle else float("nan"),
-        }
+
+def eval_summary(rows: list[dict]) -> dict:
+    """Summarize benchmark rows the way the training evaluation logs them.
+
+    Also used by ``apps/backfill_eval.py`` to add these numbers to finished runs.
+
+    Args:
+        rows: Results of ``benchmark.run_episode``, one per problem.
+
+    Returns:
+        reached_pct, held_pct, median_final_mm, flips_per_s, hand_swing_mm; plus
+        held_front_pct and held_behind_pct (target x >= 0 / < 0), median_t_reach_s (over
+        reached episodes) and median_t_settle_s (over held ones); NaN where there are none.
+    """
+    # Swing and times only exist for some episodes; leave the others out of their medians.
+    swings = [row["hand_swing_mm"] for row in rows if row["reached"]]
+    t_reach = [row["time_to_reach_s"] for row in rows if row["reached"]]
+    t_settle = [row["time_to_settle_s"] for row in rows if row["held"]]
+    behind = [row["held"] for row in rows if row["target_x"] < 0]
+    front = [row["held"] for row in rows if row["target_x"] >= 0]
+
+    def median_or_nan(values: list[float]) -> float:
+        return float(np.median(values)) if values else float("nan")
+
+    def pct_or_nan(flags: list[bool]) -> float:
+        return 100 * float(np.mean(flags)) if flags else float("nan")
+
+    return {
+        "reached_pct": pct_or_nan([row["reached"] for row in rows]),
+        "held_pct": pct_or_nan([row["held"] for row in rows]),
+        "held_front_pct": pct_or_nan(front),
+        "held_behind_pct": pct_or_nan(behind),
+        "median_final_mm": median_or_nan([row["final_pos_mm"] for row in rows]),
+        "flips_per_s": median_or_nan([row["flips_per_s"] for row in rows]),
+        "hand_swing_mm": median_or_nan(swings),
+        "median_t_reach_s": median_or_nan(t_reach),
+        "median_t_settle_s": median_or_nan(t_settle),
+    }
+
 
 def save_run(model: PPO, venv: VecNormalize, run_dir: Path) -> None:
     """Save everything needed to resume or deploy a run: model, normalization, reward version.

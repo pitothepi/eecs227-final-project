@@ -2963,6 +2963,13 @@ out-of-distribution):
 
 ## Infrastructure notes
 
+- **New eval graphs added to old runs (2026-12-05).** `apps/backfill_eval.py` re-runs every
+  saved checkpoint (v14 on) through the evaluation and writes the graphs that came later
+  (`eval_voxel/`, hand swing, front/behind, times) to `runs/<run>/backfill/`, a separate
+  TensorBoard run, because TensorBoard only keeps reading the newest event file in a folder
+  and would stop updating a run still training. ~2 s per checkpoint with 5 workers; a rerun
+  skips checkpoints already done (`backfill_eval.json`), for v31/v32 as they keep going.
+
 - **The Windows desktop hung overnight and took a run with it (2026-12-04).** v30_long died at
   ~372M of 640M: an unexpected shutdown (Kernel-Power 41, no bugcheck, no dump: a hard hang
   or power loss, not a crash in Python), and the event log holds 27 earlier ones. The training
