@@ -2757,8 +2757,17 @@ out-of-distribution):
     the voxel set; that gap has shrunk with training (v31 @ 320M: −14 on both).
   - Against v30 @ 320M: +28.2 / +25.2 nominal, +53 / +52 at +33 ms. My expectation was
     "+3–5 above v30 at 640M": wrong by a factor of five or more.
-  - `flips` in `robust.py` (7.6/s, all 500 problems) and the training eval's `flips_per_s`
-    (0.4/s at 640M, 50 problems) disagree; not looked into yet.
+  - **Flips: 7.6/s in `robust.py`, 0.4/s on the training eval, and both are right.** Same
+    function, window and servo; `robust.py` prints the mean over episodes, the training eval
+    logs the median. v31's flips are bimodal (`heldout_v2`, nominal): 44% of episodes have
+    none, 40% have more than 5/s, so the median (1.4 here, 0.4 on the eval's 50 problems)
+    sits in the quiet half. About 38% of its *held* episodes (160 of 419; voxel set 146 of
+    383) dither at a median ~22 reversals/s, close to the 30/s maximum, yet their hand swing
+    is 0.1 mm, the same as the quiet ones. Most of those reversals are under one encoder tick
+    (one-tick flips: median 5.8/s in the dithering episodes, 0 overall). So the commands
+    dither and the simulated servo doesn't pass it on; DLS has 0 on every episode. A guess,
+    not tested: on the real servo the part over one tick (~6/s) is what shows up as the
+    oscillation in some poses.
   - **v31 @ 640M is the final-policy candidate** (`policies/v31.npz` is the last checkpoint;
     the avg10 file is `runs/analysis/review-2026-11-26/ckpts/v31_640_avg10.npz`).
 - **Observations (v32):**
