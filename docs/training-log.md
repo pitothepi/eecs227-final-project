@@ -2670,7 +2670,8 @@ out-of-distribution):
   v34. Ctrl-C saved the full run (`runs/v32/model.zip`, `policies/v32.npz`). The best
   stretches to keep are ~330M and ~440–490M (checkpoints in `runs/v32/checkpoints/`).
   The 580M save is v34's parent (the streak-bonus fine-tune).
-- **Results** (v32 complete, stopped at 580M; v31's 640M row still TODO). Held-out benchmark,
+- **Results** (v32 stopped at 580M; v31 finished 640M at 19:02 on 2026-12-05, its final
+  numbers are in "v31 at 640M" below the decision rules). Held-out benchmark,
   fitted servo, home start, full speed, last 10 checkpoints averaged, measured 2026-12-05
   (`runs/analysis/review-2026-11-26/v32_eval/`, `run.sh` and `summary.py`). Held % overall /
   in front / behind the base; hand swing = median over reached episodes, mm; "shaky" = held
@@ -2733,8 +2734,33 @@ out-of-distribution):
     v31 @ 432M on the voxel set (40.9 vs 38.6, 132 problems) and trails on `heldout_v2`
     (51.2 vs 60.7), at the cost of half its front holds. The expectation "a tie overall, v32
     better behind" was wrong on both counts.
-  - *Longer training:* for v31, TODO at 640M. For v32 it was harmful: 580M vs 320M is −35 /
-    −40.
+  - *Longer training:* for v31, 640M vs 320M is +7.2 / +3.6 nominal and +7.8 / +11.6 at
+    +33 ms (`heldout_v2` / voxel set), all with CIs clear of zero. **The extra time was worth
+    it** (≥ +4 on `heldout_v2` and at +33 ms on both; +3.6 on the voxel set at nominal is a
+    tie by the 4-point rule). Most of it came by 432M: 640M vs 432M is +1.4 / +3.0 nominal.
+    For v32 it was harmful: 580M vs 320M is −35 / −40.
+- **v31 at 640M** (last 10 checkpoints, 622–640M; `runs/analysis/review-2026-11-26/v31_eval/`,
+  same sets and columns as the tables above):
+
+  | Set, condition | Held (front / behind) | DLS | v31 − DLS [95% CI] | Swing p50 / p90 | Shaky | Settle (DLS) |
+  |---|---|---|---|---|---|---|
+  | `heldout_v2`, nominal | 83.8 (88.7 / 59.5) | 83.0 | +0.8 [−1.8, +3.4] | 0.12 / 1.70 | 8% | 1.23 (1.93) |
+  | `heldout_v2`, +33 ms | 76.8 (80.8 / 57.1) | 82.8 | −6.0 [−9.6, −2.8] | 0.38 / 5.08 | 14% | 1.80 (2.70) |
+  | voxel, nominal | 76.6 (88.3 / 43.9) | 74.0 | +2.6 [+0.4, +4.8] | 0.15 / 1.72 | 9% | 1.23 (2.10) |
+  | voxel, +33 ms | 71.6 (82.9 / 40.2) | 74.0 | −2.4 [−5.2, +0.6] | 0.38 / 4.36 | 16% | 1.83 (2.60) |
+
+  - **v31 ties DLS at the arm's measured delay on both sets**, and settles ~40% faster
+    (1.23 s vs 1.93–2.10 s on problems both held). It holds fewer in front of the base than
+    DLS (88.3–88.7 vs 89.4–91.1) and many more behind it (59.5 vs 42.9, 43.9 vs 31.1).
+    DLS still ends closer: median final error 1.3 mm vs 0.3 mm at 432M (on problems both held).
+  - At one tick past the training range (+33 ms) it trails DLS by 6 on `heldout_v2` and ties on
+    the voxel set; that gap has shrunk with training (v31 @ 320M: −14 on both).
+  - Against v30 @ 320M: +28.2 / +25.2 nominal, +53 / +52 at +33 ms. My expectation was
+    "+3–5 above v30 at 640M": wrong by a factor of five or more.
+  - `flips` in `robust.py` (7.6/s, all 500 problems) and the training eval's `flips_per_s`
+    (0.4/s at 640M, 50 problems) disagree; not looked into yet.
+  - **v31 @ 640M is the final-policy candidate** (`policies/v31.npz` is the last checkpoint;
+    the avg10 file is `runs/analysis/review-2026-11-26/ckpts/v31_640_avg10.npz`).
 - **Observations (v32):**
   - **Even v32's best stretch was half-shaking.** At 320M its median swing (0.5–0.7 mm) looked
     still, but its 90th percentile was 8 mm, 22–29% of its held episodes swung > 2 mm and
@@ -2757,8 +2783,7 @@ out-of-distribution):
 - **Problems:** none in the runs. The planned 320M measurement for v32 only happened after it
   was stopped; the interim 432M average (above) caught it mid-slide and read worse than its
   best.
-- **Next steps:** v31 runs to 640M (then fill in its row and the longer-training rule).
-  v34 tests whether the streak bonus stops the drift from v32's 580M state, the hardest
+- **Next steps:** v31 @ 640M on the real arm as the final policy. v34 tests whether the streak bonus stops the drift from v32's 580M state, the hardest
   starting point; its decision rules are in its entry.
 
 
