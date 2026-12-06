@@ -129,6 +129,17 @@ VOXEL_EVAL_PROBLEMS = 50
 #: Observations are clipped to +/- this many standard deviations after normalizing.
 CLIP_OBS = 10.0
 
+#: The deployed policy (policies/<name>.npz) is the average of the run's last this-many
+#: evaluation checkpoints (2M steps apart, so the last ~20M steps). Measured on v31 @ 640M: the
+#: average held 0.4-3.6 points more than each single checkpoint in 15 of 16 paired comparisons,
+#: with less hand swing under extra delay, and it guards against ending on a bad checkpoint
+#: (v17's final one cost 7 points). Larger = smoother, but reaches further back into training.
+AVERAGE_LAST = 10
+
+#: The arrays of an exported policy that get averaged: the actor's layers and the observation
+#: statistics. Everything else (layout, action mode, ...) is the same in every checkpoint.
+AVERAGED_KEYS = ("W", "b", "obs_mean", "obs_var")
+
 
 def make_vec_env(
     n_workers: int = N_WORKERS,
@@ -889,3 +900,69 @@ def export_policy(model: PPO, venv: VecNormalize, path: Path) -> None:
         error_idx=error_indices(venv.get_attr("obs_layout")[0]),
         **arrays,
     )
+
+
+def average_checkpoints(paths: list[Path], out: Path) -> None:
+    """Average several exported policies (same network shape) into one policy file.
+
+    Each weight matrix, bias and observation statistic is the element-wise mean over the files;
+    the rest (layout, action mode, ...) comes from the last file. Averaging weights only works
+    for checkpoints of one run close together in training, where the networks are still nearly
+    the same function (here: the last ~20M steps of a run).
+
+    Args:
+        paths: Exported policy files (.npz, as export_policy writes), oldest first.
+        out: Output .npz path.
+
+    Raises:
+        ValueError: If paths is empty.
+    """
+    if not paths:
+        raise ValueError("no checkpoints to average")
+
+    data = [np.load(path) for path in paths]
+    merged = {key: data[-1][key] for key in data[-1].files}
+
+    for key in merged:
+        if key.startswith(AVERAGED_KEYS):
+            # Keep the stored dtype (float32 weights stay float32).
+            merged[key] = np.mean([d[key] for d in data], axis=0).astype(merged[key].dtype)
+
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    np.savez(out, **merged)
+
+
+def export_deployed_policy(model: PPO, venv: VecNormalize, run_dir: Path, name: str,
+                           policy_dir: Path = Path("policies")) -> str:
+    """Write the policies a finished run deploys: the averaged one, and the raw final one.
+
+    ``<policy_dir>/<name>.npz`` is the average of the run's last AVERAGE_LAST checkpoints
+    (``<run_dir>/checkpoints/``), the file the arm, the playground and the benchmarks use.
+    ``<policy_dir>/<name>_final.npz`` is the model as training left it. A run with fewer than
+    AVERAGE_LAST checkpoints (a short or test run) deploys the final model as is.
+
+    Args:
+        model: The trained PPO model.
+        venv: Its VecNormalize wrapper.
+        run_dir: The run folder (holds checkpoints/).
+        name: Run name.
+        policy_dir: Where policy files go.
+
+    Returns:
+        What <name>.npz holds, e.g. "average of 10 checkpoints, 622,000,128-640,000,000".
+    """
+    final = policy_dir / f"{name}_final.npz"
+    export_policy(model, venv, final)
+
+    # Checkpoint names are step counts, zero-padded; sort by number to be safe past 1e9.
+    checkpoints = sorted((Path(run_dir) / "checkpoints").glob("*.npz"), key=lambda p: int(p.stem))
+    last = checkpoints[-AVERAGE_LAST:]
+
+    if len(last) < AVERAGE_LAST:
+        shutil.copyfile(final, policy_dir / f"{name}.npz")
+        return f"the final model (only {len(last)} checkpoints)"
+
+    average_checkpoints(last, policy_dir / f"{name}.npz")
+
+    return f"average of {len(last)} checkpoints, {int(last[0].stem):,}-{int(last[-1].stem):,}"

@@ -1,0 +1,16 @@
+500/4000
+1000/4000
+1500/4000
+2000/4000
+2500/4000
+3000/4000
+3500/4000
+4000/4000
+fitted nominal      file:v31_s622 n=500 reached  76.8 held  74.6  behind held 47/113  flips  7.21  floor eps 6  self eps 21  base eps 0
+fitted nominal      file:v31_s628 n=500 reached  77.4 held  76.2  behind held 51/113  flips  7.72  floor eps 4  self eps 24  base eps 0
+fitted nominal      file:v31_s634 n=500 reached  77.2 held  75.8  behind held 50/113  flips  7.56  floor eps 4  self eps 29  base eps 0
+fitted nominal      file:v31_s640 n=500 reached  77.2 held  75.6  behind held 50/113  flips  7.84  floor eps 5  self eps 23  base eps 0
+fitted cmd1         file:v31_s622 n=500 reached  77.2 held  69.6  behind held 43/113  flips  7.60  floor eps 6  self eps 27  base eps 0
+fitted cmd1         file:v31_s628 n=500 reached  76.8 held  71.2  behind held 46/113  flips  7.26  floor eps 5  self eps 25  base eps 0
+fitted cmd1         file:v31_s634 n=500 reached  77.2 held  72.2  behind held 44/113  flips  7.63  floor eps 4  self eps 26  base eps 0
+fitted cmd1         file:v31_s640 n=500 reached  77.0 held  68.0  behind held 42/113  flips  7.53  floor eps 6  self eps 28  base eps 0

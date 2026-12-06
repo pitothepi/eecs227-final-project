@@ -11,8 +11,9 @@ Continue an earlier run (here: v1's network, with its original reward, 40M more 
 
 Writes ``runs/<name>/model.zip`` (full SB3 model), ``runs/<name>/vecnorm.pkl`` (observation
 normalization), ``runs/<name>/config.json`` (reward version), TensorBoard logs in
-``runs/<name>/``, and the deployable numpy policy ``policies/<name>.npz``. Ctrl-C stops early
-and still saves everything.
+``runs/<name>/``, and the deployable numpy policy ``policies/<name>.npz``: the average of the last
+10 evaluation checkpoints (``training.AVERAGE_LAST``), with the final model as is in
+``policies/<name>_final.npz``. Ctrl-C stops early and still saves everything.
 
 Read next: ``so101ik/training.py`` (what the model and environments are).
 """
@@ -46,7 +47,7 @@ from so101ik.training import (  # noqa: E402
     RunSaver,
     SuccessLogger,
     eval_actuator,
-    export_policy,
+    export_deployed_policy,
     make_model,
     make_vec_env,
     resume_run,
@@ -238,10 +239,11 @@ def main() -> None:
         print("\nstopped early; saving what we have")
     finally:
         save_run(model, venv, run_dir)
-        export_policy(model, venv, Path("policies") / f"{args.name}.npz")
+        deployed = export_deployed_policy(model, venv, run_dir, args.name)
         venv.close()
 
-    print(f"saved {run_dir}/ and policies/{args.name}.npz")
+    print(f"saved {run_dir}/, policies/{args.name}.npz ({deployed}) "
+          f"and policies/{args.name}_final.npz (the final model)")
 
 
 if __name__ == "__main__":

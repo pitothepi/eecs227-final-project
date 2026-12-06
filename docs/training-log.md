@@ -3195,6 +3195,19 @@ out-of-distribution):
 
 ## Infrastructure notes
 
+- **`policies/<name>.npz` is now the average of the run's last 10 checkpoints (2026-12-05).**
+  Checked on v31 first (`runs/analysis/review-2026-11-26/avg_check/`): its avg10 at 640M vs
+  the single checkpoints at 622, 628, 634 and 640M, paired on both held-out sets, nominal and
+  +33 ms. The average held more in 15 of 16 comparisons (+0.4 to +3.6; vs the final one
+  +1.0 / +1.2 / +2.4 / +3.6), never less by over 0.6, and its hand swing p90 at +33 ms was
+  below every single one (5.1 vs 5.9-7.0 mm on `heldout_v2`). Each gap alone is mostly inside
+  its CI; together they are a small, consistent gain, plus insurance against a bad last
+  checkpoint (v17's cost 7 points). `apps/train.py` now writes `policies/<name>.npz` with
+  `training.export_deployed_policy` (average of the last `AVERAGE_LAST` = 10 checkpoints;
+  the final model as is when there are fewer) and the raw final model to
+  `policies/<name>_final.npz`. Regenerated for v31 (624.0-640.0M) and v34 (724.0-741.8M);
+  older policy files are unchanged (still their final models).
+
 - **New eval graphs added to old runs (2026-12-05).** `apps/backfill_eval.py` re-runs every
   saved checkpoint (v14 on) through the evaluation and writes the graphs that came later
   (`eval_voxel/`, hand swing, front/behind, times) to `runs/<run>/backfill/`, a separate

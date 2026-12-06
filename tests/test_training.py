@@ -14,7 +14,8 @@ from so101ik.switch_time_limit import TargetSwitchAsTimeLimit
 from so101ik.actuator import FITTED_ACTUATOR, IDEAL_ACTUATOR
 from so101ik.training import (EvalLogger, GradStepLogger, LinearDecay, RunSaver, make_model,
                                eval_summary, make_vec_env, resume_run, save_run, set_lr_decay,
-                               eval_actuator)
+                               eval_actuator, average_checkpoints, export_deployed_policy,
+                               export_policy)
 from so101ik.zero_bias import ZeroBiasPolicy, ZeroErrorSync
 
 
@@ -431,3 +432,66 @@ def test_saved_run_remembers_sampling_glides_and_reachable(tmp_path, monkeypatch
     assert resumed_venv.get_attr("reachable")[0] is True
     venv.close()
     resumed_venv.close()
+
+
+def fake_checkpoints(tmp_path, model, venv, n: int) -> list:
+    """n checkpoint files of one policy whose W0 is shifted by its index (0, 1, ...), oldest first."""
+    base = tmp_path / "base.npz"
+    export_policy(model, venv, base)
+    data = dict(np.load(base))
+    paths = []
+
+    for i in range(n):
+        path = tmp_path / "run" / "checkpoints" / f"{(i + 1) * 2_000_000:09d}.npz"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        np.savez(path, **(data | {"W0": data["W0"] + i}))
+        paths.append(path)
+
+    return paths
+
+
+def test_average_checkpoints_averages_weights_and_keeps_the_rest(tmp_path):
+    """Weights and observation statistics are averaged; settings like the layout are kept."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1)
+    model = make_model(venv, device="cpu", n_steps=64, batch_size=64, n_epochs=1)
+    paths = fake_checkpoints(tmp_path, model, venv, 3)
+
+    average_checkpoints(paths, tmp_path / "avg.npz")
+    avg, first = np.load(tmp_path / "avg.npz"), np.load(paths[0])
+
+    np.testing.assert_allclose(avg["W0"], first["W0"] + 1.0, rtol=1e-6)   # mean of +0, +1, +2
+    np.testing.assert_allclose(avg["W1"], first["W1"], rtol=1e-6)   # the same in all three
+    assert avg["W0"].dtype == first["W0"].dtype
+    assert str(avg["obs_layout"]) == str(first["obs_layout"])
+    venv.close()
+
+
+def test_deployed_policy_is_the_average_of_the_last_checkpoints(tmp_path):
+    """<name>.npz averages the last AVERAGE_LAST checkpoints; <name>_final.npz is the model itself."""
+    from so101ik.training import AVERAGE_LAST
+
+    venv = make_vec_env(n_workers=1, envs_per_worker=1)
+    model = make_model(venv, device="cpu", n_steps=64, batch_size=64, n_epochs=1)
+    fake_checkpoints(tmp_path, model, venv, AVERAGE_LAST + 2)   # shifts 0 .. AVERAGE_LAST + 1
+
+    note = export_deployed_policy(model, venv, tmp_path / "run", "v", policy_dir=tmp_path / "out")
+    deployed = np.load(tmp_path / "out" / "v.npz")
+    final = np.load(tmp_path / "out" / "v_final.npz")
+
+    # The last AVERAGE_LAST shifts are 2 .. AVERAGE_LAST + 1; their mean is (AVERAGE_LAST + 3) / 2.
+    np.testing.assert_allclose(deployed["W0"], final["W0"] + (AVERAGE_LAST + 3) / 2, rtol=1e-5)
+    assert note.startswith(f"average of {AVERAGE_LAST} checkpoints")
+    venv.close()
+
+
+def test_a_run_with_few_checkpoints_deploys_its_final_model(tmp_path):
+    """With fewer than AVERAGE_LAST checkpoints (a short run) <name>.npz is the final model."""
+    venv = make_vec_env(n_workers=1, envs_per_worker=1)
+    model = make_model(venv, device="cpu", n_steps=64, batch_size=64, n_epochs=1)
+    fake_checkpoints(tmp_path, model, venv, 2)
+
+    export_deployed_policy(model, venv, tmp_path / "run", "v", policy_dir=tmp_path / "out")
+
+    np.testing.assert_array_equal(np.load(tmp_path / "out" / "v.npz")["W0"],
+                                  np.load(tmp_path / "out" / "v_final.npz")["W0"])
+    venv.close()
