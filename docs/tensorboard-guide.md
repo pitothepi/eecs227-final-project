@@ -190,8 +190,9 @@ matches the logged value exactly). Runs without checkpoints (v1–v13) have none
   clip fraction and explained variance stay flat, so it isn't an optimisation blow-up.
   `eval/flips_per_s` sat at 15–18 throughout and gave no warning: the joints dithered all
   along, below what moves the hand, until they didn't. Watch hand swing and held % for the
-  turn, and keep the checkpoints from before it. It didn't stay a trade: from ~480M the
-  behind-the-base gains reversed too, `ep_rew_mean` started slipping and `env/action_change`
-  rising, i.e. the growing-thrashing pattern above, arriving late.
+  turn, and keep the checkpoints from before it. From ~480M the behind-the-base gains
+  reversed too while `ep_rew_mean` went flat (not down) and `env/action_change` crept up: the
+  reward barely tells holding from hovering, so a flat reward curve doesn't mean the policy
+  is stable.
 - **Early learning** looks like: `ep_rew` up fast, `explained_variance` past 0.5 within ~1M
   steps, `std` barely moving.

@@ -2653,12 +2653,14 @@ out-of-distribution):
     schemes there as well as at 640M.
   - **Later the same day (backfill to 568M): the "trade" reading only fits 330–480M.** Held %
     behind the base peaked at 32–42% around 430–490M, then fell back to 21–26% by 510–560M
-    with front holding still falling (26–39%) and swing at 7.5–9 mm. The reward peaked too
-    (−440 over 450–480M, then −456, −458, −465 per 30M) and `env/action_change` has risen
-    since ~420M (0.33 → 0.37); training success is flat (~0.38). So after ~480M it is a
-    general decline that feeds itself, like the growing thrashing of v18/v19, not a trade the
-    objective approves of; "more training won't undo it" holds, for a different reason. Best
-    stretches to keep: ~330M (overall, front) and ~440–490M (behind the base).
+    with front holding still falling (26–39%) and swing at 7.5–9 mm. `env/action_change` has
+    risen since ~420M (0.33 → 0.37); training success is flat (~0.38). The reward stopped
+    climbing at ~460M and has been flat since (40M means −447, −457, −466: a ~4% dip, against
+    ±100 scatter between points; it reads as a plateau, and I first overstated it as a slide).
+    So after ~480M eval holding collapses everywhere while the reward hardly moves: the reward
+    is close to indifferent between holding and hovering (the streak-bonus measurement in
+    Candidate ideas finds the same), so nothing in it stops the drift. Best stretches to keep:
+    ~330M (overall, front) and ~440–490M (behind the base).
 - **Results:** TODO (640M).
 
 
