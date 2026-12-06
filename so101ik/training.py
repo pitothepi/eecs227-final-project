@@ -21,6 +21,7 @@ Read next: ``apps/train.py``.
 """
 
 import json
+import pickle
 import shutil
 import warnings
 from functools import partial
@@ -38,7 +39,8 @@ from so101ik.adaptive_lr import AdaptiveLRPPO
 from so101ik.batched_vec_env import BatchedSubprocVecEnv
 from so101ik.benchmark import VOXEL_BENCHMARK_PATH, Problem, load_benchmark, run_episode
 from so101ik.controllers import RAW_ACTION_BOUND, PolicyController
-from so101ik.env import DEFAULT_REWARD, REWARDS, ReachEnv
+from so101ik.critic_only import CriticOnlyPolicy, actor_indices, widen_to_critic_only
+from so101ik.env import DEFAULT_REWARD, REWARDS, ReachEnv, critic_only_features
 from so101ik.kinematics import HOME_Q
 from so101ik.loop import run_trace
 from so101ik.obs import error_indices
@@ -222,7 +224,9 @@ def make_model(
         sde: Use gSDE exploration (see SDE_POLICY_KWARGS) instead of independent per-tick
             noise.
         zero_bias: Use ``ZeroBiasPolicy`` (action mean exactly 0 at zero pose error; see
-            zero_bias.py). Train it with the ``ZeroErrorSync`` callback.
+            zero_bias.py). Train it with the ``ZeroErrorSync`` callback. When the env has
+            critic-only entries (a streak reward), the policy is a ``CriticOnlyPolicy``
+            instead, which keeps them from the actor (see critic_only.py).
         adaptive_lr: Use ``AdaptiveLRPPO``: the learning rate adapts to each minibatch's KL
             (starting at 3e-4), every one of its ADAPTIVE_N_EPOCHS passes runs, and there is
             no KL early stop (see adaptive_lr.py).
@@ -230,6 +234,10 @@ def make_model(
 
     Returns:
         An untrained PPO model (an AdaptiveLRPPO with ``adaptive_lr``).
+
+    Raises:
+        ValueError: If asked for a zero-bias policy on an env with critic-only entries (the
+            two aren't combined).
     """
     learner = PPO
     adaptive_defaults = {}
@@ -253,6 +261,14 @@ def make_model(
         policy = ZeroBiasPolicy
         layout = venv.get_attr("obs_layout")[0]
         policy_kwargs["error_idx"] = error_indices(layout).tolist()
+
+    # Observation entries only the critic may see (the streak, with a streak reward).
+    critic_only = venv.get_attr("critic_only")[0]
+    if critic_only:
+        if zero_bias:
+            raise ValueError("a zero-bias policy can't be combined with critic-only entries")
+        policy = CriticOnlyPolicy
+        policy_kwargs["critic_only"] = critic_only
 
     return learner(
         policy,
@@ -732,7 +748,9 @@ def resume_run(
     """Load a saved run so training can continue from where it stopped.
 
     The number of environments may differ from the original run; the network, optimizer
-    state, step counter and normalization statistics carry over.
+    state, step counter and normalization statistics carry over. If the new reward adds
+    critic-only entries the saved run didn't have (a streak reward on a run without one), the
+    run is widened instead (see widen_saved_run).
 
     Args:
         run_dir: Folder written by save_run.
@@ -760,9 +778,14 @@ def resume_run(
     if actuator is None:
         actuator = config.get("actuator", "ideal")
 
+    # Does the new reward need critic-only entries the saved run's observation lacks?
+    layout = config.get("obs_layout", "base")
+    widening = (bool(critic_only_features(layout, REWARDS[reward]))
+                and not critic_only_features(layout, REWARDS[config["reward"]]))
+
     venv = make_vec_env(n_workers, envs_per_worker, seed=seed, reward=reward,
-                        vecnorm_path=run_dir / "vecnorm.pkl",
-                        obs_layout=config.get("obs_layout", "base"),
+                        vecnorm_path=None if widening else run_dir / "vecnorm.pkl",
+                        obs_layout=layout,
                         action_mode=config.get("action_mode", "relative"),
                         squash=config.get("squash", False),
                         near=config.get("near", False),
@@ -777,10 +800,49 @@ def resume_run(
                         clean_error=config.get("clean_error", False))
     # Load with the class it was trained with: PPO.load would quietly drop the adaptive rate.
     learner = AdaptiveLRPPO if config.get("adaptive_lr", False) else PPO
+    if widening:
+        return widen_saved_run(run_dir, learner, venv, device, tensorboard_log), venv
+
     model = learner.load(run_dir / "model.zip", env=venv, device=device,
                          tensorboard_log=tensorboard_log)
 
     return model, venv
+
+
+def widen_saved_run(run_dir: Path, learner: type[PPO], venv: VecNormalize, device: str,
+                    tensorboard_log: str | None) -> PPO:
+    """Continue a saved run on an env whose observation adds critic-only entries.
+
+    The saved model can't be loaded onto the wider observation directly, so a fresh model with
+    the same settings is built on the new env and the saved one is copied in (see
+    critic_only.widen_to_critic_only): the actor unchanged, the critic with a new zero-weight
+    input, the step count and adaptive rate carried over.
+
+    Args:
+        run_dir: Folder written by save_run.
+        learner: The saved run's class (PPO or AdaptiveLRPPO).
+        venv: The new, wider environment (a fresh VecNormalize; its statistics get filled in).
+        device: "cuda", "cpu" or "auto".
+        tensorboard_log: Folder for TensorBoard logs, or None.
+
+    Returns:
+        The new model, ready for ``model.learn(..., reset_num_timesteps=False)``.
+    """
+    old = learner.load(run_dir / "model.zip", device=device)  # on its own, narrower observation
+    with open(run_dir / "vecnorm.pkl", "rb") as f:
+        old_venv = pickle.load(f)  # only its statistics are used
+
+    same_settings = {
+        "n_steps": old.n_steps,
+        "batch_size": old.batch_size,
+        "n_epochs": old.n_epochs,
+        "ent_coef": old.ent_coef,
+    }
+    new = make_model(venv, tensorboard_log=tensorboard_log, device=device, sde=old.use_sde,
+                     adaptive_lr=isinstance(old, AdaptiveLRPPO), **same_settings)
+    widen_to_critic_only(old, old_venv, new, venv)
+
+    return new
 
 
 def export_policy(model: PPO, venv: VecNormalize, path: Path) -> None:
@@ -790,7 +852,8 @@ def export_policy(model: PPO, venv: VecNormalize, path: Path) -> None:
     deployment we use the mean, not a random sample). Also saved: the observation layout, the
     action mode, whether the env squashed actions (tanh of the raw action) or clipped them, and
     whether it's a zero-bias policy (then the runtime subtracts the actor's output at zero
-    error; ``error_idx`` says which inputs are the error).
+    error; ``error_idx`` says which inputs are the error). Critic-only entries (the streak)
+    are left out of the saved statistics, so the file matches ``obs.policy_obs`` exactly.
 
     Args:
         model: The trained PPO model.
@@ -805,12 +868,16 @@ def export_policy(model: PPO, venv: VecNormalize, path: Path) -> None:
         arrays[f"W{i}"] = layer.weight.detach().cpu().numpy()
         arrays[f"b{i}"] = layer.bias.detach().cpu().numpy()
 
+    # The actor's inputs: all but any critic-only entries.
+    critic_only = getattr(model.policy, "critic_only", {})
+    keep = actor_indices(len(venv.obs_rms.mean), critic_only)
+
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     np.savez(
         path,
-        obs_mean=venv.obs_rms.mean,
-        obs_var=venv.obs_rms.var,
+        obs_mean=venv.obs_rms.mean[keep],
+        obs_var=venv.obs_rms.var[keep],
         epsilon=np.array(venv.epsilon),
         clip_obs=np.array(venv.clip_obs),
         n_layers=np.array(len(layers)),

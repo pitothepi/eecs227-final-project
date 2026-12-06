@@ -16,6 +16,13 @@ it, depending on ``action_mode``) and added to the commanded joints, exactly lik
 controller. With ``squash=True`` the policy's raw output is first squashed: a = tanh(raw).
 The reward says how well it did on that tick (see ``reward``).
 
+**Critic-only observation.** A reward version with a streak bonus pays more the longer the hand
+has stayed inside tolerance. The value estimate (PPO's critic) needs that count to predict the
+reward, but the policy doesn't need it to act (staying still is right whatever the count). So
+the env appends it after the policy's observation, and ``critic_only.py`` keeps it from the
+actor: the exported policy, and the real arm, see exactly ``obs.policy_obs`` as before. Which
+entries are critic-only, and what they are, is ``critic_only_features``.
+
 Read next: ``apps/train.py``.
 """
 
@@ -85,6 +92,15 @@ class RewardWeights:
         gate_action_rate: If True, scale the action-rate penalty by 1 - tanh(distance /
             mid_pos_scale): full strength at the target, fading to ~0 beyond ~15-20 cm. Fast,
             steady reaching from far away stays free; flip-flopping near the target is expensive.
+        streak_bonus: Bonus per tick for *staying* inside tolerance: streak_bonus * min(k,
+            streak_ticks) / streak_ticks, where k counts the consecutive ticks inside (this one
+            included) and restarts at 0 on leaving or on a target switch. Pays for what "held"
+            measures (continuity), which success_bonus doesn't: a hand that hovers in and out
+            of the ball earns the flat bonus on most ticks but never builds a streak. Higher =
+            holding still matters more against reaching. Needs the critic to see k (see the
+            module docstring).
+        streak_ticks: Ticks for the streak bonus to ramp up to full (30 = 1 s, the length
+            "held" checks). Longer = a longer hold before it pays in full.
     """
 
     pos_scale: float = 0.05
@@ -98,6 +114,8 @@ class RewardWeights:
     mid_pos_scale: float = 0.08
     mid_angle_scale: float = 0.25
     gate_action_rate: bool = False
+    streak_bonus: float = 0.0
+    streak_ticks: int = 30
 
 
 #: Named reward versions. "v1" is exactly what policy v1 trained on (linear costs + 5 mm bonus);
@@ -119,10 +137,37 @@ REWARDS = {
     # 0.15-0.33; runs/analysis/review-2026-11-26/ab_v29v30/break_even.py); 0.5 is ~2x that.
     "v3_hold_calm": RewardWeights(mid_weight=1.0, action_rate_cost=0.5, gate_action_rate=True,
                                   success_bonus=0.5),
+    # v3_hold plus a streak bonus ramping to 2 per tick over 1 s of staying inside tolerance.
+    # Scale from v32's checkpoints: hovering out-earned holding by ~20 per episode; break-even
+    # ~1.7 [-0.6, 4.6] (runs/analysis/review-2026-11-26/streak_scale/).
+    "v3_hold_streak": RewardWeights(mid_weight=1.0, action_rate_cost=0.1, gate_action_rate=True,
+                                    success_bonus=0.5, streak_bonus=2.0, streak_ticks=30),
 }
 
 #: Reward version used unless another is asked for.
 DEFAULT_REWARD = "v2"
+
+
+def critic_only_features(obs_layout: str, weights: RewardWeights) -> dict[str, int]:
+    """Which entries of the env's observation only the critic sees, by name.
+
+    They come after the policy's own observation (``obs.policy_obs``, obs_dim(obs_layout)
+    entries), so the actor's input is everything except these. ``critic_only.py`` builds the
+    actor from this, and the exported policy leaves them out.
+
+    Args:
+        obs_layout: Observation layout (see obs.OBS_LAYOUTS).
+        weights: The reward version.
+
+    Returns:
+        Name -> index in the observation. ``{"streak": obs_dim(obs_layout)}`` when the reward
+        pays a streak bonus (the entry is min(k, streak_ticks) / streak_ticks, 0..1); empty
+        otherwise.
+    """
+    if weights.streak_bonus == 0.0:
+        return {}
+
+    return {"streak": obs_dim(obs_layout)}
 
 
 def reward(
@@ -132,6 +177,7 @@ def reward(
     prev_action: np.ndarray,
     weights: RewardWeights,
     raw_action: np.ndarray | None = None,
+    streak: int = 0,
 ) -> float:
     """Per-tick reward: closeness (coarse + fine), minus effort and thrashing, plus any bonus.
 
@@ -147,6 +193,8 @@ def reward(
         weights: Which reward version to use (see REWARDS).
         raw_action: The pre-tanh action, shape (5,), when the env squashes; the effort cost
             applies to it instead of ``action``. None = no squashing.
+        streak: Consecutive ticks inside tolerance, this one included (0 if outside now).
+            Only matters with weights.streak_bonus.
 
     Returns:
         The reward for this tick.
@@ -175,6 +223,7 @@ def reward(
         thrash *= 1.0 - np.tanh(distance / weights.mid_pos_scale)  # only near the target
 
     bonus = weights.success_bonus if within_tolerance(err, target) else 0.0
+    bonus += weights.streak_bonus * min(streak, weights.streak_ticks) / weights.streak_ticks
 
     return float(-coarse + weights.fine_weight * fine + weights.mid_weight * mid - effort - thrash
                  + bonus)
@@ -268,8 +317,12 @@ class ReachEnv(gym.Env):
         self.obs_noise = obs_noise
         bound = raw_bound if squash else 1.0
         self.action_space = gym.spaces.Box(-bound, bound, shape=(5,), dtype=np.float32)
-        self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(obs_dim(obs_layout),),
-                                                dtype=np.float32)
+        # Consecutive ticks inside tolerance (for the streak bonus), and the observation
+        # entries only the critic sees (the streak, when the reward pays for it).
+        self.streak = 0
+        self.critic_only = critic_only_features(obs_layout, self.reward_weights)
+        size = obs_dim(obs_layout) + len(self.critic_only)
+        self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(size,), dtype=np.float32)
 
 
     def reset(self, *, seed: int | None = None, options: dict | None = None):
@@ -299,6 +352,7 @@ class ReachEnv(gym.Env):
         self.prev_action = np.zeros(5, dtype=np.float32)
         self._q_seen_before = None  # new episode: no previous reading yet (velocity = 0)
         self.ticks = 0
+        self.streak = 0
 
         # The first path segment: with a leaning-back start, hold a target a few cm away (so the
         # practice happens right there); otherwise a random segment from the current pose.
@@ -336,12 +390,14 @@ class ReachEnv(gym.Env):
         self.q_cmd = apply_dq(self.q_cmd, dq, self.sim.kin)
         self.sim.write_q_cmd(self.q_cmd)
 
-        # Score this tick.
+        # Score this tick. The streak grows while inside tolerance and restarts on leaving.
         err = self.sim.kin.pose_error(self.sim.read_q(), target)
-        r = reward(err, target, a, self.prev_action, self.reward_weights, raw)
+        success = within_tolerance(err, target)
+        self.streak = self.streak + 1 if success else 0
+        r = reward(err, target, a, self.prev_action, self.reward_weights, raw, self.streak)
         info = {
             "action_change": float(np.mean(np.abs(a - self.prev_action))),  # jitter metric
-            "success": within_tolerance(err, target),
+            "success": success,
             "pos_err": float(np.linalg.norm(err[:3])),
             "moving": self.segment.moving,
             "mixed": self.segment.mixed,
@@ -357,10 +413,13 @@ class ReachEnv(gym.Env):
         # Read the (noisy) sensors once. On a switch, build a second observation from the same
         # reading with the old target: a second read would draw different noise and consume
         # random numbers, changing every later episode.
+        # On a switch the old target's observation keeps its streak; the new target's starts
+        # at 0.
         q, q_prev, q_true = self._seen_q()
-        obs = self._obs_for(q, q_prev, q_true, self.target)
         if old_target is not None:
             info["segment_end_obs"] = self._obs_for(q, q_prev, q_true, old_target)
+            self.streak = 0
+        obs = self._obs_for(q, q_prev, q_true, self.target)
 
         return obs, r, False, truncated, info
 
@@ -456,9 +515,17 @@ class ReachEnv(gym.Env):
             target: The target to measure the error to.
 
         Returns:
-            Observation, shape (obs_dim(self.obs_layout),), float32.
+            Observation, shape (obs_dim(self.obs_layout) + len(self.critic_only),), float32:
+            the policy's observation, then any critic-only entries (the streak fraction).
         """
         q_error = q_true if self.clean_error else None
+        obs = policy_obs(self.sim.kin, q, self.q_cmd, target, self.prev_action, q_prev,
+                         self.obs_layout, q_error=q_error)
 
-        return policy_obs(self.sim.kin, q, self.q_cmd, target, self.prev_action, q_prev,
-                          self.obs_layout, q_error=q_error)
+        if not self.critic_only:
+            return obs
+
+        ramp = self.reward_weights.streak_ticks
+        streak_fraction = min(self.streak, ramp) / ramp
+
+        return np.append(obs, streak_fraction).astype(np.float32)

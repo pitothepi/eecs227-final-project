@@ -32,6 +32,7 @@ from stable_baselines3.common.callbacks import CallbackList  # noqa: E402
 
 from so101ik.adaptive_lr import AdaptiveLRPPO  # noqa: E402
 from so101ik.controllers import ACTION_MODES, RAW_ACTION_BOUND  # noqa: E402
+from so101ik.critic_only import CriticOnlyPolicy  # noqa: E402
 from so101ik.env import ACTUATOR_MODES, DEFAULT_REWARD, REWARDS, SAMPLING_MODES  # noqa: E402
 from so101ik.obs import OBS_LAYOUTS  # noqa: E402
 from so101ik.sampling import LIMIT_MARGIN  # noqa: E402
@@ -200,6 +201,9 @@ def main() -> None:
         model.ent_coef = args.ent_coef
 
     reward = venv.get_attr("reward_weights")[0]
+    critic_only = "none"
+    if isinstance(model.policy, CriticOnlyPolicy):
+        critic_only = model.policy.mlp_extractor.describe()
     print(f"training on {model.device}, {venv.num_envs} envs, obs {venv.get_attr('obs_layout')[0]}, "
           f"actions {venv.get_attr('action_mode')[0]}, squash {venv.get_attr('squash')[0]}, "
           f"near {venv.get_attr('near')[0]}, raw bound {venv.get_attr('raw_bound')[0]}, "
@@ -211,6 +215,7 @@ def main() -> None:
           f"switch as time limit {isinstance(venv.venv, TargetSwitchAsTimeLimit)}, "
           f"actuator {venv.get_attr('actuator_mode')[0]}, "
           f"clean error {venv.get_attr('clean_error')[0]}, "
+          f"critic-only inputs: {critic_only}, "
           f"lr {lr_note}, entropy bonus {model.ent_coef}, "
           f"starting at step {model.num_timesteps:,}, "
           f"reward {reward}", flush=True)

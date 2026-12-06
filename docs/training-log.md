@@ -62,17 +62,20 @@ r = − ( d / 0.05  +  (0.1 / 0.05) · Σ w·θ )                        coarse:
     − 0.05 · ||a_raw||²                                              effort
     − rate · g(d) · ||a − a_prev||²                                  action rate (thrashing)
     + bonus · [within 5 mm / 5°]                                     success bonus
+    + streak · min(k, 30) / 30                                       streak bonus
 g(d) = 1 − tanh(d / 0.08) if gated (full strength at the target, ~0 beyond 15–20 cm), else 1.
+k = consecutive ticks within 5 mm / 5°, this one included; 0 on leaving or on a target switch.
 ```
 
-| Version | fine_w | mid_w | rate | gated | bonus |
-|---|---|---|---|---|---|
-| `v1` | 0 | 0 | 0 | – | 1 |
-| `v2` | 1 | 0 | 0.02 | no | 0 |
-| `v3` | 1 | 1 | 0 | – | 0 |
-| `v3_smooth` | 1 | 1 | 0.1 | yes | 0 |
-| `v3_hold` | 1 | 1 | 0.1 | yes | 0.5 |
-| `v3_hold_calm` | 1 | 1 | 0.5 | yes | 0.5 |
+| Version | fine_w | mid_w | rate | gated | bonus | streak |
+|---|---|---|---|---|---|---|
+| `v1` | 0 | 0 | 0 | – | 1 | 0 |
+| `v2` | 1 | 0 | 0.02 | no | 0 | 0 |
+| `v3` | 1 | 1 | 0 | – | 0 | 0 |
+| `v3_smooth` | 1 | 1 | 0.1 | yes | 0 | 0 |
+| `v3_hold` | 1 | 1 | 0.1 | yes | 0.5 | 0 |
+| `v3_hold_calm` | 1 | 1 | 0.5 | yes | 0.5 | 0 |
+| `v3_hold_streak` | 1 | 1 | 0.1 | yes | 0.5 | 2 (critic sees k) |
 
 ### Actor networks
 
@@ -159,9 +162,10 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v29 | zero-bias | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | 320M, reachable, no glides, switch = time limit, randomized servo, **clean error inputs** | 8192 | 1.0 | 0.25 |
 | v30 | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | as v29 **without zero-bias** | 8192 | 1.0 | 0.25 |
 | v31 | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | **adaptive lr** (KL 0.01, 5 passes, no stop) | 640M, reachable, no glides, switch = time limit, randomized servo, clean error | 8192 | 1.0 | 0.25 |
-| v32 | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | adaptive lr | as v31 with **voxel** sampling | 8192 | 1.0 | 0 |
+| v32 | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | adaptive lr | as v31 with **voxel** sampling; stopped at 580M | 8192 | 1.0 | 0 |
 | v30_long | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | v30 + 320M (→ 640M), constant lr 3e-4 | 8192 | 1.0 | 0.25 |
 | v33 | MLP | **v3_hold_calm** | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | v30 + 320M (→ 640M), action-rate penalty 0.5 (was 0.1) | 8192 | 1.0 | 0.25 |
+| v34 | MLP (+ critic-only streak input) | **v3_hold_streak** | multi_w_fine | expo | gSDE | env tanh | yes | 3 | adaptive lr | v31 @ 640M + 160M (→ 800M), streak bonus 2 over 1 s | 8192 | 1.0 | 0.25 |
 
 ---
 
@@ -2661,7 +2665,11 @@ out-of-distribution):
     is close to indifferent between holding and hovering (the streak-bonus measurement in
     Candidate ideas finds the same), so nothing in it stops the drift. Best stretches to keep:
     ~330M (overall, front) and ~440–490M (behind the base).
-- **Results:** TODO (640M).
+- **Stopped at 580M (2026-12-05, the user's call):** eval held % had fallen to ~20–28 with
+  hand swing ~9 mm and no sign of recovery (see the notes above); its CPU goes to v31 and
+  v34. Ctrl-C saved the full run (`runs/v32/model.zip`, `policies/v32.npz`). The best
+  stretches to keep are ~330M and ~440–490M (checkpoints in `runs/v32/checkpoints/`).
+- **Results:** TODO (v31 at 640M; v32 judged at its best stretches, not at 580M).
 
 
 ## v30_long: v30 continued as-is for 320M — branch `main`
@@ -2750,6 +2758,62 @@ out-of-distribution):
   - Reaching slows a little (median time to reach +5–15%), since braking gets more expensive.
   - `ep_rew_mean` drops at the switch (the same behaviour now costs ~5× more for changing the
     action), then recovers.
+- **Results:** TODO.
+
+
+## v34: v31 fine-tuned with a streak bonus for staying on target (`v3_hold_streak`) — branch `main`
+
+- **Date:** 2026-12-05, to launch on the WSL laptop as soon as v31 finishes (640M) and saves its
+  model (v31 started before the save-every-10M code, so it has no `model.zip` until then).
+- **Goal:** make the reward pay for holding still. v32 showed today's reward can't tell
+  holding from hovering: in v32's own training env its still and hovering checkpoints spend
+  the same ticks inside tolerance, and the hoverer earns slightly more (Candidate ideas,
+  "Streak bonus"). A bonus that grows with consecutive ticks inside pays for continuity,
+  which is what held % and hand swing measure. v31 is the parent because it already holds
+  well (eval held ~85%, swing ~0.1 mm); the question is whether the bonus tightens its tail
+  (the 8% of held episodes swinging > 2 mm, the 90th-percentile swing of ~2 mm) and lifts
+  held % without slowing its reaching.
+- **Changes vs. the parent (v31 @ 640M):**
+  - `--reward v3_hold_streak` (new): v3_hold plus `2 · min(k, 30) / 30` per tick, k =
+    consecutive ticks inside 5 mm / 5°, restarting on leaving or on a target switch. Scale
+    from the v32 measurement (break-even ~1.7 [−0.6, 4.6]); 2 is the user-agreed start.
+  - The streak fraction min(k, 30)/30 is a new, **critic-only** observation entry (the user's
+    choice): the critic needs it to predict the bonus, the actor doesn't see it
+    (`so101ik/critic_only.py`; the actor's input is chosen by name from
+    `env.critic_only_features`, and the startup line says what it ignores). The exported
+    policy is unchanged in format, so the real arm and playground need nothing new.
+  - Resuming a run without the entry onto one with it widens the saved run
+    (`training.widen_saved_run`): actor, output layer, noise and value head copied as they
+    are; the critic's first layer gets a zero-weight column for the streak (so it starts out
+    predicting exactly what v31's did); observation statistics carried over, the streak's
+    started at mean 0.3 / var 0.2; step count and adaptive rate carried over; Adam starts
+    fresh.
+- **Checks before launch (2026-12-05):** tests pin that changing only the streak entry leaves
+  the actor's output unchanged and moves the critic's value; that the export has the policy's
+  own observation size; and that a widened run gives the same actions and values as its
+  parent on the same raw observations.
+- **Config:** `apps/train.py --resume runs/v31 --reward v3_hold_streak --name v34 --steps 160000000 --workers 8 --envs-per-worker 32`
+  (→ 800M). Check after launch: "critic-only inputs: actor ignores: streak (entry 38 of 39)"
+  (multi_w_fine has 38 entries), "lr adaptive", "switch as time limit True", "actuator
+  randomized", "clean error True", "reward ... streak_bonus=2.0", starting at step ~640M.
+- **Measurements:** against v31 @ 640M (avg10) on `heldout_voxel` and `heldout_v2` (fitted
+  servo, nominal; +33 ms as a check): held %, reached %, hand swing (median, 90th percentile,
+  held-but-swing > 2 mm share), time to settle, last-second servo work; `robust.py` and
+  `voxel_bench/summary.py`. In TensorBoard: `eval/` and `eval_voxel/` held %, hand swing and
+  times against v31's last stretch; `train/explained_variance` and `value_loss` early on (the
+  reward scale jumps when the bonus starts; the critic has to catch up).
+- **Decision rules (written before any results; gaps under 4 points count as ties):**
+  - *Worth it:* held % ≥ +4 on either held-out set, or the held-but-shaky share / 90th
+    percentile swing clearly down (roughly halved) with held % tied, *and* reached % and time
+    to settle no worse than v31 by more than 4 points / 0.1 s → keep `v3_hold_streak`.
+  - *No effect:* everything within the bars → the bonus at 2 is too weak to move a policy that
+    already holds; the next question is whether it helps a run that doesn't (from scratch).
+  - *Harmful:* reached % down ≥ 4, or slower settling → the bonus makes it cautious; try a
+    smaller scale before giving up on it.
+- **Expectations (to be wrong about):** a dip in the first ~5–10M while the critic learns the
+  new reward (explained variance down, value loss up), then held % +2–5 and the swing tail
+  roughly halved by 800M; reaching speed unchanged. 60% confident the held % gain is a tie on
+  `heldout_v2` (v31 already holds ~82% there) and a real gain on the voxel set.
 - **Results:** TODO.
 
 
