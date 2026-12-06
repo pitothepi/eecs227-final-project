@@ -2897,6 +2897,26 @@ out-of-distribution):
 
 ## Candidate ideas (not scheduled)
 
+- **Streak bonus for staying on target (user idea, 2026-12-05; scale measured, not built).**
+  Each tick inside tolerance pays `b · min(k, K) / K`, k = consecutive ticks inside; leaving
+  the ball or a target switch restarts k. It makes the reward pay for what held % measures:
+  continuity, not just ticks inside. Today's reward can't tell holding from hovering: in
+  v32's own training env (deterministic, 480 paired episodes × 3 checkpoints per stretch,
+  `runs/analysis/review-2026-11-26/streak_scale/`), its still stretch (300–340M) and hover
+  stretch (460–490M) spend 184 vs 182 ticks per episode inside tolerance, and the hoverer
+  earns ~20 more reward per episode (−435 vs −457, CI includes 0): a small, steady push was
+  enough to steer v32. Streak sums (K = 30): still 133, hover 120, late (550–566M) 106.
+  Break-even b at K = 30: 1.7 [−0.6, 4.6] vs hover, 0.55 [−0.6, 1.9] vs late; K = 10 or 60
+  similar. Suggested start: **b ≈ 2, K = 30** (full streak = 4× today's flat 0.5 success
+  bonus, ~270 per episode for a still policy against a total of ~−450; training noise breaks
+  streaks more than these deterministic runs, so not lower). The policy and critic must see
+  the streak, e.g. `min(k, K)/K` as an observation; otherwise the bonus depends on something
+  they can't observe. So: a new obs layout and a new run.
+  - Side finding: **v31 @ 540M beats every v32 checkpoint in v32's own environment on v32's
+    own reward** (−355 vs −435 to −457), with longer streaks (149). So v32 also optimises its
+    own objective worse, not only a misaligned one; this fits every from-scratch voxel +
+    switch run failing. The streak bonus targets the hovering, probably not that.
+
 - **Voxel-balanced sampling, v20 / v21 (user idea, 2026-11-24; built, not yet run).**
   [**Later:** run as v22 (2026-11-24), then v22_long/const/ent/sw, v25, v27 and v32.] Uniform
   joint sampling puts about half as many targets per litre behind the base as in front, because

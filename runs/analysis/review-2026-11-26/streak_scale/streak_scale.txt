@@ -1,0 +1,10 @@
+v32's training env, deterministic, 480 episodes x 3 checkpoints per stretch
+stretch                       reward/ep in-tol ticks  streak sum K=10  streak sum K=30  streak sum K=60
+v32 still (300-340M)             -457.0        184.4            162.2            133.3            103.0
+v32 hover (460-490M)             -434.7        182.1            153.2            120.0             90.0
+v32 late (550-566M)              -442.3        176.5            141.1            106.4             78.1
+v31 (540M), for reference        -355.1        191.1            174.0            148.5            117.8
+
+break-even scale b (per tick at full streak) [95% CI], still vs:
+  v32 hover (460-490M)     K=10:   2.49 [-0.60, 7.57]   K=30:   1.68 [-0.57, 4.62]   K=60:   1.72 [-0.58, 4.55]
+  v32 late (550-566M)      K=10:   0.70 [-0.76, 2.49]   K=30:   0.55 [-0.60, 1.93]   K=60:   0.59 [-0.71, 2.01]
