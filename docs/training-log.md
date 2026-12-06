@@ -2670,7 +2670,96 @@ out-of-distribution):
   v34. Ctrl-C saved the full run (`runs/v32/model.zip`, `policies/v32.npz`). The best
   stretches to keep are ~330M and ~440–490M (checkpoints in `runs/v32/checkpoints/`).
   The 580M save is v34's parent (the streak-bonus fine-tune).
-- **Results:** TODO (v31 at 640M; v32 judged at its best stretches, not at 580M).
+- **Results** (v32 complete, stopped at 580M; v31's 640M row still TODO). Held-out benchmark,
+  fitted servo, home start, full speed, last 10 checkpoints averaged, measured 2026-12-05
+  (`runs/analysis/review-2026-11-26/v32_eval/`, `run.sh` and `summary.py`). Held % overall /
+  in front / behind the base; hand swing = median over reached episodes, mm; "shaky" = held
+  episodes that swing > 2 mm; settle = median time to settle, s, on problems both it and DLS
+  held (DLS's time in brackets).
+
+  `heldout_v2` (joint-sampled, 84 of 500 behind):
+
+  | Policy | Nominal: held (front / behind) | +33 ms: held (front / behind) | Swing | Shaky | Flips/s | Settle (DLS) |
+  |---|---|---|---|---|---|---|
+  | DLS gain 0.3 | 83.0 (91.1 / 42.9) | 82.8 (91.1 / 41.7) | 0.35 | 0% | 0.0 | 2.00 |
+  | v30 @ 320M | 55.6 (59.6 / 35.7) | 23.6 (25.7 / 13.1) | 6.48 | 87% | 16.4 | 2.20 (1.87) |
+  | v31 @ 320M | 76.6 (83.4 / 42.9) | 69.0 (76.0 / 34.5) | 0.10 | 8% | 5.9 | 1.17 (1.90) |
+  | v31 @ 432M | 82.4 (86.8 / 60.7) | 74.2 (79.6 / 47.6) | 0.14 | 9% | 6.4 | 1.20 (1.93) |
+  | v32 @ 320M | 63.6 (70.0 / 32.1) | 42.8 (47.1 / 21.4) | 0.71 | 29% | 13.1 | 1.37 (1.90) |
+  | v32 @ 470M | 49.8 (49.5 / 51.2) | 29.4 (28.8 / 32.1) | 5.51 | 57% | 13.6 | 2.30 (1.83) |
+  | v32 @ 580M | 28.2 (28.1 / 28.6) | 17.0 (15.6 / 23.8) | 8.23 | 86% | 14.7 | 4.00 (1.77) |
+
+  `heldout_voxel` (voxel-uniform, 132 of 500 behind):
+
+  | Policy | Nominal: held (front / behind) | +33 ms: held (front / behind) | Swing | Shaky | Flips/s | Settle (DLS) |
+  |---|---|---|---|---|---|---|
+  | DLS gain 0.3 | 74.0 (89.4 / 31.1) | 74.0 (89.1 / 31.8) | 0.40 | 0% | 0.0 | 2.10 |
+  | v30 @ 320M | 51.4 (59.8 / 28.0) | 20.0 (23.6 / 9.8) | 6.44 | 84% | 15.6 | 1.78 (1.90) |
+  | v31 @ 320M | 73.0 (87.5 / 32.6) | 60.0 (72.0 / 26.5) | 0.12 | 6% | 7.7 | 1.27 (2.10) |
+  | v31 @ 432M | 73.6 (86.1 / 38.6) | 67.8 (78.8 / 37.1) | 0.17 | 8% | 6.5 | 1.28 (2.10) |
+  | v32 @ 320M | 64.8 (78.8 / 25.8) | 43.8 (53.5 / 16.7) | 0.48 | 22% | 11.1 | 1.37 (2.15) |
+  | v32 @ 470M | 51.6 (55.4 / 40.9) | 31.4 (32.1 / 29.5) | 5.09 | 48% | 13.1 | 1.77 (2.07) |
+  | v32 @ 580M | 24.8 (26.6 / 19.7) | 14.2 (14.9 / 12.1) | 8.91 | 80% | 14.0 | 2.33 (1.90) |
+
+  Paired differences in held %, bootstrap 95% CIs, `heldout_v2` / `heldout_voxel`:
+
+  | A − B | Nominal | +33 ms |
+  |---|---|---|
+  | v31 vs v30, both @ 320M (adaptive rate) | +21.0 [+16.8, +25.4] / +21.6 [+17.4, +25.8] | +45.4 [+40.6, +49.8] / +40.0 [+35.4, +45.0] |
+  | v32 vs v31, both @ 320M (sampling) | −13.0 [−16.6, −9.4] / −8.2 [−11.2, −5.2] | −26.2 [−30.8, −21.6] / −16.2 [−20.4, −12.2] |
+  | v32 @ 470M vs v32 @ 320M | −13.8 [−18.4, −9.4] / −13.2 [−17.4, −9.0] | −13.4 [−17.8, −9.0] / −12.4 [−17.0, −7.8] |
+  | v32 @ 580M vs v32 @ 320M | −35.4 [−40.2, −30.8] / −40.0 [−44.6, −35.4] | −25.8 [−30.2, −21.0] / −29.6 [−34.0, −25.2] |
+  | v31 @ 320M vs DLS | −6.4 [−9.2, −3.6] / −1.0 [−3.2, +1.2] | −13.8 [−17.2, −10.2] / −14.0 [−17.4, −10.8] |
+  | v32 @ 320M vs DLS | −19.4 [−23.0, −16.0] / −9.2 [−12.2, −6.4] | −40.0 [−44.4, −35.6] / −30.2 [−34.4, −26.0] |
+
+  Training: `train/grad_steps` was 20 in every update of v32, as planned. Its mean learning rate
+  was 2.8e-5 at 100M, 2.0e-5 at 320M and 1.5e-5 at the end: a little under the 3e-5–1e-4 I
+  expected, and falling with σ as expected. Eval held % (10-point moving average of the training eval): v30
+  reached ~49 by 300M; v31 passed that before 100M (69 at 100M) and v32 by ~180M.
+
+  **Decision rules:**
+  - *Adaptive rate (v31 vs v30 @ 320M):* +21 nominal, +40–45 at +33 ms, on both sets.
+    **It helps; keep it.** v31 also got to v30's 320M level in under a third of the steps.
+    My 55% bet on a tie was wrong. Most of the gain is that v31 stopped shaking (median swing
+    0.1 vs 6.5 mm, flips 6 vs 16/s) and v30 never did. So "the adaptive rate learns more per
+    sample" and "the adaptive rate lets the policy unlearn the 2 mm-channel oscillation" are
+    not separated here: one run each, and the oscillation is what decides held %.
+  - *Sampling (v32 vs v31):* the plan compared them at 640M, but v32 was stopped at 580M and
+    was getting worse, so it is judged at its best stretch, 320M, against v31 at 320M. There
+    v32 is behind by −13.0 / −8.2 nominal and by −26 / −16 at +33 ms. **Joint + behind
+    practice wins; voxel sampling is not adopted.** Behind the base, the other half of the
+    rule, it doesn't help v32 either: at 320M v32 holds fewer behind (32.1 vs 42.9 on
+    `heldout_v2`, 25.8 vs 32.6 on the voxel set). Its best behind-the-base point, 470M, ties
+    v31 @ 432M on the voxel set (40.9 vs 38.6, 132 problems) and trails on `heldout_v2`
+    (51.2 vs 60.7), at the cost of half its front holds. The expectation "a tie overall, v32
+    better behind" was wrong on both counts.
+  - *Longer training:* for v31, TODO at 640M. For v32 it was harmful: 580M vs 320M is −35 /
+    −40.
+- **Observations (v32):**
+  - **Even v32's best stretch was half-shaking.** At 320M its median swing (0.5–0.7 mm) looked
+    still, but its 90th percentile was 8 mm, 22–29% of its held episodes swung > 2 mm and
+    it flipped 11–13/s. The joints dithered all along (see the curve notes above) and only
+    some of the time moved the hand. So the drift after 330M amplified a shake that was
+    already there, rather than starting one. That fits the "reward is indifferent between
+    holding and hovering" reading.
+  - **Extra delay hits v32 harder than v31 (and both harder than DLS).** v32 @ 320M loses
+    21 points at +33 ms on both sets; v31 @ 320M loses 8–13 and v31 @ 432M loses 6–8. DLS
+    loses nothing. A policy that already dithers turns delay into swing (v32 @ 320M median
+    swing 0.7 → 5.3 mm). The latency fragility noted in the 2026-11-26 review holds for these
+    runs too.
+  - **Hovering costs energy and speed, not only held %.** Work in the last second (held
+    episodes, median) rises from 14–40 mJ at 320M to 187–222 mJ at 580M, the same as v30's
+    shake (233–243). DLS needs ~3–4 mJ. Time to settle goes from faster than DLS (1.37 vs
+    1.90 s) to twice as slow (4.00 vs 1.77 s on `heldout_v2`).
+  - v31 @ 320M settles in 1.17–1.27 s against DLS's 1.90–2.10 s on the problems both held,
+    and is level with DLS on the voxel set at nominal (−1.0 [−3.2, +1.2]). It is 6 behind on
+    `heldout_v2` and 14 behind both at +33 ms.
+- **Problems:** none in the runs. The planned 320M measurement for v32 only happened after it
+  was stopped; the interim 432M average (above) caught it mid-slide and read worse than its
+  best.
+- **Next steps:** v31 runs to 640M (then fill in its row and the longer-training rule).
+  v34 tests whether the streak bonus stops the drift from v32's 580M state, the hardest
+  starting point; its decision rules are in its entry.
 
 
 ## v30_long: v30 continued as-is for 320M — branch `main`

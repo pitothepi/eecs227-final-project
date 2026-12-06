@@ -1,0 +1,28 @@
+500/7000
+1000/7000
+1500/7000
+2000/7000
+2500/7000
+3000/7000
+3500/7000
+4000/7000
+4500/7000
+5000/7000
+5500/7000
+6000/7000
+6500/7000
+7000/7000
+fitted nominal      dls:g0.3   n=500 reached  74.4 held  74.0  behind held 36/113  flips  0.00  floor eps 1  self eps 0  base eps 0
+fitted nominal      file:v30_avg10 n=500 reached  77.6 held  51.4  behind held 29/113  flips 15.64  floor eps 8  self eps 34  base eps 0
+fitted nominal      file:v31_320_avg10 n=500 reached  74.6 held  73.0  behind held 39/113  flips  7.72  floor eps 3  self eps 26  base eps 3
+fitted nominal      file:v31_432_avg10 n=500 reached  76.4 held  73.6  behind held 45/113  flips  6.53  floor eps 5  self eps 36  base eps 3
+fitted nominal      file:v32_320_avg10 n=500 reached  72.6 held  64.8  behind held 28/113  flips 11.11  floor eps 5  self eps 54  base eps 9
+fitted nominal      file:v32_470_avg10 n=500 reached  76.8 held  51.6  behind held 46/113  flips 13.13  floor eps 11  self eps 59  base eps 18
+fitted nominal      file:v32_580_avg10 n=500 reached  77.2 held  24.8  behind held 22/113  flips 13.96  floor eps 10  self eps 56  base eps 8
+fitted cmd1         dls:g0.3   n=500 reached  75.0 held  74.0  behind held 37/113  flips  0.06  floor eps 1  self eps 0  base eps 0
+fitted cmd1         file:v30_avg10 n=500 reached  76.8 held  20.0  behind held 11/113  flips 15.61  floor eps 8  self eps 43  base eps 1
+fitted cmd1         file:v31_320_avg10 n=500 reached  74.2 held  60.0  behind held 31/113  flips  8.21  floor eps 4  self eps 30  base eps 3
+fitted cmd1         file:v31_432_avg10 n=500 reached  76.6 held  67.8  behind held 43/113  flips  7.48  floor eps 6  self eps 36  base eps 3
+fitted cmd1         file:v32_320_avg10 n=500 reached  72.2 held  43.8  behind held 18/113  flips 11.07  floor eps 9  self eps 56  base eps 14
+fitted cmd1         file:v32_470_avg10 n=500 reached  76.6 held  31.4  behind held 32/113  flips 12.24  floor eps 15  self eps 61  base eps 18
+fitted cmd1         file:v32_580_avg10 n=500 reached  76.4 held  14.2  behind held 13/113  flips 13.46  floor eps 19  self eps 60  base eps 9
