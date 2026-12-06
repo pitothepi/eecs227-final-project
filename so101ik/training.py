@@ -497,8 +497,8 @@ class EvalLogger(BaseCallback):
 
     The joint-sampled benchmark is front-heavy, so the same episodes also run on the first few
     problems of the voxel-sampled one (targets uniform over reachable space), logged as the same
-    names under ``eval_voxel/``. Both groups also get ``held_front_pct`` and ``held_behind_pct``
-    (targets in front of / behind the base; only 5 of the joint set's 50 are behind, so read
+    names under ``eval_voxel/``. Both groups also get ``reached_`` and ``held_front_pct`` /
+    ``_behind_pct`` (targets in front of / behind the base; only 5 of the joint set's 50 are behind, so read
     behind-the-base progress from ``eval_voxel/``).
     """
 
@@ -648,15 +648,16 @@ def eval_summary(rows: list[dict]) -> dict:
 
     Returns:
         reached_pct, held_pct, median_final_mm, flips_per_s, hand_swing_mm; plus
-        held_front_pct and held_behind_pct (target x >= 0 / < 0), median_t_reach_s (over
-        reached episodes) and median_t_settle_s (over held ones); NaN where there are none.
+        reached_front_pct, reached_behind_pct, held_front_pct and held_behind_pct (target
+        x >= 0 / < 0), median_t_reach_s (over reached episodes) and median_t_settle_s (over
+        held ones); NaN where there are none.
     """
     # Swing and times only exist for some episodes; leave the others out of their medians.
     swings = [row["hand_swing_mm"] for row in rows if row["reached"]]
     t_reach = [row["time_to_reach_s"] for row in rows if row["reached"]]
     t_settle = [row["time_to_settle_s"] for row in rows if row["held"]]
-    behind = [row["held"] for row in rows if row["target_x"] < 0]
-    front = [row["held"] for row in rows if row["target_x"] >= 0]
+    front = [row for row in rows if row["target_x"] >= 0]
+    behind = [row for row in rows if row["target_x"] < 0]
 
     def median_or_nan(values: list[float]) -> float:
         return float(np.median(values)) if values else float("nan")
@@ -667,8 +668,10 @@ def eval_summary(rows: list[dict]) -> dict:
     return {
         "reached_pct": pct_or_nan([row["reached"] for row in rows]),
         "held_pct": pct_or_nan([row["held"] for row in rows]),
-        "held_front_pct": pct_or_nan(front),
-        "held_behind_pct": pct_or_nan(behind),
+        "reached_front_pct": pct_or_nan([row["reached"] for row in front]),
+        "reached_behind_pct": pct_or_nan([row["reached"] for row in behind]),
+        "held_front_pct": pct_or_nan([row["held"] for row in front]),
+        "held_behind_pct": pct_or_nan([row["held"] for row in behind]),
         "median_final_mm": median_or_nan([row["final_pos_mm"] for row in rows]),
         "flips_per_s": median_or_nan([row["flips_per_s"] for row in rows]),
         "hand_swing_mm": median_or_nan(swings),

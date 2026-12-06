@@ -13,7 +13,8 @@ from so101ik.env import REWARDS
 from so101ik.switch_time_limit import TargetSwitchAsTimeLimit
 from so101ik.actuator import FITTED_ACTUATOR, IDEAL_ACTUATOR
 from so101ik.training import (EvalLogger, GradStepLogger, LinearDecay, RunSaver, make_model,
-                               make_vec_env, resume_run, save_run, set_lr_decay, eval_actuator)
+                               eval_summary, make_vec_env, resume_run, save_run, set_lr_decay,
+                               eval_actuator)
 from so101ik.zero_bias import ZeroBiasPolicy, ZeroErrorSync
 
 
@@ -188,11 +189,44 @@ def test_eval_logger_evaluates_periodically(tmp_path):
     model.learn(total_timesteps=768, callback=evaluator)
 
     assert evaluator.n_evals >= 2
-    for key in ("reached_pct", "held_pct", "median_final_mm", "flips_per_s", "hand_swing_mm",
-                "median_t_reach_s", "median_t_settle_s"):
+    keys = (
+        "reached_pct",
+        "held_pct",
+        "median_final_mm",
+        "flips_per_s",
+        "hand_swing_mm",
+        "median_t_reach_s",
+        "median_t_settle_s",
+        "reached_front_pct",
+        "reached_behind_pct",
+    )
+    for key in keys:
         assert key in evaluator.last_results
         assert key in evaluator.last_voxel_results
     venv.close()
+
+
+def test_eval_summary_splits_reached_and_held_by_side_of_the_base():
+    """Front / behind percentages count only the targets on that side (x >= 0 / x < 0)."""
+    def row(x: float, reached: bool, held: bool) -> dict:
+        return {
+            "target_x": x,
+            "reached": reached,
+            "held": held,
+            "final_pos_mm": 1.0,
+            "flips_per_s": 0.0,
+            "hand_swing_mm": 0.1,
+            "time_to_reach_s": 1.0,
+            "time_to_settle_s": 1.0 if held else float("nan"),
+        }
+
+    rows = [row(0.2, True, True), row(0.2, True, False), row(-0.1, True, False),
+            row(-0.1, False, False)]
+
+    summary = eval_summary(rows)
+
+    assert summary["reached_front_pct"] == 100.0 and summary["held_front_pct"] == 50.0
+    assert summary["reached_behind_pct"] == 50.0 and summary["held_behind_pct"] == 0.0
 
 
 def test_eval_logger_draws_trace_pictures(tmp_path):
