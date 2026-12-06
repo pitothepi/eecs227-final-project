@@ -76,6 +76,7 @@ k = consecutive ticks within 5 mm / 5°, this one included; 0 on leaving or on a
 | `v3_hold` | 1 | 1 | 0.1 | yes | 0.5 | 0 |
 | `v3_hold_calm` | 1 | 1 | 0.5 | yes | 0.5 | 0 |
 | `v3_hold_streak` | 1 | 1 | 0.1 | yes | 0.5 | 2 (critic sees k) |
+| `v3_hold_streak_calm` | 1 | 1 | 0.5 | yes | 0.5 | 2 (critic sees k) |
 
 ### Actor networks
 
@@ -166,6 +167,9 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v30_long | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | v30 + 320M (→ 640M), constant lr 3e-4 | 8192 | 1.0 | 0.25 |
 | v33 | MLP | **v3_hold_calm** | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | v30 + 320M (→ 640M), action-rate penalty 0.5 (was 0.1) | 8192 | 1.0 | 0.25 |
 | v34 | MLP (+ critic-only streak input) | **v3_hold_streak** | multi_w_fine | expo | gSDE | env tanh | yes | 3 | adaptive lr | v32 @ 580M + 160M (→ ~742M), voxel, streak bonus 2 over 1 s | 8192 | 1.0 | 0 |
+| v35 | MLP (+ critic-only streak input) | **v3_hold_streak_calm** | multi_w_fine | expo | gSDE | env tanh | yes | 3 | adaptive lr | as v32 (640M, voxel, switch = time limit, randomized servo, clean error) with v34's streak bonus and v33's action-rate penalty, from scratch | 8192 | 1.0 | 0 |
+| v36 | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | adaptive lr | as v32 but **switch = time limit off** for the first 250M | 8192 | 1.0 | 0 |
+| v36_sw | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | adaptive lr | v36 @ 250M + 390M (→ 640M), **switch = time limit on** | 8192 | 1.0 | 0 |
 
 ---
 
@@ -2982,6 +2986,63 @@ out-of-distribution):
   the streak bonus: a σ-reset fine-tune of v34 (tests the exploration reading), or v31's
   config from scratch with `v3_hold_streak` (+ v33's penalty; the parked v35, stash
   `v35 prep`), once v33's results are in.
+
+
+## v35 and v36: two ways to make voxel sampling hold — branch `main`
+
+- **Date:** 2026-12-06 (overnight), launched side by side on the WSL laptop.
+- **Goal:** make voxel sampling work (the user's goal: an arm equally good everywhere in reach;
+  v31's joint + behind config is already good and isn't the target here). v32 (voxel, switch
+  option on) learned to hold by ~200–330M and then drifted to hovering; v34 showed that the
+  streak bonus pushes back only a little on a late, low-σ policy. Two independent attempts,
+  each from scratch on v32's config:
+  1. **v35: both reward fixes from the start.** v34's streak bonus (against hovering) plus v33's
+     5× action-rate penalty (against the shake; on the desktop, v33 has cut flips sharply,
+     per the user, without much change in success yet). Two changes at once, on purpose (the
+     user's call): if it works, it's a voxel policy; if not, the next step is each change
+     alone.
+  2. **v36: the switch option turned on late, as v22 → v22_sw did.** Voxel + switch from
+     scratch has failed every time (v25, v27, v32), while v22 trained without it (plateau at
+     ~200–240M, eval held ~70–75%; 20M bins of v22/v22_long/v22_const) and then gained from
+     it as a fine-tune (v22_sw). So: v32's config with the option **off** for 250M, then on
+     (v36_sw, to 640M). The user is skeptical but it tests a different explanation: that the
+     option hurts voxel runs early, while they are still learning to reach.
+- **Changes vs. the parent (v32, both from scratch):**
+  - v35: `--reward v3_hold_streak_calm` (new): v3_hold with the action-rate penalty 0.5 (was
+    0.1) and `2 · min(k, 30) / 30` per tick of streak; the streak is a critic-only input as
+    in v34. Everything else as v32.
+  - v36: no `--switch-as-time-limit` until 250M; v36_sw resumes it with the option on.
+    Everything else as v32 (reward v3_hold).
+- **Config:**
+  - v35: `apps/train.py --obs multi_w_fine --reward v3_hold_streak_calm --clean-error --sde --squash --near --action-mode expo --workers 8 --envs-per-worker 32 --batch-size 8192 --limit-margin 1.0 --reachable --no-glides --sampling voxel --steps 640000000 --switch-as-time-limit --actuator randomized --adaptive-lr --name v35`
+  - v36: the same with `--reward v3_hold`, without `--switch-as-time-limit`, `--steps 250000000 --name v36`;
+    then `apps/train.py --resume runs/v36 --switch-as-time-limit --steps 390000000 --name v36_sw`
+    (chained in one script, so it happens overnight).
+  - Check after launch: "sampling voxel, behind practice 0.0", "actuator randomized", "lr
+    adaptive", and: v35 "critic-only inputs: actor ignores: streak (entry 38 of 39)",
+    "switch as time limit True", reward with action_rate_cost=0.5, streak_bonus=2.0; v36
+    "critic-only inputs: none", "switch as time limit False"; v36_sw "switch as time limit
+    True", starting at step ~250M.
+  - ~9,000 fps each side by side: ~10 h overnight reaches ~320M; 640M takes ~20 h.
+- **Measurements:** both held-out sets (voxel set first: it's the goal), fitted servo, nominal
+  and +33 ms, avg10, at 320M and at the end, paired with v32 @ 320M (its best), v31 at the
+  same step and DLS; hand swing and shaky share as well as held %. The eval curves, for
+  v32's drift: does held % stay up and hand swing stay low past ~330M?
+- **Decision rules (written before any results; gaps under 4 points count as ties):**
+  - *v35 at 320M, voxel set, nominal:* ≥ +4 over v32 @ 320M and swing p90 lower → the
+    combination helps; then whether it keeps holding to the end decides if it fixes the drift
+    (eval held within ~5 points of its peak, swing median under ~1 mm). Tie → run each change
+    alone before concluding. ≤ −4 → one of the two hurts; run each alone.
+  - *v36_sw at the end vs v32 @ 320M (and v36 @ 250M, before the option):* ≥ +4 on the voxel
+    set → staging the option helps voxel runs. Also: does v36 hold better than v32 at 250M
+    without it (v22's pattern)?
+  - *Voxel "works":* either run ties or beats v31 at the same step on the voxel set without
+    falling more than 4 behind it on `heldout_v2`.
+- **Expectations (to be wrong about):** v35 holds better than v32 at 320M (60%) and doesn't
+  drift (50%); flips well under v32's 12–15/s (75%, the penalty). v36 holds less than v32 at
+  250M (no switch option = the "impossible holds" noise v22 had), and gains on turning the
+  option on, ending level with v32's best (40% that it clears +4).
+- **Results:** TODO.
 
 
 ## Analysis: a voxel-uniform held-out set, and hand swing (2026-12-05) — no training

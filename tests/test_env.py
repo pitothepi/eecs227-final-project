@@ -631,3 +631,19 @@ def test_v3_hold_calm_charges_5x_more_for_changing_the_action_and_nothing_else()
     assert np.isclose(rate_cost("v3_hold_calm"), 5 * rate_cost("v3_hold"))
     assert reward(err, target, a, a, REWARDS["v3_hold_calm"]) == reward(err, target, a, a,
                                                                          REWARDS["v3_hold"])
+
+
+def test_v3_hold_streak_calm_is_the_calm_penalty_plus_the_streak_bonus():
+    """"v3_hold_streak_calm" charges like "v3_hold_calm" and pays the streak like "v3_hold_streak"."""
+    target = Target(pos=np.zeros(3))
+    err = np.array([0.003, 0, 0, 0, 0])
+    a, prev = np.full(5, 0.5), np.full(5, -0.5)
+    both = REWARDS["v3_hold_streak_calm"]
+
+    # Changing the action costs what it does under v3_hold_calm (no streak running).
+    assert np.isclose(reward(err, target, a, prev, both),
+                      reward(err, target, a, prev, REWARDS["v3_hold_calm"]))
+
+    # A 30-tick streak pays what it does under v3_hold_streak (action unchanged, so no penalty).
+    assert np.isclose(reward(err, target, a, a, both, streak=30),
+                      reward(err, target, a, a, REWARDS["v3_hold_streak"], streak=30))

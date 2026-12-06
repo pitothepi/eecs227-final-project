@@ -142,6 +142,11 @@ REWARDS = {
     # ~1.7 [-0.6, 4.6] (runs/analysis/review-2026-11-26/streak_scale/).
     "v3_hold_streak": RewardWeights(mid_weight=1.0, action_rate_cost=0.1, gate_action_rate=True,
                                     success_bonus=0.5, streak_bonus=2.0, streak_ticks=30),
+    # Both of the above: v3_hold_calm's 5x action-rate penalty (against the shake) and
+    # v3_hold_streak's bonus (against hovering). For a from-scratch run (v35).
+    "v3_hold_streak_calm": RewardWeights(mid_weight=1.0, action_rate_cost=0.5,
+                                         gate_action_rate=True, success_bonus=0.5,
+                                         streak_bonus=2.0, streak_ticks=30),
 }
 
 #: Reward version used unless another is asked for.
