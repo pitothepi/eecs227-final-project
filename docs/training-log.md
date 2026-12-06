@@ -165,7 +165,7 @@ environments (16,384 per update), v14–v15 use 8 × 32 (32,768).
 | v32 | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | adaptive lr | as v31 with **voxel** sampling; stopped at 580M | 8192 | 1.0 | 0 |
 | v30_long | MLP | v3_hold | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | v30 + 320M (→ 640M), constant lr 3e-4 | 8192 | 1.0 | 0.25 |
 | v33 | MLP | **v3_hold_calm** | multi_w_fine | expo | gSDE | env tanh | yes | 3 | 0.02 | v30 + 320M (→ 640M), action-rate penalty 0.5 (was 0.1) | 8192 | 1.0 | 0.25 |
-| v34 | MLP (+ critic-only streak input) | **v3_hold_streak** | multi_w_fine | expo | gSDE | env tanh | yes | 3 | adaptive lr | v31 @ 640M + 160M (→ 800M), streak bonus 2 over 1 s | 8192 | 1.0 | 0.25 |
+| v34 | MLP (+ critic-only streak input) | **v3_hold_streak** | multi_w_fine | expo | gSDE | env tanh | yes | 3 | adaptive lr | v32 @ 580M + 160M (→ ~742M), voxel, streak bonus 2 over 1 s | 8192 | 1.0 | 0 |
 
 ---
 
@@ -2669,6 +2669,7 @@ out-of-distribution):
   hand swing ~9 mm and no sign of recovery (see the notes above); its CPU goes to v31 and
   v34. Ctrl-C saved the full run (`runs/v32/model.zip`, `policies/v32.npz`). The best
   stretches to keep are ~330M and ~440–490M (checkpoints in `runs/v32/checkpoints/`).
+  The 580M save is v34's parent (the streak-bonus fine-tune).
 - **Results:** TODO (v31 at 640M; v32 judged at its best stretches, not at 580M).
 
 
@@ -2761,19 +2762,18 @@ out-of-distribution):
 - **Results:** TODO.
 
 
-## v34: v31 fine-tuned with a streak bonus for staying on target (`v3_hold_streak`) — branch `main`
+## v34: v32 fine-tuned with a streak bonus for staying on target (`v3_hold_streak`) — branch `main`
 
-- **Date:** 2026-12-05, to launch on the WSL laptop as soon as v31 finishes (640M) and saves its
-  model (v31 started before the save-every-10M code, so it has no `model.zip` until then).
-- **Goal:** make the reward pay for holding still. v32 showed today's reward can't tell
-  holding from hovering: in v32's own training env its still and hovering checkpoints spend
-  the same ticks inside tolerance, and the hoverer earns slightly more (Candidate ideas,
-  "Streak bonus"). A bonus that grows with consecutive ticks inside pays for continuity,
-  which is what held % and hand swing measure. v31 is the parent because it already holds
-  well (eval held ~85%, swing ~0.1 mm); the question is whether the bonus tightens its tail
-  (the 8% of held episodes swinging > 2 mm, the 90th-percentile swing of ~2 mm) and lifts
-  held % without slowing its reaching.
-- **Changes vs. the parent (v31 @ 640M):**
+- **Date:** 2026-12-05, launched on the WSL laptop from v32's save at 580M, side by side with
+  v31's last ~50M. (First planned from v31 @ 640M; the user meant v32: the run that lost
+  its hold is the one that tests whether the bonus fixes it.)
+- **Goal:** does paying for continuity pull v32 back from hovering? v32 learned to hold
+  (~300–340M: eval held ~70%, hand swing ~0.5 mm) and then drifted to hovering (580M: held
+  ~20–28%, swing ~9 mm) while its reward stayed flat. In v32's own training env its still and
+  hovering checkpoints spend the same ticks inside tolerance and the hoverer earns slightly
+  more (Candidate ideas, "Streak bonus"): today's reward can't tell them apart. With the
+  bonus, holding pays ~2 per tick more than hovering on the ticks where it matters.
+- **Changes vs. the parent (v32 @ 580M):**
   - `--reward v3_hold_streak` (new): v3_hold plus `2 · min(k, 30) / 30` per tick, k =
     consecutive ticks inside 5 mm / 5°, restarting on leaving or on a target switch. Scale
     from the v32 measurement (break-even ~1.7 [−0.6, 4.6]); 2 is the user-agreed start.
@@ -2785,35 +2785,39 @@ out-of-distribution):
   - Resuming a run without the entry onto one with it widens the saved run
     (`training.widen_saved_run`): actor, output layer, noise and value head copied as they
     are; the critic's first layer gets a zero-weight column for the streak (so it starts out
-    predicting exactly what v31's did); observation statistics carried over, the streak's
+    predicting exactly what v32's did); observation statistics carried over, the streak's
     started at mean 0.3 / var 0.2; step count and adaptive rate carried over; Adam starts
-    fresh.
+    fresh. Everything else as v32 (voxel sampling, switch option, randomized servo).
 - **Checks before launch (2026-12-05):** tests pin that changing only the streak entry leaves
   the actor's output unchanged and moves the critic's value; that the export has the policy's
   own observation size; and that a widened run gives the same actions and values as its
-  parent on the same raw observations.
-- **Config:** `apps/train.py --resume runs/v31 --reward v3_hold_streak --name v34 --steps 160000000 --workers 8 --envs-per-worker 32`
-  (→ 800M). Check after launch: "critic-only inputs: actor ignores: streak (entry 38 of 39)"
-  (multi_w_fine has 38 entries), "lr adaptive", "switch as time limit True", "actuator
-  randomized", "clean error True", "reward ... streak_bonus=2.0", starting at step ~640M.
-- **Measurements:** against v31 @ 640M (avg10) on `heldout_voxel` and `heldout_v2` (fitted
-  servo, nominal; +33 ms as a check): held %, reached %, hand swing (median, 90th percentile,
-  held-but-swing > 2 mm share), time to settle, last-second servo work; `robust.py` and
-  `voxel_bench/summary.py`. In TensorBoard: `eval/` and `eval_voxel/` held %, hand swing and
-  times against v31's last stretch; `train/explained_variance` and `value_loss` early on (the
-  reward scale jumps when the bonus starts; the critic has to catch up).
+  parent on the same raw observations. A 20k-step dry run widening v32's save gave the same
+  eval as v32's last ones (held 20%, swing 9.1 mm).
+- **Config:** `apps/train.py --resume runs/v32 --reward v3_hold_streak --name v34 --steps 160000000 --workers 8 --envs-per-worker 32`
+  (→ ~742M). Check after launch: "critic-only inputs: actor ignores: streak (entry 38 of 39)"
+  (multi_w_fine has 38 entries), "sampling voxel", "behind practice 0.0", "lr adaptive",
+  "switch as time limit True", "actuator randomized", "clean error True", "reward ...
+  streak_bonus=2.0", starting at step ~581.8M.
+- **Measurements:** TensorBoard `eval/` and `eval_voxel/` held %, hand swing (and the
+  front/behind splits) against v32's own curve; `train/explained_variance` and `value_loss`
+  early on (the reward scale jumps when the bonus starts; the critic has to catch up).
+  Held-out sets (`heldout_voxel`, `heldout_v2`, fitted servo, nominal), avg10 at the end,
+  paired against v32 @ 580M (where it starts), v32's best stretch (~330M, avg10) and v31 @
+  640M: held %, reached %, hand swing (median, 90th percentile, held-but-swing > 2 mm share),
+  time to settle; `robust.py` and `voxel_bench/summary.py`.
 - **Decision rules (written before any results; gaps under 4 points count as ties):**
-  - *Worth it:* held % ≥ +4 on either held-out set, or the held-but-shaky share / 90th
-    percentile swing clearly down (roughly halved) with held % tied, *and* reached % and time
-    to settle no worse than v31 by more than 4 points / 0.1 s → keep `v3_hold_streak`.
-  - *No effect:* everything within the bars → the bonus at 2 is too weak to move a policy that
-    already holds; the next question is whether it helps a run that doesn't (from scratch).
-  - *Harmful:* reached % down ≥ 4, or slower settling → the bonus makes it cautious; try a
-    smaller scale before giving up on it.
+  - *It fixes the hovering:* hand swing back under ~1 mm (eval median) and held % ≥ +4 over
+    v32 @ 580M on both held-out sets, reached % no worse by 4 → keep `v3_hold_streak`, and
+    try it from scratch with voxel sampling next.
+  - *Partial:* swing down and held % up but still below v32's ~330M stretch → the bonus
+    pushes the right way; more steps or a larger scale (3–4, the top of the measured range).
+  - *No effect:* swing and held % within the bars of v32 @ 580M after ~60M → 2 is too weak
+    against whatever holds v32 in the hover; a larger scale before giving up on the idea.
+  - *Harmful:* reached % down ≥ 4 or settling slower → the bonus makes it cautious.
 - **Expectations (to be wrong about):** a dip in the first ~5–10M while the critic learns the
-  new reward (explained variance down, value loss up), then held % +2–5 and the swing tail
-  roughly halved by 800M; reaching speed unchanged. 60% confident the held % gain is a tie on
-  `heldout_v2` (v31 already holds ~82% there) and a real gain on the voxel set.
+  new reward (explained variance down, value loss up), then hand swing falling within
+  ~30–60M and held % recovering toward v32's ~330M level by the end. 55% confident it gets
+  at least halfway back (eval held ≥ ~45%); behind-the-base unchanged.
 - **Results:** TODO.
 
 
