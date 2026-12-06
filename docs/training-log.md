@@ -2941,7 +2941,47 @@ out-of-distribution):
   new reward (explained variance down, value loss up), then hand swing falling within
   ~30–60M and held % recovering toward v32's ~330M level by the end. 55% confident it gets
   at least halfway back (eval held ≥ ~45%); behind-the-base unchanged.
-- **Results:** TODO.
+- **Results** (finished 2026-12-05 ~23:00 at 741.8M; ~160M in ~6 h, sharing the laptop with v31
+  and the backfill). Held-out sets, fitted servo, last 10 checkpoints averaged (724–742M,
+  = `policies/v34.npz`), `runs/analysis/review-2026-11-26/v34_eval/`:
+
+  | Set, condition | v34 held (front / behind) | v32 @ 580M (start) | v34 − start [95% CI] | v32 @ 320M | Swing p50 / p90, v34 (start) | Shaky | Settle (DLS) |
+  |---|---|---|---|---|---|---|---|
+  | `heldout_v2`, nominal | 36.6 (38.2 / 28.6) | 28.2 | +8.4 [+4.2, +12.8] | 63.6 | 7.65 / 13.7 (8.23 / 13.8) | 75% (86%) | 2.42 (1.83) |
+  | `heldout_v2`, +33 ms | 21.4 (23.8 / 9.5) | 17.0 | +4.4 [+0.6, +8.2] | 42.8 | 10.7 / 21.5 (11.3 / 21.2) | 80% (89%) | 3.13 (2.73) |
+  | voxel, nominal | 32.2 (36.4 / 20.5) | 24.8 | +7.4 [+3.6, +11.0] | 64.8 | 8.07 / 13.4 (8.91 / 14.7) | 70% (80%) | 1.75 (1.83) |
+  | voxel, +33 ms | 20.6 (25.0 / 8.3) | 14.2 | +6.4 [+3.0, +10.0] | 43.8 | 11.5 / 24.0 (11.9 / 22.5) | 73% (76%) | 2.50 (2.55) |
+
+  Reached % unchanged (79.0 vs 80.0 and 77.4 vs 77.2 nominal). Against v32 @ 320M it is
+  −27 / −33, against v31 @ 640M −47 / −44. Training: σ 0.0098 → 0.0077, mean learning rate
+  1.5e-5 → 1.2e-5, KL per update ~0.02 and explained variance 0.994–0.997 throughout (no
+  dip when the bonus started, unlike my expectation); weights moved 2.4–2.8% per 20M steps,
+  the same pace as v31/v32 late on.
+- **Decision rule: partial.** Held % is up by +7 to +8 nominal on both sets with CIs clear of
+  zero, time to settle is down (4.00 → 2.42 s on `heldout_v2`) and reached % is no worse;
+  but hand swing only moved from ~8.5 to ~7.9 mm (the "fixed" bar was under ~1 mm), three
+  quarters of its holds still swing over 2 mm, and it ends far below v32's 320M stretch. The
+  rule's next step was "more steps or a larger scale (3–4)". My 55% bet that it would get at
+  least halfway back (eval held ≥ ~45%) was wrong: the training eval ended at 32–40%, the
+  held-out sets at 32–37%.
+- **Observations:**
+  - The bonus pushes the right way (held up, settles sooner) but didn't stop the hover: the
+    hand still moves ~8 mm in the last second, and work in the last second went *up*
+    (221 → 278 mJ on `heldout_v2`), as did flips (14.7 → 15.3/s). So it holds more often
+    while hovering just as hard, rather than going still.
+  - **Why so little, a hypothesis (the user's "local minimum late in training", made more
+    precise):** the policy wasn't frozen (weights moved at the same ~3% per 20M that carried
+    v32 from holding to hovering). But the adaptive rate holds KL per update at ~0.02, and for
+    a Gaussian policy KL ≈ (Δ mean)² / (2σ²), so the mean action can move only ∝ σ per
+    update; σ was 0.05 at 100M and 0.008–0.010 here, ~6× smaller steps and ~6× narrower
+    exploration. Going from hovering to still is a coordinated change that small local
+    perturbations don't find. Untested. The direct test: this same fine-tune with σ reset to
+    its early value (~0.05).
+- **Problems:** none.
+- **Next steps** (the user decides): the final policy is v31 @ 640M either way. Options for
+  the streak bonus: a σ-reset fine-tune of v34 (tests the exploration reading), or v31's
+  config from scratch with `v3_hold_streak` (+ v33's penalty; the parked v35, stash
+  `v35 prep`), once v33's results are in.
 
 
 ## Analysis: a voxel-uniform held-out set, and hand swing (2026-12-05) — no training

@@ -1,0 +1,20 @@
+500/5000
+1000/5000
+1500/5000
+2000/5000
+2500/5000
+3000/5000
+3500/5000
+4000/5000
+4500/5000
+5000/5000
+fitted nominal      dls:g0.3   n=500 reached  83.2 held  83.0  behind held 34/65  flips  0.00  floor eps 0  self eps 1  base eps 0
+fitted nominal      file:v31_640_avg10 n=500 reached  85.8 held  83.8  behind held 47/65  flips  7.57  floor eps 0  self eps 7  base eps 0
+fitted nominal      file:v32_320_avg10 n=500 reached  74.0 held  63.6  behind held 26/65  flips 13.14  floor eps 0  self eps 17  base eps 0
+fitted nominal      file:v32_580_avg10 n=500 reached  80.0 held  28.2  behind held 21/65  flips 14.68  floor eps 1  self eps 16  base eps 1
+fitted nominal      file:v34_742_avg10 n=500 reached  79.0 held  36.6  behind held 20/65  flips 15.33  floor eps 0  self eps 18  base eps 1
+fitted cmd1         dls:g0.3   n=500 reached  83.2 held  82.8  behind held 33/65  flips  0.06  floor eps 0  self eps 1  base eps 0
+fitted cmd1         file:v31_640_avg10 n=500 reached  85.2 held  76.8  behind held 45/65  flips  7.68  floor eps 0  self eps 10  base eps 0
+fitted cmd1         file:v32_320_avg10 n=500 reached  73.6 held  42.8  behind held 18/65  flips 12.50  floor eps 1  self eps 16  base eps 1
+fitted cmd1         file:v32_580_avg10 n=500 reached  79.4 held  17.0  behind held 17/65  flips 13.97  floor eps 1  self eps 17  base eps 1
+fitted cmd1         file:v34_742_avg10 n=500 reached  77.6 held  21.4  behind held 8/65  flips 14.43  floor eps 1  self eps 17  base eps 1
