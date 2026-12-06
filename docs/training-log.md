@@ -2651,6 +2651,14 @@ out-of-distribution):
     training objective scores as a gain; if so, more training won't undo it. The 432M avg10
     above was already mid-slide; v32's best stretch is ~280–340M, so compare sampling
     schemes there as well as at 640M.
+  - **Later the same day (backfill to 568M): the "trade" reading only fits 330–480M.** Held %
+    behind the base peaked at 32–42% around 430–490M, then fell back to 21–26% by 510–560M
+    with front holding still falling (26–39%) and swing at 7.5–9 mm. The reward peaked too
+    (−440 over 450–480M, then −456, −458, −465 per 30M) and `env/action_change` has risen
+    since ~420M (0.33 → 0.37); training success is flat (~0.38). So after ~480M it is a
+    general decline that feeds itself, like the growing thrashing of v18/v19, not a trade the
+    objective approves of; "more training won't undo it" holds, for a different reason. Best
+    stretches to keep: ~330M (overall, front) and ~440–490M (behind the base).
 - **Results:** TODO (640M).
 
 
