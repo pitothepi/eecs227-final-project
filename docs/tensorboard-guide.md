@@ -183,5 +183,13 @@ matches the logged value exactly). Runs without checkpoints (v1–v13) have none
   success stays fine, but the 500-problem benchmark holds 15–20 points less and 0% on the
   stiff ideal servo. If flips/s goes flat above ~5 this early, check the policy on a stiffer
   servo before trusting its held %.
+- **Holding learned, then lost, while the reward keeps rising** (v32, voxel sampling): hand
+  swing (`v32/backfill`) falls to ~0.5 mm and `eval/held_pct` to ~70% by 200M, then from
+  ~330M the swing climbs steadily (to ~10 mm by 560M) and held % falls (72 → 18), while
+  `ep_rew_mean` keeps improving and `eval_voxel/held_behind_pct` rises (9 → 36%). KL,
+  clip fraction and explained variance stay flat, so it isn't an optimisation blow-up.
+  `eval/flips_per_s` sat at 15–18 throughout and gave no warning: the joints dithered all
+  along, below what moves the hand, until they didn't. Watch hand swing and held % for the
+  turn, and keep the checkpoints from before it.
 - **Early learning** looks like: `ep_rew` up fast, `explained_variance` past 0.5 within ~1M
   steps, `std` barely moving.

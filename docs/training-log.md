@@ -2640,6 +2640,17 @@ out-of-distribution):
     swing 3.3 mm, 42% of its held episodes swing > 2 mm). Behind the base it ties v31 on the
     voxel set (38.6 both) and is behind on `heldout_v2` (56.0 vs 60.7): voxel sampling has
     bought nothing behind the base yet.
+  - **v32's curves (backfilled eval graphs, to 560M): it learned to hold, then lost it.** Hand
+    swing fell to ~0.5 mm and eval held % rose to ~70 by 200–330M; from ~330M swing climbs
+    steadily to ~10 mm and held % falls to 18 by 560M. Meanwhile `ep_rew_mean` keeps
+    improving (−630 at 200M → −440 at 460M) and held % behind the base on the voxel eval
+    rises from 9 to 36% before slipping to ~24. KL, clip fraction and explained variance are
+    flat throughout. Flips stayed at 15–18/s from 20M on (v31's fell to 0 by 300M): the
+    joints dithered all along, too little to move the hand until ~330M. Reading (a
+    hypothesis, not tested): the front-for-behind trade seen before in voxel runs, which the
+    training objective scores as a gain; if so, more training won't undo it. The 432M avg10
+    above was already mid-slide; v32's best stretch is ~280–340M, so compare sampling
+    schemes there as well as at 640M.
 - **Results:** TODO (640M).
 
 
