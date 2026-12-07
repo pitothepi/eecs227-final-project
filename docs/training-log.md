@@ -3120,10 +3120,18 @@ out-of-distribution):
     started from a narrow, calm policy; (b) the value network and the observation
     normalisation had 250M steps of the arm's dynamics; (c) the arm had learned to move
     near targets, which the evals can't see because it never stays in the ball.
-  - **Without the option this config doesn't learn at all.** v22 did (zero-bias network,
-    `v3_smooth`, ideal servo, constant learning rate); with the switch-noise added, the
-    value network explains only ~85% here, and the adaptive rate (which holds KL at ~0.02
-    whatever the signal) may just follow that noise. Why v36 differed from v22 is open.
+  - **Without the option this config doesn't learn at all.** The earlier runs without it
+    (v21–v24 and the v22 family, the only ones; every run from v25 on had the option) all
+    learned: v22 (voxel) reached ~52% eval held by 140–160M. Their training statistics look
+    like v36's: explained variance 0.82–0.90 the whole run (so v36's ~0.85 is just what the
+    unforeseeable switches cost, not the fault), KL 0.02–0.04, clip fraction 0.13–0.19 (v36:
+    0.19–0.26). The difference is in what was trained: v36 differs from v22 in five settings at
+    once (MLP vs zero-bias network, `v3_hold` vs `v3_smooth`, randomized vs ideal servo,
+    `multi_w_fine` + clean error inputs vs `multi_w`, adaptive vs constant 3e-4 learning
+    rate), and no earlier run had any of them without the option. Suspects, untested: the
+    randomized servo (holding is harder with 20–60 ms of delay, on top of the switch noise)
+    and `v3_hold`'s reward shape. The learning rate looks less likely, since KL per update
+    (the actual step size) was about the same as v22's.
   - **On the user's "late local minimum" idea:** v36_sw learned 0 → 80% at σ ≈ 0.015 and a
     learning rate of ~1.6e-5, about as small as v34's. So small σ and lr don't stop a policy
     from moving fast when the gradient has somewhere to go. That weakens the v34 hypothesis

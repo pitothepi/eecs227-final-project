@@ -198,10 +198,14 @@ matches the logged value exactly). Runs without checkpoints (v1–v13) have none
   switch option off then on): for 250M steps `eval/held_pct` sat at 0, `eval/hand_swing_mm`
   *grew* (30 → 100–200 mm), `ep_rew_mean` went flat from ~50M, and
   `train/explained_variance` stayed around 0.85 instead of the usual 0.99, while `std` kept
-  shrinking as if training were converging. Explained variance stuck well under 0.99 is the
-  warning sign: the value network can't predict returns, so the advantages are mostly noise.
-  Turning the switch option on (target switches become time limits the value network can
-  bootstrap through) took explained variance to 0.99 within ~40M and held % from 0 to 70%
-  in 50M, at σ ≈ 0.015, so a small σ doesn't stop a policy learning once the signal is clean.
+  shrinking as if training were converging. Explained variance around 0.85 is *not* by
+  itself the sign: v22 and v24 (also without the option) sat at 0.82–0.90 the whole time
+  and learned fine, with KL and clip fraction like v36's. Without the option the value
+  network can't foresee target switches, so ~0.85 is normal there. The sign is the
+  combination: flat `ep_rew_mean`, 0% held and *growing* hand swing, for tens of millions of
+  steps. Turning the switch option on (target switches become time limits the value network
+  can bootstrap through) took explained variance to 0.99 within ~40M and held % from 0 to
+  70% in 50M, at σ ≈ 0.015, so a small σ doesn't stop a policy learning once the signal is
+  clean.
 - **Early learning** looks like: `ep_rew` up fast, `explained_variance` past 0.5 within ~1M
   steps, `std` barely moving.
