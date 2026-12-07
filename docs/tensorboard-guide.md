@@ -194,5 +194,14 @@ matches the logged value exactly). Runs without checkpoints (v1–v13) have none
   reversed too while `ep_rew_mean` went flat (not down) and `env/action_change` crept up: the
   reward barely tells holding from hovering, so a flat reward curve doesn't mean the policy
   is stable.
+- **Stuck without learning, then fast once one setting changes** (v36 → v36_sw, voxel,
+  switch option off then on): for 250M steps `eval/held_pct` sat at 0, `eval/hand_swing_mm`
+  *grew* (30 → 100–200 mm), `ep_rew_mean` went flat from ~50M, and
+  `train/explained_variance` stayed around 0.85 instead of the usual 0.99, while `std` kept
+  shrinking as if training were converging. Explained variance stuck well under 0.99 is the
+  warning sign: the value network can't predict returns, so the advantages are mostly noise.
+  Turning the switch option on (target switches become time limits the value network can
+  bootstrap through) took explained variance to 0.99 within ~40M and held % from 0 to 70%
+  in 50M, at σ ≈ 0.015, so a small σ doesn't stop a policy learning once the signal is clean.
 - **Early learning** looks like: `ep_rew` up fast, `explained_variance` past 0.5 within ~1M
   steps, `std` barely moving.

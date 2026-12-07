@@ -3042,7 +3042,104 @@ out-of-distribution):
   drift (50%); flips well under v32's 12–15/s (75%, the penalty). v36 holds less than v32 at
   250M (no switch option = the "impossible holds" noise v22 had), and gains on turning the
   option on, ending level with v32's best (40% that it clears +4).
-- **Results:** TODO.
+- **Results** (both ran to 640M; v36 handed over to v36_sw at 250M as planned; v36_sw ended
+  18:14, v35 20:28 on 2026-12-06). `runs/analysis/review-2026-11-26/v35_v36_eval/`
+  (`run.sh`, `summary.py`): avg10 of each run at 320M and 640M (the 640M ones are
+  `policies/v35.npz` and `policies/v36_sw.npz`), fitted servo, 500 problems per set.
+  - **Training curves (50-problem training evals):**
+    - *v36, switch option off, 0–250M: learned nothing.* Held 0% on both evals the whole
+      time; hand swing *grew* (30 → 100–200 mm); `ep_rew_mean` flat at about −1,600 from 50M;
+      `explained_variance` stuck around 0.85 (with the option on, runs sit at 0.99); `std`
+      fell anyway (0.13 → 0.018) and `learning_rate_mean` to 2e-5. v32 at the same step
+      (option on from scratch) held 70% / 48% (joint / voxel eval).
+    - *v36_sw, option on from 250M: learned fast.* Held 0 → 38% by 280M, 70% by 300M,
+      ~80% by 340M, and kept climbing to 84% / 88% at 640M (behind the base 80% / 74%).
+      Swing ~0.1 mm from 300M on. `explained_variance` jumped to 0.99 within ~40M. All this
+      at σ ≈ 0.015 and a learning rate of ~1.6e-5.
+    - *v35:* voxel eval held climbed steadily (64% at 220M, 76% at 320M, peak 84% at 600M,
+      78% at 640M), swing 0.1–0.2 mm from 200M on. No v32-style turn after ~330M. The
+      joint-sampled eval was flat at 70–76% from 160M.
+  - **Voxel set (the goal), held % all / front / behind, swing p90, flips/s:**
+
+    | controller | nominal | swing p90 mm | flips/s | +33 ms | swing p90 mm |
+    |---|---|---|---|---|---|
+    | DLS gain 0.3 | 74.0 / 89.4 / 31.1 | 0.66 | 0.0 | 74.0 / 89.1 / 31.8 | 1.38 |
+    | v31 @ 320M | 73.0 / 87.5 / 32.6 | 1.59 | 7.7 | 60.0 / 72.0 / 26.5 | 13.46 |
+    | v31 @ 640M | 76.6 / 88.3 / 43.9 | 1.72 | 7.7 | 71.6 / 82.9 / 40.2 | 4.36 |
+    | v32 @ 320M | 64.8 / 78.8 / 25.8 | 8.13 | 11.1 | 43.8 / 53.5 / 16.7 | 18.23 |
+    | v35 @ 320M | 73.6 / 85.3 / 40.9 | 1.02 | 6.0 | 70.2 / 83.2 / 34.1 | 2.22 |
+    | v35 @ 640M | 74.8 / 85.3 / 45.5 | 0.93 | 8.1 | 72.6 / 84.2 / 40.2 | 2.00 |
+    | v36_sw @ 320M | 69.2 / 81.0 / 36.4 | 6.61 | 1.8 | 63.0 / 75.0 / 29.5 | 15.08 |
+    | **v36_sw @ 640M** | **85.4** / 87.8 / **78.8** | 0.82 | 3.1 | **81.2** / 85.6 / **68.9** | 2.67 |
+
+  - **`heldout_v2` (joint-sampled), held % all / front / behind:**
+
+    | controller | nominal | +33 ms |
+    |---|---|---|
+    | DLS gain 0.3 | 83.0 / 91.1 / 42.9 | 82.8 / 91.1 / 41.7 |
+    | v31 @ 640M | 83.8 / 88.7 / 59.5 | 76.8 / 80.8 / 57.1 |
+    | v32 @ 320M | 63.6 / 70.0 / 32.1 | 42.8 / 47.1 / 21.4 |
+    | v35 @ 320M | 76.4 / 81.0 / 53.6 | 73.6 / 79.8 / 42.9 |
+    | v35 @ 640M | 75.8 / 80.8 / 51.2 | 75.0 / 80.8 / 46.4 |
+    | v36_sw @ 320M | 66.4 / 72.8 / 34.5 | 58.6 / 66.6 / 19.0 |
+    | **v36_sw @ 640M** | **82.2** / 84.9 / **69.0** | 78.2 / 81.5 / 61.9 |
+
+  - **Paired differences, held % [95% CI], voxel set / `heldout_v2`, nominal:**
+    - v35 vs v32, both @ 320M: +8.8 [+5.6, +11.8] / +12.8 [+9.0, +16.8] (+33 ms: +26.4 / +30.8).
+    - v35 640M vs 320M: +1.2 [−0.8, +3.2] / −0.6 [−3.0, +2.0]: no drift, no gain either.
+    - v36_sw @ 640M vs v32 @ 320M: **+20.6** [+16.6, +25.0] / +18.6 [+14.6, +22.4].
+    - v36_sw vs v35, both @ 640M: +10.6 [+7.6, +13.8] / +6.4 [+3.2, +9.8].
+    - v36_sw vs v31, both @ 640M: **+8.8** [+5.6, +12.2] / −1.6 [−4.2, +1.4] (+33 ms: +9.6 / +1.4).
+    - v35 vs v31, both @ 640M: −1.8 [−4.4, +0.6] / −8.0 [−11.2, −5.0].
+    - vs DLS: v36_sw **+11.4** [+8.2, +14.8] / −0.8 [−3.8, +2.4] (+33 ms: +7.2 / −4.6);
+      v35 +0.8 / −7.2.
+  - **Decision rules:**
+    - *v35 at 320M:* +8.8 on the voxel set and swing p90 1.02 vs 8.13 mm → **the combination
+      helps**. To the end: held stays within 1 point of 320M and swing median ~0.1 mm → **it
+      fixes v32's drift**. Which of the two changes does it is still open (both were on).
+    - *v36_sw vs v32 @ 320M:* +20.6 → **staging the option helps voxel runs**, by a lot.
+      v36 at 250M held 0%, far *worse* than v32 at 250M, not better (v22's pattern didn't
+      repeat).
+    - *Voxel "works":* **v36_sw yes**: +8.8 over v31 on the voxel set and a tie on
+      `heldout_v2` (−1.6). v35 no: a tie on the voxel set but −8.0 on `heldout_v2`.
+  - **Expectations vs. outcome:** v35 better than v32 at 320M (60%): right. v35 doesn't drift
+    (50%): right. v35's flips well under 12–15/s (75%): **wrong**, 6–8/s (mean over episodes),
+    about v31's level, while v36_sw got to 2–3/s without the extra penalty. v36 holds less
+    than v32 at 250M: right, but for the wrong reason: I expected v22's "noisy but learning",
+    and it learned nothing. v36_sw clearing +4 (40%): **wrong in the good direction**, +20.6.
+- **Observations:**
+  - **v36_sw is the best policy so far for the project's goal** (the same everywhere in
+    reach): 85% on the voxel set against DLS's 74%, and 79% behind the base where DLS gets
+    31% and v31 44%. It ties v31 and DLS on the front-heavy set at nominal and is 4.6 behind
+    DLS at +33 ms. Its hand is as still as DLS's (swing p90 0.82 vs 0.66 mm) and it settles
+    in 1.40 s vs DLS's 2.10 s.
+  - **v32 and v36_sw differ only in the 250M warm-up** (same config, same option from the
+    moment it came on). So what the warm-up gave it mattered, though the policy itself showed
+    nothing: zero holds and a growing swing. Candidate explanations, none tested:
+    (a) σ was 0.018 when the option came on, instead of 0.13 at v32's start, so v36_sw
+    started from a narrow, calm policy; (b) the value network and the observation
+    normalisation had 250M steps of the arm's dynamics; (c) the arm had learned to move
+    near targets, which the evals can't see because it never stays in the ball.
+  - **Without the option this config doesn't learn at all.** v22 did (zero-bias network,
+    `v3_smooth`, ideal servo, constant learning rate); with the switch-noise added, the
+    value network explains only ~85% here, and the adaptive rate (which holds KL at ~0.02
+    whatever the signal) may just follow that noise. Why v36 differed from v22 is open.
+  - **On the user's "late local minimum" idea:** v36_sw learned 0 → 80% at σ ≈ 0.015 and a
+    learning rate of ~1.6e-5, about as small as v34's. So small σ and lr don't stop a policy
+    from moving fast when the gradient has somewhere to go. That weakens the v34 hypothesis
+    that low σ is what kept the streak bonus from acting; it fits better that v32 @ 580M was
+    at a point the streak bonus barely changes (a local optimum, not just slow steps).
+  - **v35's two reward changes:** they stopped the drift and gave a much calmer v32, but no
+    better holding than v31 on the voxel set and worse in front (−8 on `heldout_v2`, front
+    85 vs 88 on the voxel set). The 5× action-rate penalty may make the policy slower or
+    more cautious in front; v35 settles as fast as v31 though (1.27 vs 1.23 s).
+- **Problems:** none in training. The wait loop around the held-out eval failed on a `tail`
+  typo; the eval itself finished cleanly (no errors in either log).
+- **Next steps:** v36_sw goes next to v31 as a candidate for the report and the real arm
+  (`policies/v36_sw.npz`, the avg10): the simplest next step is to run it on the arm and look
+  for the poses where v31 oscillated. Parked, each a single run if wanted: v36's recipe on
+  v35's reward (staging + streak + penalty); which half of v35 stopped the drift; a shorter
+  warm-up (50–100M, since v36's reward went flat at ~50M) to test explanation (a) vs (b).
 
 
 ## Analysis: a voxel-uniform held-out set, and hand swing (2026-12-05) — no training
