@@ -30,6 +30,7 @@ Read next: ``so101ik/pairs.py``, then ``apps/summarize_pairs.py``.
 import argparse
 import csv
 import json
+import zlib
 from pathlib import Path
 
 import so101ik  # noqa: F401  (first: sets one BLAS thread before numpy loads)
@@ -38,7 +39,7 @@ from so101ik.controllers import DLS_PRESETS, Controller
 from so101ik.keys import KeyReader
 from so101ik.operator_session import (CONTROLLERS, PausePressed, ask_what_next, load_controllers,
                                       pause_check, start_arm)
-from so101ik.pairs import Leg, leg_info, load_pairs, make_schedule, run_leg
+from so101ik.pairs import PAIRS_PATH, Leg, leg_info, load_pairs, make_schedule, run_leg
 from so101ik.ticks import save_ticks
 
 #: Pairs by default. Each is 10 legs with five controllers, about 2 minutes.
@@ -81,13 +82,14 @@ def open_results(args: argparse.Namespace) -> set[int]:
         Numbers of the finished legs.
 
     Raises:
-        SystemExit: If the folder holds a session with other settings (the leg numbers would mean
-            different legs).
+        SystemExit: If the folder holds a session with other settings or other pairs (the leg
+            numbers would mean different legs).
     """
     settings = {
         "arm": args.arm,
         "speed": args.speed,
         "controllers": args.controllers,
+        "pairs_crc": zlib.crc32(PAIRS_PATH.read_bytes()),  # changes if the pairs are redrawn
     }
     settings_path = args.out / "settings.json"
     (args.out / "ticks").mkdir(parents=True, exist_ok=True)
@@ -95,7 +97,7 @@ def open_results(args: argparse.Namespace) -> set[int]:
     if not settings_path.exists():
         settings_path.write_text(json.dumps(settings, indent=2) + "\n")
     elif json.loads(settings_path.read_text()) != settings:
-        raise SystemExit(f"{args.out} holds a session with other settings: choose another --out")
+        raise SystemExit(f"{args.out} holds a session with other settings or pairs: choose another --out")
 
     legs_path = args.out / "legs.csv"
     if not legs_path.exists():
