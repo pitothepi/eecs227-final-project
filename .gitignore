@@ -13,3 +13,15 @@ __pycache__/
 *.egg-info/
 logs/
 .pytest_cache/
+
+# Pair evaluation: the sim's tick-by-tick files (200 per session) are remade exactly in ~30 s with
+# apps/eval_pairs.py --arm sim. The real arm's (results/pairs_real_*) stay tracked: they can't be.
+results/pairs_sim_*/ticks/
+results/pairs_trial*/
+
+# Local leftovers: MuJoCo's warning log, personal notes, and single checkpoints that only fed
+# avg_check (copies of ones in runs/v31/checkpoints/).
+MUJOCO_LOG.TXT
+magic_words.txt
+runs/analysis/review-2026-11-26/ckpts/v31_s*.npz
+runs/analysis/review-2026-11-26/avg_check/run.out
