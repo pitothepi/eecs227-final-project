@@ -8,6 +8,7 @@ file is `~/.cache/huggingface/lerobot/calibration/robots/so_follower/my_awesome_
 |---|---|
 | `so101_calib_2026-11-01.json` | Original calibration. All real-arm data up to 2026-11-29 was recorded with it (`results/step_real*.csv`, `results/trace_real_*`). |
 | `so101_calib_2026-11-30.json` | Recalibration. Sim mirror (`apps/check_calibration.py`) checked; `so101ik/real_mapping.json` unchanged. |
+| `so101_calib_2026-12-07.json` | Second recalibration, live on both Windows and WSL as of 2026-12-15. The real-arm pair evaluation (`apps/eval_pairs.py`) uses this one. |
 
 How the code uses it: `so101ik/arm.py` takes each joint's zero as the middle of its
 `range_min`..`range_max`, so a calibration that swings a joint less far moves that joint's zero.
