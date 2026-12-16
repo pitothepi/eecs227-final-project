@@ -1,0 +1,1 @@
+{"reward": "v3_hold_streak_calm", "obs_layout": "multi_w_fine", "action_mode": "expo", "squash": true, "near": true, "raw_bound": 3.0, "zero_bias": false, "limit_margin": 1.0, "batch_size": 8192, "behind_practice": 0.0, "sampling": "voxel", "glides": false, "reachable": true, "switch_as_time_limit": true, "actuator": "randomized", "clean_error": true, "adaptive_lr": true}
