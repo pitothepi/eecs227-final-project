@@ -314,18 +314,32 @@ class Kinematics:
     def pose_error(self, q: np.ndarray, target: Target) -> np.ndarray:
         """Task-space error from the current pose to the target (unweighted).
 
+        Pitch goes the short way round. Roll goes the way the wrist can actually turn: roll
+        depends on the wrist alone (``roll = constant - wrist_roll``), and the wrist covers about
+        320 degrees, not a full turn. When the target is more than half a turn of wrist travel
+        away, the short way leads through the joint limit, and a controller that follows it pushes
+        the wrist into its stop and never arrives. (Until 2026-12-15 roll went the short way too;
+        see "Roll error fix" in docs/training-log.md.)
+
         Args:
             q: Joint angles, shape (5,), radians.
             target: The goal pose.
 
         Returns:
             ``[dx, dy, dz, dpitch, droll]`` = target - current, shape (5,); metres then
-            radians, with the angle errors wrapped so they take the short way round.
+            radians. dpitch is in (-pi, pi]; droll can be larger.
         """
         x = self.task(q)
         e = np.zeros(5)
         e[:3] = target.pos - x[:3]
         e[3] = wrap(target.pitch - x[3])
-        e[4] = wrap(target.roll - x[4])
+
+        # The wrist angle the short way round leads to, and the same angle whole turns away.
+        wrist_goal = q[4] - wrap(target.roll - x[4])
+        options = wrist_goal + 2.0 * np.pi * np.array([-1.0, 0.0, 1.0])
+
+        # Head for the one inside the wrist's range (the nearest to it, if the roll is out of reach).
+        outside = np.maximum(self.q_lo[4] - options, 0.0) + np.maximum(options - self.q_hi[4], 0.0)
+        e[4] = q[4] - options[np.argmin(outside)]
 
         return e

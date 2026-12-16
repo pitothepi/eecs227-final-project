@@ -123,14 +123,39 @@ def test_pitch_continuous_through_vertical(kin):
     assert min(pitches) < -np.pi / 2 < max(pitches)
 
 
-def test_pose_error_wraps(kin):
-    """Current roll 3.1 rad, target -3.1 rad: the error is the short way round (+0.083), not -6.2."""
-    roll_at_zero = kin.task(np.zeros(N_ARM))[4]
+def test_pitch_error_takes_the_short_way_round(kin):
+    """Target pitch 6.2 rad away: the error is the short way round (-0.083), not +6.2."""
     q = np.zeros(N_ARM)
-    q[4] = -(3.1 - roll_at_zero)  # roll = -wrist_roll + roll_at_zero, so this gives roll = 3.1
-    assert np.isclose(kin.task(q)[4], 3.1)
-    target = Target(pos=kin.task(q)[:3], roll=-3.1, w_roll=1.0)
-    assert np.isclose(kin.pose_error(q, target)[4], 2 * np.pi - 6.2)
+    x = kin.task(q)
+    target = Target(pos=x[:3], pitch=x[3] + 6.2, roll=x[4], w_pitch=1.0)
+
+    assert np.isclose(kin.pose_error(q, target)[3], 6.2 - 2 * np.pi)
+
+
+def test_roll_error_turns_the_wrist_the_way_it_can_go(kin):
+    """Wrist at +150 deg, target at -150 deg: 60 deg apart through the joint limit, so the error
+    points the long way round (300 deg), the only way the wrist can get there."""
+    q = np.zeros(N_ARM)
+    q[4] = np.deg2rad(150.0)
+    q_goal = np.zeros(N_ARM)
+    q_goal[4] = np.deg2rad(-150.0)
+    goal = kin.task(q_goal)
+    target = Target(pos=goal[:3], pitch=goal[3], roll=goal[4], w_pitch=1.0, w_roll=1.0)
+
+    # roll = constant - wrist_roll, so turning the wrist by -300 deg is a roll error of +300 deg.
+    assert np.isclose(kin.pose_error(q, target)[4], np.deg2rad(300.0))
+
+
+def test_roll_error_always_leads_to_a_wrist_angle_inside_the_limits(kin):
+    """For targets made from real joint poses, the roll error leads to that pose's wrist angle."""
+    rng = np.random.default_rng(0)
+
+    for _ in range(200):
+        q, q_goal = rng.uniform(kin.q_lo, kin.q_hi, size=(2, N_ARM))
+        goal = kin.task(q_goal)
+        target = Target(pos=goal[:3], pitch=goal[3], roll=goal[4], w_pitch=1.0, w_roll=1.0)
+
+        assert np.isclose(q[4] - kin.pose_error(q, target)[4], q_goal[4])
 
 
 def test_limits_from_model(kin):

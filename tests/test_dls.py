@@ -158,3 +158,20 @@ def test_explicit_gain_overrides_preset():
     """A gain passed to the constructor wins over the preset's own."""
     kin = SimArm().kin
     assert DLSController(kin, preset="fitted", gain=0.4).gain == 0.4
+
+
+@pytest.mark.parametrize("preset", ["naive", "fitted"])
+def test_dls_turns_the_wrist_the_long_way_when_the_short_way_is_blocked(arm, preset):
+    """Wrist at +150 deg, target at -150 deg: the short way crosses the joint limit, and DLS used
+    to push against it forever. It must go round the other way and arrive."""
+    q_start = HOME_Q.copy()
+    q_start[4] = np.deg2rad(150.0)
+    q_goal = HOME_Q.copy()
+    q_goal[4] = np.deg2rad(-150.0)
+    goal = arm.kin.task(q_goal)
+    target = Target(pos=goal[:3], pitch=goal[3], roll=goal[4], w_pitch=1.0, w_roll=1.0)
+
+    arm.reset(q_start)
+    log = run_to_target(arm, DLSController(arm.kin, preset=preset), target, ticks=240)
+
+    assert within_tolerance(log["err"][-1], target)
