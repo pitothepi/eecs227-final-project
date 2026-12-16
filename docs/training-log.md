@@ -3338,12 +3338,26 @@ out-of-distribution):
     above gives v36_sw - DLS = +27.9 +/- 0.4, against +27.5 on all of them
     (`final_eval/balance_bias.py`). It evens out the coverage but barely reduces the noise: a set
     of 40 still scatters by 4-7 points.
-  - *This set is harder than average for DLS.* In the sim (`results/pairs_sim_*`), held of 40 at
-    1.0 / 0.3: naive 10 / 8, DLS 19 / 16, v31 31 / 31, v35 33 / 34, v36_sw 35 / 36. DLS's 48% at
-    full speed compares with 64% on the 415 (the first draw gave 62%), so the gap here (+40) overstates
-    the typical one (+27). Not redrawn again: choosing pairs by their results *would* be a bias. So:
-    compare the real arm with the sim on the same pairs, and take the size of the gap from
-    sim-results.md.
+  - *This set is harder than average for DLS.* Not redrawn again: choosing pairs by their results
+    *would* be a bias. So: compare the real arm with the sim on the same pairs, and take the size of
+    the gap from a large set (numbers in the next item).
+- **Every target asks for the whole pose** (both orientation weights 1; user's decision, 2026-12-16,
+  before any real-arm run). At first the weights were drawn like the benchmark's (0, 0.1 or 1), so 14
+  of the 40 targets were position only. But low weights exist for targets a 5-joint arm can't fully
+  meet, and these all come from real joint poses. With full weights every leg is the same task, scored
+  on all five numbers. The poses didn't change.
+  - *It matters a little.* The 415 unmixed problems, random start, speed 1.0, drawn weights -> full
+    (`final_eval/full_weights.py`): held % naive 29.6 -> 29.4, DLS 64.1 -> 60.7, v31 83.6 -> 82.2,
+    v35 82.2 -> 78.3, v36_sw 91.6 -> 93.3. v36_sw - DLS: +27.5 -> +32.5 [+27.7, +37.3].
+  - *In the sim, these pairs* (`results/pairs_sim_*`), held of 40 at 1.0 / 0.3: naive 12 / 8,
+    DLS 20 / 17, v31 30 / 30, v35 27 / 29, v36_sw 36 / 39. So v36_sw - DLS is +40 here at full speed,
+    against +32.5 on the 415: these pairs somewhat overstate it. `sim-results.md` still uses the drawn
+    weights, so don't compare the real-arm results with it directly.
+- **Time and effort:** `apps/summarize_pairs.py` also compares time to reach and settle, joint travel
+  and control effort, on the moves both a controller and DLS held. Effort is the squared motor current
+  (real) or torque (sim), summed over joints and time (`ticks.effort`). Units differ, so compare
+  controllers within one arm, never real with sim. The servos' current reading is untested until the
+  first real run.
 - **Real-arm results:** to be filled in.
 
 

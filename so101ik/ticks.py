@@ -17,12 +17,20 @@ Arrays (T = number of ticks, 30 per second):
 * ``weights``: how much the goal's pitch and roll matter, shape (T, 2), 0 to 1.
 * ``err``: pose error, target minus measured, shape (T, 5) (roll goes the way the wrist can turn).
 
+How hard the motors work, shape (T, 5) each (NaN where a reading failed):
+
+* real arm: ``current`` (A), ``load`` (-1 to 1, the share of full voltage the servo applies),
+  ``voltage`` (V) and ``temperature`` (deg C), as the servos report them.
+* sim: ``torque`` (N m).
+
 Numpy only (runtime-safe). Read next: ``so101ik/loop.py`` (where the rows come from).
 """
 
 from pathlib import Path
 
 import numpy as np
+
+from so101ik.arm import CONTROL_HZ
 
 
 def save_ticks(rows: list[dict], path: Path) -> None:
@@ -37,6 +45,11 @@ def save_ticks(rows: list[dict], path: Path) -> None:
     arrays["target"] = [[*target.pos, target.pitch, target.roll] for target in targets]
     arrays["weights"] = [[target.w_pitch, target.w_roll] for target in targets]
 
+    # Motor readings, if the run logged them (Arm.read_telemetry).
+    if "telemetry" in rows[0]:
+        for key in rows[0]["telemetry"]:
+            arrays[key] = [row["telemetry"][key] for row in rows]
+
     path.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(path, **{key: np.array(a, dtype=np.float32) for key, a in arrays.items()})
 
@@ -49,3 +62,27 @@ def load_ticks(path: Path) -> dict[str, np.ndarray]:
     """
     with np.load(path) as data:
         return {key: data[key] for key in data.files}
+
+
+def effort(run: dict[str, np.ndarray]) -> tuple[float, str]:
+    """Control effort of a run: current squared (real) or torque squared (sim), summed over time.
+
+    The squares, added over the joints and integrated over the run, are the usual "control effort"
+    cost, and proportional to how much the motors heat up. It includes holding the arm up. The real
+    and the sim numbers have different units: compare controllers within one arm, not across arms.
+
+    Args:
+        run: The arrays of one run (load_ticks).
+
+    Returns:
+        ``(value, unit)``: in "A^2 s" or "N^2 m^2 s"; NaN if over a tenth of the ticks have no reading.
+    """
+    key, unit = ("torque", "N^2 m^2 s") if "torque" in run else ("current", "A^2 s")
+    if key not in run:
+        return float("nan"), unit
+
+    per_tick = np.sum(run[key].astype(float) ** 2, axis=1)  # (T,)
+    if np.mean(np.isnan(per_tick)) > 0.1:
+        return float("nan"), unit
+
+    return float(np.nanmean(per_tick) * len(per_tick) / CONTROL_HZ), unit

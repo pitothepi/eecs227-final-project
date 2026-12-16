@@ -5,7 +5,9 @@ how controllers cope with awkward starts. Here every move goes between two rando
 
 **Pairs.** A pair is two random joint poses, A and B, spread evenly over the space the arm can
 reach. Each gives a target (where the gripper is in that pose). Because the targets come from
-joint poses, we always know one way to get there, whether or not any controller can.
+joint poses, we always know one way to get there, whether or not any controller can. So every
+target asks for all of it: position, pitch and roll, with both orientation weights at 1. Lower
+weights are for targets the arm can't fully meet, and there are none here.
 
 **Legs.** A leg is one controller moving from A to B, or from B to A, for 8 s, scored by
 ``benchmark.score_episode``. Afterwards a *script*, not a controller, moves the arm to the exact
@@ -32,7 +34,7 @@ import numpy as np
 from so101ik.arm import CONTROL_HZ, Arm
 from so101ik.benchmark import EPISODE_TICKS, SETTLE_S, Problem, score_episode
 from so101ik.controllers import Controller
-from so101ik.kinematics import HOME_Q, WEIGHT_CHOICES, Kinematics, Target
+from so101ik.kinematics import HOME_Q, Kinematics, Target
 from so101ik.loop import run_loop
 
 #: The committed pairs.
@@ -101,9 +103,9 @@ class Leg:
 def make_pairs(n: int, seed: int) -> list[Pair]:
     """Draw n pairs, spread evenly over the space the arm can reach.
 
-    The poses and orientation weights come from the same distributions as the voxel benchmark's
+    The poses come from the same distribution as the voxel benchmark's
     (``benchmark.make_voxel_benchmark``: every 4 cm voxel equally likely), without its "mixed"
-    targets, which are often impossible. Of BALANCE_DRAWS such sets, the one whose ends match the
+    targets, which are often impossible. Unlike there, pitch and roll always count in full. Of BALANCE_DRAWS such sets, the one whose ends match the
     reachable space best is kept. That choice looks at positions only, never at how a controller
     does, so it favours nobody.
 
@@ -116,7 +118,6 @@ def make_pairs(n: int, seed: int) -> list[Pair]:
     """
     # Imported here: they need MuJoCo, and the rest of this module must run without it.
     from so101ik.benchmark import benchmark_pose_pool
-    from so101ik.sampling import WEIGHT_PROBS
     from so101ik.sim import SimArm
 
     sim = SimArm()
@@ -132,12 +133,9 @@ def make_pairs(n: int, seed: int) -> list[Pair]:
     edges = np.quantile(positions.reshape(-1, 3), cuts, axis=0)  # (slices - 1, 3)
     best = int(np.argmin([unevenness(ends, edges) for ends in positions]))
 
-    pairs = []
-    for q_pair in q[best].reshape(n, 2, 5):
-        weights = rng.choice(WEIGHT_CHOICES, size=(2, 2), p=WEIGHT_PROBS)
-        pairs.append(build_pair(q_pair, weights))
+    full_weights = np.ones((2, 2))  # every target is reachable, so nothing has to give way
 
-    return pairs
+    return [build_pair(q_pair, full_weights) for q_pair in q[best].reshape(n, 2, 5)]
 
 
 def unevenness(ends: np.ndarray, edges: np.ndarray) -> float:
@@ -303,7 +301,12 @@ def run_leg(
     q_start = arm.read_q()
 
     target = replace(pair.targets[leg.goal], speed=speed)
-    ticks = run_loop(arm, controller, lambda t: target, EPISODE_TICKS, lambda row: check())
+
+    def on_tick(row: dict) -> None:
+        row["telemetry"] = arm.read_telemetry()
+        check()
+
+    ticks = run_loop(arm, controller, lambda t: target, EPISODE_TICKS, on_tick)
     if len(ticks) < EPISODE_TICKS:
         raise KeyboardInterrupt  # run_loop catches Ctrl-C itself and returns early
 

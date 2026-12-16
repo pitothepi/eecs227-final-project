@@ -84,6 +84,13 @@ def test_committed_pairs_are_reachable_by_construction():
             np.testing.assert_allclose(kin.pose_error(q, target), 0.0, atol=1e-9)
 
 
+def test_committed_pairs_ask_for_the_whole_pose():
+    """Every target is reachable, so pitch and roll count in full in all of them."""
+    for pair in load_pairs():
+        for target in pair.targets:
+            assert (target.w_pitch, target.w_roll) == (1.0, 1.0)
+
+
 def test_unevenness_is_zero_only_when_every_slice_has_its_share():
     """Five equal slices per axis: one end in each scores 0, all ends in one slice scores high."""
     edges = np.tile(np.array([[0.2], [0.4], [0.6], [0.8]]), (1, 3))

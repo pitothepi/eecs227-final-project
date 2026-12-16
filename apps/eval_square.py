@@ -39,7 +39,7 @@ from so101ik.operator_session import (CONTROLLERS, PausePressed, ask_what_next, 
                                       pause_check, start_arm)
 from so101ik.pairs import reset_to
 from so101ik.plots import compare_traces_figure
-from so101ik.ticks import load_ticks, save_ticks
+from so101ik.ticks import effort, load_ticks, save_ticks
 from so101ik.trajectories import DEFAULT_CENTER, DEFAULT_SIZE, square
 
 #: Seconds per lap. Shorter = a faster target: larger errors, dominated by how late the servos are.
@@ -97,10 +97,14 @@ def trace_once(arm: Arm, controller: Controller, shape, keys: KeyReader) -> list
     """
     check = pause_check(keys)
 
+    def on_tick(row: dict) -> None:
+        row["telemetry"] = arm.read_telemetry()
+        check()
+
     while True:
         try:
             reset_to(arm, HOME_Q, check)
-            rows = run_trace(arm, controller, shape, PERIOD_S, LAPS, APPROACH_S, lambda row: check())
+            rows = run_trace(arm, controller, shape, PERIOD_S, LAPS, APPROACH_S, on_tick)
         except PausePressed:
             choice = ask_what_next(arm, keys, can_fail=False)
             if choice == "r":
@@ -158,15 +162,17 @@ def report(folders: list[Path]) -> None:
 
     for folder_name, runs in sessions.items():
         print(f"\n### {folder_name}\n")
-        print("| controller | tracking error, mm: RMS / max | shape error, mm: RMS / max | pitch RMS, deg |")
-        print("|---|---|---|---|")
+        print("| controller | tracking error, mm: RMS / max | shape error, mm: RMS / max | pitch RMS, deg | effort |")
+        print("|---|---|---|---|---|")
 
         for name, run in runs.items():
             m = measure(run, outline)
             # Without --level the pitch is free, so its error means nothing.
             pitch = f"{m['pitch_rms_deg']:.1f}" if run["weights"][0, 0] > 0 else "(free)"
+            value, unit = effort(run)
+            effort_text = f"{value:.2f} {unit}" if np.isfinite(value) else "-"
             print(f"| {name} | {m['tracking_rms_mm']:.1f} / {m['tracking_max_mm']:.1f} "
-                  f"| {m['shape_rms_mm']:.1f} / {m['shape_max_mm']:.1f} | {pitch} |")
+                  f"| {m['shape_rms_mm']:.1f} / {m['shape_max_mm']:.1f} | {pitch} | {effort_text} |")
 
     figure_path = folders[0] / ("square_vs_" + folders[1].name if len(folders) > 1 else "square")
     fig = compare_traces_figure(sessions, np.array(DEFAULT_CENTER))

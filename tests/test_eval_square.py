@@ -9,7 +9,7 @@ from so101ik.kinematics import HOME_Q
 from so101ik.loop import run_loop
 from so101ik.pairs import load_pairs
 from so101ik.sim import SimArm
-from so101ik.ticks import load_ticks, save_ticks
+from so101ik.ticks import effort, load_ticks, save_ticks
 from test_pairs import ScriptedKeys, load_app
 
 
@@ -64,3 +64,14 @@ def test_square_session_redoes_skips_and_saves(tmp_path, monkeypatch, capsys):
     assert [path.name for path in out.glob("*.npz")] == ["fitted.npz"]
     assert len(load_ticks(out / "fitted.npz")["t"]) == 60  # the redone run, complete
     assert (out / "square.png").exists() and "| fitted |" in capsys.readouterr().out
+
+
+def test_effort_adds_squares_over_joints_and_time():
+    """Five joints at 2 A for 3 s is 5 * 4 * 3 = 60 A^2 s; a few lost readings don't matter, many do."""
+    current = np.full((90, 5), 2.0)
+    assert effort({"current": current}) == (60.0, "A^2 s")
+
+    current[:5] = np.nan
+    assert np.isclose(effort({"current": current})[0], 60.0)
+    current[:50] = np.nan
+    assert np.isnan(effort({"current": current})[0])

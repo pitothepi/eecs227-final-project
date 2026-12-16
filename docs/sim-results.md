@@ -20,7 +20,8 @@ roll error fix ("Roll error fix" in [training-log.md](training-log.md)). Generat
 **Which older numbers still hold.** Home-start results elsewhere in the repo are unaffected by the fix.
 Random-start results from before 2026-12-15 (the training log's, REVIEW.md's, and
 `results/reach_*_random_*.csv`) are too low: use these instead. Real-arm results and the sim runs
-of the same moves are separate: `results/pairs_*` and `results/square_*`. (v31 differs from its
+of the same moves are separate: `results/pairs_*` and `results/square_*`. The pairs ask for
+pitch and roll in full; here each counts 0, 0.1 or 1 (compared in `final_eval/full_weights.txt`). (v31 differs from its
 training-log entry by a fraction of a point: the deployed file averages 624-640M, that entry's 622-640M.)
 
 

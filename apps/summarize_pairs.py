@@ -1,12 +1,13 @@
-"""Tables for the pair evaluation: one Markdown table per results folder.
+"""Tables for the pair evaluation: two Markdown tables per results folder.
 
 Example (from the repo root)::
 
     uv run python apps/summarize_pairs.py results/pairs_real_s1 results/pairs_sim_s1
 
 For each controller: how many legs it reached and held (overall, and by where the target is),
-how long it took to settle, how much the hand swings once there, and how its held % compares with
-damped least squares on the same legs. Legs the operator skipped count nowhere, and drop out of the
+how much the hand swings once there, and how its held % compares with damped least squares on the
+same legs. The second table compares times, joint travel and control effort (``ticks.effort``)
+on the moves both held. Legs the operator skipped count nowhere, and drop out of the
 comparison for both sides. Legs marked as failures count as not held.
 
 The 95% interval of the comparison redraws whole *pairs* at random (a bootstrap): the legs of a pair
@@ -23,6 +24,8 @@ from pathlib import Path
 import so101ik  # noqa: F401  (first: sets one BLAS thread before numpy loads)
 
 import numpy as np
+
+from so101ik.ticks import effort, load_ticks
 
 #: The controller the others are compared with: damped least squares tuned for the real servos.
 BASELINE = "fitted"
@@ -45,7 +48,8 @@ def load_legs(folder: Path) -> list[dict]:
         row["pair"] = int(row["pair"])
         row["reached"] = row["reached"] == "True"
         row["held"] = row["held"] == "True"
-        for key in ("target_x", "time_to_settle_s", "final_pos_mm", "hand_swing_mm"):
+        for key in ("target_x", "time_to_reach_s", "time_to_settle_s", "path_len_rad", "final_pos_mm",
+                    "hand_swing_mm"):
             row[key] = float(row[key]) if row[key] else float("nan")
 
     return rows
@@ -106,25 +110,38 @@ def held_difference(legs: list[dict], baseline: list[dict]) -> str:
     return f"{100 * total.sum() / moves.sum():+.0f} [{low:+.0f}, {high:+.0f}]"
 
 
-def settle_times(legs: list[dict], baseline: list[dict]) -> str:
-    """Median time to settle on the moves both held: "its own (the baseline's)", seconds.
+def shared_median(legs: list[dict], baseline: list[dict], key: str) -> str:
+    """Median of a column on the moves both held: "its own (the baseline's)".
 
     Only shared moves: otherwise a controller that fails the long moves would look fast.
     """
     a, b = by_move(legs), by_move(baseline)
     both = [move for move in a.keys() & b.keys() if a[move]["held"] and b[move]["held"]]
-    if not both:
+    own, other = [np.array([x[move][key] for move in both]) for x in (a, b)]
+    if not both or not np.isfinite(own).any() or not np.isfinite(other).any():
         return "-"
 
-    own = np.median([a[move]["time_to_settle_s"] for move in both])
-    other = np.median([b[move]["time_to_settle_s"] for move in both])
+    return f"{np.nanmedian(own):.2f} ({np.nanmedian(other):.2f})"
 
-    return f"{own:.2f} ({other:.2f})"
+
+def add_effort(folder: Path, rows: list[dict]) -> str:
+    """Fill in each leg's "effort" from its tick file (NaN without one), and return the unit."""
+    units = set()
+
+    for row in rows:
+        path = folder / "ticks" / f"leg_{int(row['leg']):03d}_{row['controller']}.npz"
+        row["effort"] = float("nan")
+        if path.exists():
+            row["effort"], unit = effort(load_ticks(path))
+            units.add(unit)
+
+    return units.pop() if units else "no tick files"
 
 
 def summarize(folder: Path) -> str:
-    """The Markdown table for one results folder."""
+    """The Markdown tables for one results folder."""
     rows = load_legs(folder)
+    unit = add_effort(folder, rows)
     legs = [row for row in rows if row["status"] != "skipped"]
     controllers = sorted({leg["controller"] for leg in legs},
                          key=lambda name: (name not in ("naive", BASELINE), name != "naive", name))
@@ -135,9 +152,9 @@ def summarize(folder: Path) -> str:
         f"{sum(leg['status'] == 'failed' for leg in legs)} marked failed",
         "",
         "| controller | reached | held | held front | held side | held behind "
-        f"| held vs {BASELINE}, points [95%] | settle, s ({BASELINE}) | final mm, median "
+        f"| held vs {BASELINE}, points [95%] | final mm, median "
         "| swing mm, p50 / p90 |",
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
 
     for name in controllers:
@@ -150,11 +167,24 @@ def summarize(folder: Path) -> str:
             count(own, "held"),
             *zones,
             versus,
-            settle_times(own, baseline),
             percentile(own, "final_pos_mm", 50),
             f"{percentile(own, 'hand_swing_mm', 50)} / {percentile(own, 'hand_swing_mm', 90)}",
         ]
         lines.append("| " + " | ".join(cells) + " |")
+
+    lines += [
+        "",
+        f"Medians over the moves that both it and {BASELINE} held ({BASELINE}'s in brackets):",
+        "",
+        f"| controller | time to reach, s | time to settle, s | joint travel, rad | effort, {unit} |",
+        "|---|---|---|---|---|",
+    ]
+    for name in controllers:
+        if name == BASELINE:
+            continue
+        own = [leg for leg in legs if leg["controller"] == name]
+        keys = ("time_to_reach_s", "time_to_settle_s", "path_len_rad", "effort")
+        lines.append(f"| {name} | " + " | ".join(shared_median(own, baseline, k) for k in keys) + " |")
 
     return "\n".join(lines)
 

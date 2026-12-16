@@ -10,8 +10,8 @@ import json
 import numpy as np
 import pytest
 
-from so101ik.arm import (ADDR_HOMING_OFFSET, ADDR_TORQUE_ENABLE, GRIPPER_ID, GRIPPER_RANGE, JOINT_IDS, RealArm, load_calibration,
-                         rad_to_ticks, ticks_to_rad)
+from so101ik.arm import (ADDR_HOMING_OFFSET, ADDR_TORQUE_ENABLE, GRIPPER_ID, GRIPPER_RANGE, JOINT_IDS, TELEMETRY_KEYS,
+                         RealArm, ScsBus, load_calibration, rad_to_ticks, ticks_to_rad)
 
 #: The user's LeRobot calibration (2026-11), so the ranges are realistic.
 CALIBRATION = {
@@ -271,3 +271,49 @@ def test_calibration_mismatch_is_reported_per_servo(tmp_path):
 
     stored[3] += 5
     assert len(arm.calibration_mismatches()) == 1 and "elbow_flex" in arm.calibration_mismatches()[0]
+
+
+def test_telemetry_failures_give_nans_then_switch_it_off(tmp_path, capsys):
+    """A failed read gives NaNs; after three in a row the bus isn't asked again, with one warning.
+    One good read in between starts the count again."""
+    bus = FakeBus(mid_positions())
+    good = {key: np.ones(5) for key in TELEMETRY_KEYS}
+    answers = [None, None, good, None, None, None]
+    asked = []
+
+    def read_telemetry():
+        asked.append(1)
+        return answers[len(asked) - 1]
+
+    bus.read_telemetry = read_telemetry
+    arm = make_arm(tmp_path, bus)
+    readings = [arm.read_telemetry() for _ in range(10)]
+
+    assert len(asked) == 6
+    assert [bool(np.isnan(r["current"]).all()) for r in readings] == [True, True, False] + [True] * 7
+    assert capsys.readouterr().out.count("WARNING") == 1
+
+
+def test_bus_decodes_telemetry_registers():
+    """Raw register bytes become amps, drive share, volts and degrees, with each field's sign bit."""
+    from types import SimpleNamespace
+
+    import scservo_sdk as scs
+
+    # Registers 60..70: load -250 (bit 10 set), 12.1 V, 35 C, ..., current -100 counts (bit 15 set).
+    load, current = 250 | 0x400, 100 | 0x8000
+    block = [load & 0xFF, load >> 8, 121, 35, 0, 0, 0, 0, 0, current & 0xFF, current >> 8]
+
+    reader = scs.GroupSyncRead(None, None, 60, 11)
+    for servo_id in JOINT_IDS:
+        reader.addParam(servo_id)
+        reader.data_dict[servo_id] = block
+    reader.txRxPacket = lambda: scs.COMM_SUCCESS
+    bus = SimpleNamespace(_telemetry_reader=reader, _scs=scs)
+
+    values = ScsBus.read_telemetry(bus)
+
+    np.testing.assert_allclose(values["load"], -0.25)
+    np.testing.assert_allclose(values["current"], -0.65)
+    np.testing.assert_allclose(values["voltage"], 12.1)
+    np.testing.assert_allclose(values["temperature"], 35)

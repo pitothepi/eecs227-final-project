@@ -59,6 +59,22 @@ ADDR_TORQUE_ENABLE = 40
 ADDR_ACCELERATION = 41
 ADDR_GOAL_POSITION = 42
 ADDR_PRESENT_POSITION = 56
+ADDR_PRESENT_LOAD = 60  # two bytes, 0.1% of full motor drive; bit 10 is the sign
+ADDR_PRESENT_VOLTAGE = 62  # one byte, 0.1 V
+ADDR_PRESENT_TEMPERATURE = 63  # one byte, degrees C
+ADDR_PRESENT_CURRENT = 69  # two bytes, AMPS_PER_COUNT; bit 15 is the sign
+
+#: Present_Current's unit, amperes per count (Feetech's STS3215 memory table).
+AMPS_PER_COUNT = 0.0065
+
+#: What read_telemetry returns on the real arm, one value per joint: motor current (A), motor drive
+#: (-1 to 1, the share of full voltage the servo applies), supply voltage (V), temperature (deg C).
+TELEMETRY_KEYS = ("current", "load", "voltage", "temperature")
+
+#: Telemetry reads that may fail in a row before telemetry is switched off. Each failure makes the
+#: loop wait ~35 ms, longer than a control tick, so a servo that never answers would spoil the
+#: control. Higher = more patient, but more late ticks.
+MAX_TELEMETRY_FAILURES = 3
 
 #: Servo settings written at enable(), as LeRobot's SO-101 follower sets them, so the arm
 #: behaves as it did under LeRobot. Higher P = stiffer and faster, but more overshoot and
@@ -105,6 +121,14 @@ class Arm(Protocol):
 
     def read_gripper(self) -> float:
         """Gripper jaw angle as of the last reading, radians, sim convention (GRIPPER_RANGE)."""
+        ...
+
+
+    def read_telemetry(self) -> dict[str, np.ndarray]:
+        """How hard the motors are working: name -> one value per joint, shape (5,).
+
+        The real arm gives TELEMETRY_KEYS; the sim gives "torque" (N m). For logging only.
+        """
         ...
 
 
@@ -272,6 +296,12 @@ class ScsBus:
         for servo_id in ALL_IDS:
             self._reader.addParam(servo_id)
 
+        # Telemetry is a second, separate request, so it can't disturb the position reads.
+        self._telemetry_reader = scs.GroupSyncRead(
+            self._port, self._packet, ADDR_PRESENT_LOAD, ADDR_PRESENT_CURRENT + 2 - ADDR_PRESENT_LOAD)
+        for servo_id in JOINT_IDS:
+            self._telemetry_reader.addParam(servo_id)
+
 
     def read_positions(self, ids: list[int]) -> dict[int, int] | None:
         """Read Present_Position of the given servos (a subset of ALL_IDS).
@@ -293,6 +323,31 @@ class ScsBus:
             positions[servo_id] = decode_sign_magnitude(raw)
 
         return positions
+
+
+    def read_telemetry(self) -> dict[str, np.ndarray] | None:
+        """Read load, voltage, temperature and current of the five arm joints in one request.
+
+        Returns:
+            One array per TELEMETRY_KEYS, shape (5,), or None if any servo didn't answer.
+        """
+        reader = self._telemetry_reader
+        if reader.txRxPacket() != self._scs.COMM_SUCCESS:
+            return None
+
+        values = {key: np.zeros(5) for key in TELEMETRY_KEYS}
+        for i, servo_id in enumerate(JOINT_IDS):
+            if not reader.isAvailable(servo_id, ADDR_PRESENT_CURRENT, 2):
+                return None
+
+            load = reader.getData(servo_id, ADDR_PRESENT_LOAD, 2)
+            current = reader.getData(servo_id, ADDR_PRESENT_CURRENT, 2)
+            values["load"][i] = decode_sign_magnitude(load, sign_bit=10) / 1000
+            values["current"][i] = decode_sign_magnitude(current, sign_bit=15) * AMPS_PER_COUNT
+            values["voltage"][i] = reader.getData(servo_id, ADDR_PRESENT_VOLTAGE, 1) / 10
+            values["temperature"][i] = reader.getData(servo_id, ADDR_PRESENT_TEMPERATURE, 1)
+
+        return values
 
 
     def write_positions(self, raw: dict[int, int]) -> None:
@@ -373,6 +428,7 @@ class RealArm(Arm):
         self._bus = bus if bus is not None else ScsBus(port)
 
         self.read_failures = 0
+        self._telemetry_failures = 0  # in a row; at MAX_TELEMETRY_FAILURES telemetry stays off
         self._last_raw: dict[int, int] | None = None
         self._enabled = False
         self._closed = False
@@ -429,6 +485,30 @@ class RealArm(Arm):
         self._bus.write_positions(raw)
 
         self._last_q_cmd = np.array(q_cmd, dtype=float)
+
+
+    def read_telemetry(self) -> dict[str, np.ndarray]:
+        """Current, load, voltage and temperature per joint (see TELEMETRY_KEYS), for logging.
+
+        Takes about 2 ms. Never raises and never touches the position readings: a failed read gives
+        NaNs, and after MAX_TELEMETRY_FAILURES in a row it stops asking for the rest of the session.
+
+        Returns:
+            One array per TELEMETRY_KEYS, shape (5,).
+        """
+        missing = {key: np.full(5, np.nan) for key in TELEMETRY_KEYS}
+        if self._telemetry_failures >= MAX_TELEMETRY_FAILURES:
+            return missing
+
+        values = self._bus.read_telemetry()
+        if values is not None:
+            self._telemetry_failures = 0
+            return values
+
+        self._telemetry_failures += 1
+        if self._telemetry_failures == MAX_TELEMETRY_FAILURES:
+            print("\nWARNING: the servos don't answer telemetry reads: no current or load from here on")
+        return missing
 
 
     def set_gripper(self, is_open: bool) -> None:

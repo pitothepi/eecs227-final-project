@@ -164,6 +164,11 @@ class SimArm(Arm):
         return self.data.qpos[:5].copy()
 
 
+    def read_telemetry(self) -> dict[str, np.ndarray]:
+        """The torque each servo applies now, ``{"torque": shape (5,)}``, N m (for logging)."""
+        return {"torque": self.data.actuator_force[:5].copy()}
+
+
     def write_q_cmd(self, q_cmd: np.ndarray) -> None:
         """Command joint positions and advance the simulation by one control tick.
 

@@ -1,0 +1,10 @@
+mix  naive   held  29.6  vs DLS -34.5 [-39.5, -29.2]  settle, s (DLS) 4.72 (2.25)  n=415
+mix  fitted  held  64.1  vs DLS  +0.0 [+0.0, +0.0]  settle, s (DLS) 2.48 (2.48)  n=415
+mix  v31     held  83.6  vs DLS +19.5 [+14.7, +24.3]  settle, s (DLS) 1.27 (2.47)  n=415
+mix  v35     held  82.2  vs DLS +18.1 [+13.3, +22.9]  settle, s (DLS) 1.30 (2.47)  n=415
+mix  v36_sw  held  91.6  vs DLS +27.5 [+22.4, +32.5]  settle, s (DLS) 1.43 (2.47)  n=415
+full naive   held  29.4  vs DLS -31.3 [-36.6, -26.3]  settle, s (DLS) 4.77 (2.63)  n=415
+full fitted  held  60.7  vs DLS  +0.0 [+0.0, +0.0]  settle, s (DLS) 3.00 (3.00)  n=415
+full v31     held  82.2  vs DLS +21.4 [+17.1, +26.0]  settle, s (DLS) 1.37 (3.00)  n=415
+full v35     held  78.3  vs DLS +17.6 [+12.8, +22.4]  settle, s (DLS) 1.40 (3.00)  n=415
+full v36_sw  held  93.3  vs DLS +32.5 [+27.7, +37.3]  settle, s (DLS) 1.50 (3.07)  n=415

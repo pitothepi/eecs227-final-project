@@ -92,12 +92,12 @@ WSL-only. (The skipped tests run the simulator.)
 
 ### The real-arm evaluation (random pose to random pose)
 
-Every controller moves between the same 20 pairs of random poses, in both directions, taking
-turns; a script puts the arm at each start pose (`so101ik/pairs.py` explains the design). On
+Every controller moves between the same 20 pairs of random poses (position, pitch and roll all
+count in full), in both directions, taking turns; a script puts the arm at each start pose (`so101ik/pairs.py` explains the design). On
 native Windows:
 
 ```powershell
-uv run python apps/eval_pairs.py --port COM7 --speed 0.3 --pairs 1 --out results/pairs_trial  # ~2 min
+uv run python apps/eval_pairs.py --port COM7 --speed 0.3 --pairs 1 --out results/pairs_trial2 # ~2 min
 uv run python apps/eval_pairs.py --port COM7 --speed 1.0                                      # ~40 min
 uv run python apps/eval_pairs.py --port COM7 --speed 0.3                                      # ~40 min
 uv run python apps/summarize_pairs.py results/pairs_real_s1 results/pairs_sim_s1              # tables
@@ -106,8 +106,8 @@ uv run python apps/eval_square.py --plot results/square_real_s1 results/square_s
 ```
 
 `apps/eval_square.py` traces a square with every controller and draws them side by side.
-Both save the whole motion of every run (joints, commands, gripper pose and target, 30 times a
-second): `so101ik/ticks.py` says how to load it. `results/pairs_coverage.png` shows the pairs,
+Both save the whole motion of every run (joints, commands, gripper pose and target, motor current
+or torque, 30 times a second): `so101ik/ticks.py` says how to load it. `results/pairs_coverage.png` shows the pairs,
 and [docs/sim-results.md](docs/sim-results.md) has all the final sim numbers.
 
 SPACE stops the arm at any moment; then SPACE or R redoes the leg, S skips it, F counts it as a
