@@ -10,7 +10,7 @@ import json
 import numpy as np
 import pytest
 
-from so101ik.arm import (ADDR_TORQUE_ENABLE, GRIPPER_ID, GRIPPER_RANGE, JOINT_IDS, RealArm, load_calibration,
+from so101ik.arm import (ADDR_HOMING_OFFSET, ADDR_TORQUE_ENABLE, GRIPPER_ID, GRIPPER_RANGE, JOINT_IDS, RealArm, load_calibration,
                          rad_to_ticks, ticks_to_rad)
 
 #: The user's LeRobot calibration (2026-11), so the ranges are realistic.
@@ -254,3 +254,20 @@ def test_read_gripper_maps_ticks_to_the_sim_jaw_angle(tmp_path):
         bus.positions[6] = ticks
         arm.read_q()
         assert arm.read_gripper() == pytest.approx(angle)
+
+
+def test_calibration_mismatch_is_reported_per_servo(tmp_path):
+    """Offsets stored in the servos (sign-magnitude, bit 11) are compared with the file's."""
+    bus = FakeBus(mid_positions())
+    stored = {entry["id"]: entry["homing_offset"] for entry in CALIBRATION.values()}
+
+    def read_byte(servo_id: int, address: int) -> int:
+        raw = abs(stored[servo_id]) | (0x800 if stored[servo_id] < 0 else 0)
+        return raw & 0xFF if address == ADDR_HOMING_OFFSET else raw >> 8
+
+    bus.read_byte = read_byte
+    arm = make_arm(tmp_path, bus)
+    assert arm.calibration_mismatches() == []  # shoulder_lift's is negative, so the sign works too
+
+    stored[3] += 5
+    assert len(arm.calibration_mismatches()) == 1 and "elbow_flex" in arm.calibration_mismatches()[0]

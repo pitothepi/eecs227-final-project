@@ -90,6 +90,23 @@ The headless fallback (no browser) is still there: `uv run python apps/teleop.py
 --port COM5` (B parks and exits). `--viewer` on `trace.py` / `teleop.py` needs MuJoCo, so it is
 WSL-only. (The skipped tests run the simulator.)
 
+### The real-arm evaluation (random pose to random pose)
+
+Every controller moves between the same 20 pairs of random poses, in both directions, taking
+turns; a script puts the arm at each start pose (`so101ik/pairs.py` explains the design). On
+native Windows:
+
+```powershell
+uv run python apps/eval_pairs.py --port COM7 --speed 0.3 --pairs 1 --out results/pairs_trial  # ~2 min
+uv run python apps/eval_pairs.py --port COM7 --speed 1.0                                      # ~40 min
+uv run python apps/eval_pairs.py --port COM7 --speed 0.3                                      # ~40 min
+uv run python apps/summarize_pairs.py results/pairs_real_s1 results/pairs_sim_s1              # tables
+```
+
+SPACE stops the arm at any moment; then SPACE or R redoes the leg, S skips it, F counts it as a
+failure, Q saves and stops. The same command carries on where it stopped. Add `--arm sim` (no
+port) in WSL for the same legs in the simulator.
+
 ### Order of the first real-arm session
 
 1. `check_calibration.py`: with torque off, move each joint by hand and fix `sign` / `offset`

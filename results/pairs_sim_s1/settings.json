@@ -1,0 +1,11 @@
+{
+  "arm": "sim",
+  "speed": 1.0,
+  "controllers": [
+    "naive",
+    "fitted",
+    "v31",
+    "v35",
+    "v36_sw"
+  ]
+}

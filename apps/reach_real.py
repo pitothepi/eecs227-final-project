@@ -20,6 +20,9 @@ turns torque off; the problems finished so far are still scored and saved.
 Writes ``results/reach_<arm>-arm_<controller>_home_s<speed>.csv`` (one row per problem, the same
 columns as eval_reach's).
 
+For the report's numbers use ``apps/eval_pairs.py`` instead: from home to targets in front, as here,
+nearly every controller succeeds in the sim, so this test can't tell them apart.
+
 Read next: ``so101ik/benchmark.py`` (run_episode_from_home, score_episode).
 """
 

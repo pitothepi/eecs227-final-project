@@ -3294,6 +3294,47 @@ out-of-distribution):
   behind the base.
 
 
+## Roll error fix, and the real-arm pair evaluation (2026-12-15) — no training
+
+- **The flaw.** `Kinematics.pose_error` took the roll error the short way round. The wrist covers
+  about 320 degrees, so when a target needs more than 180 degrees of wrist travel, the short way
+  leads through the joint limit and the controller pushes into the stop. The 2026-11-26 review
+  found it (REVIEW.md, section 3); it had not been fixed.
+- **The fix** is in `pose_error` itself, so DLS, the policies' observation, the training reward and
+  the scoring all use it. Held %, random start to random target, the 415 unmixed problems of
+  `heldout_voxel`, fitted servo, full speed (the "trapped" 30 are those the flaw affects):
+
+  | controller | short way: all / trapped | fixed: all / trapped |
+  |---|---|---|
+  | naive IK | not measured on this set | 29.6 / 33.3 |
+  | DLS gain 0.3 | not measured on this set | 64.1 / 76.7 |
+  | v31 | 78.1 / 0.0 | 84.6 / 80.0 |
+  | v35 | 75.4 / 0.0 | 82.2 / 90.0 |
+  | v36_sw | 91.1 / 83.3 | 91.6 / 83.3 |
+
+  On the 362 of them with both ends at least 5 cm up, DLS went from 0 of 26 trapped held before the fix.
+- **I expected the fix to suit only DLS,** since the policies were trained on the short-way error and
+  larger errors are new to them. Wrong: they gain 6-7 points (v36_sw, which had learned its way
+  round, 0.5).
+- **What it doesn't change:** no home-start problem is affected (the same runs from home give
+  identical numbers), so every home-start result in this log stands. Random-start results from
+  before today are too low, for DLS and the policies. A run resumed or started from now on trains
+  on the corrected error, so it won't reproduce an older one exactly.
+- **Still there:** pitch has a related ambiguity (three joints add up to it, over more than a full
+  turn), where the short way can also be the wrong one. That needs planning ahead, not a better
+  error; it is a limit of local IK rather than a bug.
+- **Why random to random.** From home, at full speed, on targets in front, DLS holds 100% and the
+  policies 98-99% in the sim: the planned real-arm test (20 such problems) would have been a tie
+  by design. Between random poses the gap is large everywhere.
+- **The real-arm test:** `apps/eval_pairs.py`, 20 pairs (`benchmarks/pairs_v1.npz`, seed 20261215,
+  voxel-uniform at both ends), five controllers, both directions, at speeds 0.3 and 1.0. Design in
+  `so101ik/pairs.py`. The same legs in the sim (`results/pairs_sim_*`), held of 40 at 0.3 / 1.0:
+  naive 12 / 10, DLS 25 / 25, v31 38 / 37, v35 36 / 38, v36_sw 39 / 38. So 20 pairs should separate
+  every policy from DLS (+28 to +35 points, 95% intervals clear of 0), but not the policies from
+  each other.
+- **Real-arm results:** to be filled in.
+
+
 ## Candidate ideas (not scheduled)
 
 - **Streak bonus for staying on target (user idea, 2026-12-05; scale measured, not built).**

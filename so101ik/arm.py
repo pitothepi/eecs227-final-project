@@ -54,6 +54,7 @@ BAUDRATE = 1_000_000
 ADDR_P_COEFFICIENT = 21
 ADDR_D_COEFFICIENT = 22
 ADDR_I_COEFFICIENT = 23
+ADDR_HOMING_OFFSET = 31  # two bytes, low byte first; bit 11 is the sign
 ADDR_TORQUE_ENABLE = 40
 ADDR_ACCELERATION = 41
 ADDR_GOAL_POSITION = 42
@@ -367,6 +368,7 @@ class RealArm(Arm):
                 pass a fake.
         """
         self.cal = load_calibration(calib_path)
+        self._calib_path = Path(calib_path)
         self.mapping = load_mapping(mapping_path)
         self._bus = bus if bus is not None else ScsBus(port)
 
@@ -377,6 +379,31 @@ class RealArm(Arm):
         self._start_q: np.ndarray | None = None
         self._gripper_raw = 0
         self._last_q_cmd: np.ndarray | None = None
+
+
+    def calibration_mismatches(self) -> list[str]:
+        """Compare the zero offsets stored in the servos with the calibration file's.
+
+        Calibrating writes a homing offset into each servo and the same number into the file. If
+        they differ, the file is from another calibration, and every joint angle is off.
+
+        Returns:
+            One line of text per servo that disagrees or doesn't answer; empty if all match.
+        """
+        problems = []
+
+        for name, entry in json.loads(self._calib_path.read_text()).items():
+            low = self._bus.read_byte(entry["id"], ADDR_HOMING_OFFSET)
+            high = self._bus.read_byte(entry["id"], ADDR_HOMING_OFFSET + 1)
+            if low is None or high is None:
+                problems.append(f"{name}: no answer")
+                continue
+
+            stored = decode_sign_magnitude(low + 256 * high, sign_bit=11)
+            if stored != entry["homing_offset"]:
+                problems.append(f"{name}: servo has offset {stored}, file says {entry['homing_offset']}")
+
+        return problems
 
 
     def read_q(self) -> np.ndarray:
