@@ -31,7 +31,7 @@ The author is new to RL and will read and modify this code by hand.
 ## Hard rules
 
 - Runtime modules (`kinematics`, `controllers`, `obs`, `arm`, `gamepad`, `trajectories`, `loop`,
-  `pairs`, `keys`)
+  `pairs`, `keys`, `ticks`, `operator_session`)
   must not import `mujoco`, `torch`, `gymnasium` or `stable_baselines3`, even transitively
   (`tests/test_imports.py` enforces this). They must run on native Windows ARM.
 - Joint order everywhere: shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll.

@@ -12,7 +12,7 @@ from so101ik.actuator import FITTED_ACTUATOR
 from so101ik.benchmark import EPISODE_TICKS
 from so101ik.controllers import make_controller
 from so101ik.kinematics import HOME_Q
-from so101ik.pairs import load_pairs, make_schedule, reset_to, run_leg
+from so101ik.pairs import load_pairs, make_schedule, reset_to, run_leg, unevenness
 from so101ik.sim import SimArm
 
 APPS = Path(__file__).resolve().parent.parent / "apps"
@@ -82,6 +82,15 @@ def test_committed_pairs_are_reachable_by_construction():
         for q, target in zip(pair.q, pair.targets):
             assert np.all(q >= kin.q_lo) and np.all(q <= kin.q_hi)
             np.testing.assert_allclose(kin.pose_error(q, target), 0.0, atol=1e-9)
+
+
+def test_unevenness_is_zero_only_when_every_slice_has_its_share():
+    """Five equal slices per axis: one end in each scores 0, all ends in one slice scores high."""
+    edges = np.tile(np.array([[0.2], [0.4], [0.6], [0.8]]), (1, 3))
+    spread = np.tile(np.array([[0.1], [0.3], [0.5], [0.7], [0.9]]), (1, 3))
+
+    assert unevenness(spread, edges) == 0.0
+    assert unevenness(np.full((5, 3), 0.1), edges) == 3 * (4**2 + 4 * 1**2)
 
 
 def test_reset_reaches_the_start_pose_from_anywhere():

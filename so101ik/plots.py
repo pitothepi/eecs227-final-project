@@ -69,3 +69,80 @@ def trace_figure(rows: list[dict], center: np.ndarray, title: str, show_pitch: b
     fig.tight_layout()
 
     return fig
+
+
+#: Colours of the sessions in compare_traces_figure, in order (a blue and orange that colour-blind readers can tell apart),
+#: and of the desired path, the text and the grid.
+SESSION_COLORS = ("#257de0", "#f47230")
+DESIRED_COLOR = "#8a8a85"
+TEXT_COLOR = "#3d3d3a"
+GRID_COLOR = "#e6e5e0"
+
+#: Names for the controllers in figures (others are shown as they are).
+DISPLAY_NAMES = {"naive": "naive IK", "fitted": "DLS", "v36_sw": "v36"}
+
+
+def compare_traces_figure(sessions: dict[str, dict[str, dict]], center: np.ndarray) -> Figure:
+    """One column per controller: its path over the desired one, and its error over time below.
+
+    All columns share their axes, so they can be compared by eye. The error axis is cut at a
+    round number above the 99th percentile of everyone but naive IK, whose spikes would
+    otherwise flatten the rest; a curve that leaves the axis is simply off the chart.
+
+    Args:
+        sessions: Session name -> controller name -> arrays of one run (``ticks.load_ticks``). One
+            or two sessions; the first is drawn on top.
+        center: The shape's center, shape (3,), metres (the plane the paths are drawn in).
+
+    Returns:
+        The figure.
+    """
+    names = list(dict.fromkeys(name for runs in sessions.values() for name in runs))
+    fig = Figure(figsize=(2.5 * len(names) + 0.6, 4.6), layout="constrained")
+    axes = fig.subplots(2, len(names), sharex="row", sharey="row", squeeze=False,
+                        height_ratios=[1.5, 1])
+    errors = {}
+
+    for column, name in enumerate(names):
+        ax_path, ax_err = axes[:, column]
+        ax_path.set_title(DISPLAY_NAMES.get(name, name), color=TEXT_COLOR, fontsize=11)
+
+        # The last session first, so that the first one ends up on top.
+        for i, (session, runs) in reversed(list(enumerate(sessions.items()))):
+            if name not in runs:
+                continue
+
+            run = runs[name]
+            error_mm = 1000 * np.linalg.norm(run["err"][:, :3], axis=1)
+            errors[session, name] = error_mm
+            color = SESSION_COLORS[i]
+            ax_path.plot(*_plane_coordinates(run["x"][:, :3], center), color=color, linewidth=1.4,
+                         label=session)
+            ax_err.plot(run["t"], error_mm, color=color, linewidth=1.2)
+
+            # The desired path is the same in every session.
+            if i == 0:
+                ax_path.plot(*_plane_coordinates(run["target"][:, :3], center), "--", zorder=0,
+                             color=DESIRED_COLOR, linewidth=1.2, label="desired")
+
+        ax_path.set_aspect("equal")
+        for ax in (ax_path, ax_err):
+            ax.grid(color=GRID_COLOR, linewidth=0.8)
+            ax.set_axisbelow(True)
+            ax.spines[["top", "right"]].set_visible(False)
+            ax.tick_params(labelsize=8, colors=TEXT_COLOR)
+
+    # Shared labels, a shared error range, and one legend for the whole figure.
+    others = [e for (_, name), e in errors.items() if name != "naive"] or list(errors.values())
+    axes[1, 0].set_ylim(0, 5 * np.ceil(np.percentile(np.concatenate(others), 99) / 5 + 0.2))
+    axes[0, 0].set_ylabel("up (cm)", color=TEXT_COLOR)
+    axes[1, 0].set_ylabel("tracking error (mm)", color=TEXT_COLOR)
+    for ax_path, ax_err in axes.T:
+        ax_path.set_xlabel("sideways (cm)", color=TEXT_COLOR, fontsize=9)
+        ax_err.set_xlabel("time (s)", color=TEXT_COLOR, fontsize=9)
+
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles[::-1], labels[::-1], loc="outside lower center", ncols=len(labels),
+               frameon=False, labelcolor=TEXT_COLOR)
+
+    return fig

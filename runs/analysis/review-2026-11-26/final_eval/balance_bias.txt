@@ -1,0 +1,6 @@
+held %: all 415 | plain random sets of 40: mean, spread (sd) | most even of 2000: mean +/- standard error, spread
+dls:g0.3       64.1 |  65.2,  6.8 |  64.2 +/- 0.4,  6.8
+file:v31       83.6 |  83.4,  5.5 |  84.0 +/- 0.3,  4.9
+file:v35       82.2 |  82.0,  5.7 |  82.2 +/- 0.3,  5.5
+file:v36_sw    91.6 |  91.5,  4.1 |  92.0 +/- 0.2,  4.1
+v36_sw - DLS   27.5 |  26.3,  7.8 |  27.9 +/- 0.4,  7.6

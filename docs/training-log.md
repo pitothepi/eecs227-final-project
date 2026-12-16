@@ -3326,12 +3326,24 @@ out-of-distribution):
 - **Why random to random.** From home, at full speed, on targets in front, DLS holds 100% and the
   policies 98-99% in the sim: the planned real-arm test (20 such problems) would have been a tie
   by design. Between random poses the gap is large everywhere.
-- **The real-arm test:** `apps/eval_pairs.py`, 20 pairs (`benchmarks/pairs_v1.npz`, seed 20261215,
-  voxel-uniform at both ends), five controllers, both directions, at speeds 0.3 and 1.0. Design in
-  `so101ik/pairs.py`. The same legs in the sim (`results/pairs_sim_*`), held of 40 at 0.3 / 1.0:
-  naive 12 / 10, DLS 25 / 25, v31 38 / 37, v35 36 / 38, v36_sw 39 / 38. So 20 pairs should separate
-  every policy from DLS (+28 to +35 points, 95% intervals clear of 0), but not the policies from
-  each other.
+- **All final sim numbers** are in one place from now on: [sim-results.md](sim-results.md) (both
+  held-out sets, home and random starts, speeds 1.0 and 0.3, nominal and +33 ms).
+- **The real-arm test:** `apps/eval_pairs.py`, 20 pairs (`benchmarks/pairs_v1.npz`, seed 20261215),
+  five controllers, both directions, at speeds 1.0 and 0.3. Design in `so101ik/pairs.py`. Then
+  one square per controller, `apps/eval_square.py`.
+- **How the pairs were chosen.** The first draw (plain voxel-uniform) covered the space badly: 3 of 40
+  ends under 10 cm up (8 expected) and 8 behind the base line (11 expected). Replaced, before any
+  real-arm run, by the most evenly spread of 2,000 draws, judged on gripper positions only.
+  - *Does that choice bias the scores?* No: the same rule applied 300 times to the 415 problems
+    above gives v36_sw - DLS = +27.9 +/- 0.4, against +27.5 on all of them
+    (`final_eval/balance_bias.py`). It evens out the coverage but barely reduces the noise: a set
+    of 40 still scatters by 4-7 points.
+  - *This set is harder than average for DLS.* In the sim (`results/pairs_sim_*`), held of 40 at
+    1.0 / 0.3: naive 10 / 8, DLS 19 / 16, v31 31 / 31, v35 33 / 34, v36_sw 35 / 36. DLS's 48% at
+    full speed compares with 64% on the 415 (the first draw gave 62%), so the gap here (+40) overstates
+    the typical one (+27). Not redrawn again: choosing pairs by their results *would* be a bias. So:
+    compare the real arm with the sim on the same pairs, and take the size of the gap from
+    sim-results.md.
 - **Real-arm results:** to be filled in.
 
 

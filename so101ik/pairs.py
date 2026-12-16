@@ -3,7 +3,7 @@
 The reach benchmark (``benchmark.py``) starts most episodes from one comfortable pose, which hides
 how controllers cope with awkward starts. Here every move goes between two random poses.
 
-**Pairs.** A pair is two random joint poses, A and B, drawn evenly over the space the arm can
+**Pairs.** A pair is two random joint poses, A and B, spread evenly over the space the arm can
 reach. Each gives a target (where the gripper is in that pose). Because the targets come from
 joint poses, we always know one way to get there, whether or not any controller can.
 
@@ -50,6 +50,14 @@ MIN_RESET_S = 0.5
 #: long straight swings close to the table and the base.
 DIRECT_RESET_MAX = 0.6
 
+#: How many sets of pairs make_pairs draws, to keep the one that covers the space most evenly. With
+#: 20 pairs a single draw is often lopsided by luck. Higher = more even, but slower to make.
+BALANCE_DRAWS = 2000
+
+#: make_pairs compares sets by how many ends fall in each of this many slices along x, y and z, each
+#: slice holding an equal share of the reachable space.
+BALANCE_SLICES = 5
+
 #: The two ends of a pair, for printing and file names.
 END_NAMES = "AB"
 
@@ -91,10 +99,13 @@ class Leg:
 
 
 def make_pairs(n: int, seed: int) -> list[Pair]:
-    """Draw n pairs. Every 4 cm voxel of reachable space is equally likely at both ends.
+    """Draw n pairs, spread evenly over the space the arm can reach.
 
     The poses and orientation weights come from the same distributions as the voxel benchmark's
-    (``benchmark.make_voxel_benchmark``), without its "mixed" targets, which are often impossible.
+    (``benchmark.make_voxel_benchmark``: every 4 cm voxel equally likely), without its "mixed"
+    targets, which are often impossible. Of BALANCE_DRAWS such sets, the one whose ends match the
+    reachable space best is kept. That choice looks at positions only, never at how a controller
+    does, so it favours nobody.
 
     Args:
         n: Number of pairs.
@@ -108,16 +119,45 @@ def make_pairs(n: int, seed: int) -> list[Pair]:
     from so101ik.sampling import WEIGHT_PROBS
     from so101ik.sim import SimArm
 
-    pool = benchmark_pose_pool(SimArm())
+    sim = SimArm()
+    pool = benchmark_pose_pool(sim)
     rng = np.random.default_rng(seed)
-    pairs = []
 
-    for _ in range(n):
-        q = np.array([pool.sample(rng), pool.sample(rng)])
+    # Every set at once: poses (sets, 2n ends, 5 joints) and gripper positions (sets, 2n ends, 3).
+    q = np.array([[pool.sample(rng) for _ in range(2 * n)] for _ in range(BALANCE_DRAWS)])
+    positions = np.array([[sim.kin.fk(q_end)[0] for q_end in q_set] for q_set in q])
+
+    # All the draws together stand for the reachable space: cut it into equal slices per axis.
+    cuts = np.linspace(0, 1, BALANCE_SLICES + 1)[1:-1]
+    edges = np.quantile(positions.reshape(-1, 3), cuts, axis=0)  # (slices - 1, 3)
+    best = int(np.argmin([unevenness(ends, edges) for ends in positions]))
+
+    pairs = []
+    for q_pair in q[best].reshape(n, 2, 5):
         weights = rng.choice(WEIGHT_CHOICES, size=(2, 2), p=WEIGHT_PROBS)
-        pairs.append(build_pair(q, weights))
+        pairs.append(build_pair(q_pair, weights))
 
     return pairs
+
+
+def unevenness(ends: np.ndarray, edges: np.ndarray) -> float:
+    """How far a set of positions is from having the same number in every slice of the space.
+
+    Args:
+        ends: Gripper positions, shape (N, 3), metres.
+        edges: Boundaries between the slices along x, y and z, shape (slices - 1, 3), metres.
+
+    Returns:
+        Sum over axes and slices of (count - N / slices) squared; 0 = perfectly even.
+    """
+    n_slices = len(edges) + 1
+    total = 0.0
+
+    for axis in range(3):
+        counts = np.bincount(np.searchsorted(edges[:, axis], ends[:, axis]), minlength=n_slices)
+        total += float(np.sum((counts - len(ends) / n_slices) ** 2))
+
+    return total
 
 
 def build_pair(q: np.ndarray, weights: np.ndarray) -> Pair:

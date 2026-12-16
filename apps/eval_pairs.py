@@ -20,7 +20,7 @@ Every controller does every leg of every pair, taking turns (see ``so101ik/pairs
 Touching or sliding on the table is allowed and is scored like anything else.
 
 Every finished leg is saved at once, in ``results/pairs_<arm>_s<speed>/``: a row in ``legs.csv``
-and every tick in ``ticks/``. Run the same command again to carry on where it stopped.
+and the whole motion, tick by tick, in ``ticks/`` (see ``so101ik/ticks.py``). Run the same command again to carry on where it stopped.
 
 The gripper pose comes from the arm's own joint encoders, not an outside measurement.
 
@@ -34,29 +34,18 @@ from pathlib import Path
 
 import so101ik  # noqa: F401  (first: sets one BLAS thread before numpy loads)
 
-import numpy as np
-
-from so101ik.arm import RealArm
-from so101ik.controllers import DLS_PRESETS, Controller, make_controller
+from so101ik.controllers import DLS_PRESETS, Controller
 from so101ik.keys import KeyReader
-from so101ik.kinematics import Kinematics
+from so101ik.operator_session import (CONTROLLERS, PausePressed, ask_what_next, load_controllers,
+                                      pause_check, start_arm)
 from so101ik.pairs import Leg, leg_info, load_pairs, make_schedule, run_leg
-
-#: Who takes part by default: textbook IK, damped least squares with the gain that suits the real
-#: servos, and the three final policies (a name that isn't a DLS preset is policies/<name>.npz).
-CONTROLLERS = ["naive", "fitted", "v31", "v35", "v36_sw"]
+from so101ik.ticks import save_ticks
 
 #: Pairs by default. Each is 10 legs with five controllers, about 2 minutes.
 N_PAIRS = 20
 
 #: Rough length of a leg with its reset, seconds (for the time estimate only).
 LEG_S = 12
-
-POLICY_DIR = Path("policies")
-
-
-class PausePressed(Exception):
-    """The operator pressed space: abandon the current leg and ask what to do."""
 
 
 def parse_args() -> argparse.Namespace:
@@ -83,20 +72,6 @@ def parse_args() -> argparse.Namespace:
         args.out = Path("results") / f"pairs_{args.arm}_s{args.speed:g}"
 
     return args
-
-
-def load_controllers(names: list[str]) -> dict[str, Controller]:
-    """Build every controller before the arm moves, so a missing file shows up at once."""
-    kin = Kinematics()
-    controllers = {}
-
-    for name in names:
-        if name in DLS_PRESETS:
-            controllers[name] = make_controller(name, kin)
-        else:
-            controllers[name] = make_controller("policy", kin, POLICY_DIR / f"{name}.npz")
-
-    return controllers
 
 
 def open_results(args: argparse.Namespace) -> set[int]:
@@ -148,9 +123,7 @@ def save_leg(out: Path, row: dict, ticks: list[dict]) -> None:
         writer.writerow(row)
 
     if ticks:
-        arrays = {key: np.array([t[key] for t in ticks], dtype=np.float32)
-                  for key in ("t", "q", "q_cmd", "x", "err")}
-        np.savez_compressed(out / "ticks" / f"leg_{row['leg']:03d}_{row['controller']}.npz", **arrays)
+        save_ticks(ticks, out / "ticks" / f"leg_{row['leg']:03d}_{row['controller']}.npz")
 
 
 #: Columns of legs.csv: pairs.leg_info's, then the scores (see benchmark.py's docstring).
@@ -162,44 +135,6 @@ COLUMNS = [
 ]
 
 
-def make_arm(args: argparse.Namespace, n_legs: int):
-    """The sim arm with servos like the real ones, or the real arm enabled where it rests."""
-    if args.arm == "sim":
-        from so101ik.actuator import FITTED_ACTUATOR
-        from so101ik.sim import SimArm  # here, so the real-arm path never needs MuJoCo
-
-        return SimArm(viewer=args.viewer, actuator=FITTED_ACTUATOR)
-
-    arm = RealArm(args.port)
-    try:
-        for problem in arm.calibration_mismatches():
-            print(f"WARNING, the calibration file doesn't match the servos: {problem}")
-
-        input(f"{n_legs} legs at speed {args.speed:g}, about {n_legs * LEG_S / 60:.0f} min. The arm "
-              f"will swing all the way round. SPACE stops it. Press Enter to start (Ctrl-C to cancel). ")
-        arm.enable()
-    except BaseException:
-        arm.close()  # torque off again if enabling failed half-way, or on Ctrl-C
-        raise
-
-    return arm
-
-
-def ask_what_next(arm, keys: KeyReader) -> str:
-    """Hold the arm still and ask what to do with the abandoned leg.
-
-    Returns:
-        "r" (do it again), "s" (skip), "f" (count as a failure) or "q" (save and stop).
-    """
-    # Command the measured pose, so an arm that was pushing against something relaxes.
-    arm.write_q_cmd(arm.read_q())
-    print("  PAUSED.  SPACE/R: do this leg again   S: skip it   F: count it as a failure   Q: stop",
-          flush=True)
-    key = keys.wait(" rsfq")
-
-    return "r" if key == " " else key
-
-
 def finish_leg(arm, controller: Controller, pair, leg: Leg, speed: float,
                keys: KeyReader) -> tuple[dict, list[dict]] | None:
     """Run a leg, repeating it as often as the operator asks.
@@ -207,10 +142,7 @@ def finish_leg(arm, controller: Controller, pair, leg: Leg, speed: float,
     Returns:
         ``(row, ticks)`` to save, or None to stop the session.
     """
-
-    def check() -> None:
-        if keys.poll() == " ":
-            raise PausePressed
+    check = pause_check(keys)
 
     while True:
         try:
@@ -255,7 +187,9 @@ def main() -> None:
     if not todo:
         return
 
-    arm = make_arm(args, len(todo))
+    plan = (f"{len(todo)} legs at speed {args.speed:g}, about {len(todo) * LEG_S / 60:.0f} min. "
+            f"The arm will swing all the way round.")
+    arm = start_arm(args.arm, args.port, plan, args.viewer)
     try:
         with KeyReader() as keys:
             for leg in todo:
