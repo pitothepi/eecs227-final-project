@@ -3356,9 +3356,43 @@ out-of-distribution):
 - **Time and effort:** `apps/summarize_pairs.py` also compares time to reach and settle, joint travel
   and control effort, on the moves both a controller and DLS held. Effort is the squared motor current
   (real) or torque (sim), summed over joints and time (`ticks.effort`). Units differ, so compare
-  controllers within one arm, never real with sim. The servos' current reading is untested until the
-  first real run.
-- **Real-arm results:** to be filled in.
+  controllers within one arm, never real with sim. The servos' current readings have odd one-tick
+  spikes (3-11% of a leg's effort in the trial), so a 3-tick median removes them first.
+- **Real-arm results, speed 1.0** (2026-12-16, `results/pairs_real_s1`; all 200 legs scored, none
+  skipped or marked failed). Held of 40; "agree" = same outcome as the sim on the same leg:
+
+  | controller | reached | held | vs DLS, points [95%] | sim held | agree | settle, s (DLS) | effort, A^2 s (DLS) |
+  |---|---|---|---|---|---|---|---|
+  | naive IK | 23 | 14 (35%) | -8 [-22, +8] | 12 | 36 | 2.77 (3.10) | 0.063 (0.020) |
+  | DLS gain 0.3 | 20 | 17 (42%) | - | 20 | 37 | - | - |
+  | v31 | 29 | 20 (50%) | +8 [-15, +32] | 30 | 30 | 1.53 (3.12) | 0.052 (0.021) |
+  | v35 | 28 | 21 (52%) | +10 [-8, +30] | 27 | 32 | 1.57 (3.13) | 0.096 (0.022) |
+  | v36_sw | 39 | 34 (85%) | +42 [+20, +65] | 36 | 38 | 1.60 (3.13) | 0.041 (0.022) |
+
+  Settle and effort are medians over the moves both the controller and DLS held (10-15 moves).
+  - **v36_sw wins clearly, and carries over from the sim.** It also beats v31 by 35 [+18, +52] and
+    v35 by 32 [+15, +50] points. It settles in half DLS's time.
+  - **v31 and v35 don't carry over as well.** They reach as many targets as in the sim, but 9 and 7
+    of those they then don't hold: the hand keeps swinging (often 10-40 mm). In the sim v31 held
+    every target it reached.
+  - **Effort is the price, and the sim understates it.** v36_sw takes 1.9 times DLS's effort on the
+    real arm, against 1.15 times in the sim (v35: 4.4 times).
+  - Behind the base DLS and naive IK held 0 of 8, v36_sw 7 of 8.
+  - *Limits:* 20 pairs, one arm; the gripper pose comes from the arm's own encoders; these pairs
+    overstate the gap to DLS somewhat (see above: +40 here in the sim, +32.5 on the large set).
+- **29 legs were redone because of the power supply, never because of their score** (the originals are
+  in `results/pairs_real_s1_dropped`). Legs 0-12 ran at 9 V (USB-C charger). In legs 19 and 134 the
+  supply fell from 12 to 5 V and the arm went dead; legs 135-148 followed the second cut without
+  telemetry, perhaps with the servos' gains reset. The second cut was on the bundled supply, with naive IK
+  jamming the shoulder at 2.7 A. Leaving out the two power cuts, one of 27 outcomes changed when
+  redone (naive, leg 8, miss to held).
+- **Naive IK and the pitch weight.** Pair 0, B to A: naive holds it with pitch weight 0, and fails with
+  0.1, 0.3 or 1 alike (sim, both speeds; on the real arm it failed every time with weight 1). Its exact inverse
+  cancels any nonzero weight, and near a singular pose it asks for -409 degrees of elbow, which is 12
+  degrees from its limit; the elbow stops and the other joints carry the hand away. DLS's damping
+  keeps those steps small, and it gets there (at speed 1.0 it then shakes a little too much to count as
+  held). A good example of what damping is for.
+- **Still to do:** the square on the real arm; speed 0.3 if there is time.
 
 
 ## Candidate ideas (not scheduled)
@@ -3467,6 +3501,11 @@ out-of-distribution):
 ---
 
 ## Infrastructure notes
+
+- **A "telemetry" warning on the real arm means: check the power (2026-12-16).** The first real pair
+  session lost telemetry twice. The logged voltage showed the cause: the supply had collapsed to 5 V,
+  once on a USB-C charger and once on the bundled supply. Position reads then repeat the last value, so
+  a dead arm looks like a controller that missed. Stop, power-cycle, and redo the legs from there on.
 
 - **`policies/<name>.npz` is now the average of the run's last 10 checkpoints (2026-12-05).**
   Checked on v31 first (`runs/analysis/review-2026-11-26/avg_check/`): its avg10 at 640M vs

@@ -70,6 +70,8 @@ def effort(run: dict[str, np.ndarray]) -> tuple[float, str]:
     The squares, added over the joints and integrated over the run, are the usual "control effort"
     cost, and proportional to how much the motors heat up. It includes holding the arm up. The real
     and the sim numbers have different units: compare controllers within one arm, not across arms.
+    The servos' current readings have odd one-tick spikes, which squaring would blow up, so those are
+    filtered out first.
 
     Args:
         run: The arrays of one run (load_ticks).
@@ -81,8 +83,29 @@ def effort(run: dict[str, np.ndarray]) -> tuple[float, str]:
     if key not in run:
         return float("nan"), unit
 
-    per_tick = np.sum(run[key].astype(float) ** 2, axis=1)  # (T,)
-    if np.mean(np.isnan(per_tick)) > 0.1:
+    values = run[key].astype(float)  # (T, 5)
+    if np.mean(np.isnan(values).any(axis=1)) > 0.1:
         return float("nan"), unit
 
+    if key == "current":
+        values = without_spikes(values)
+    per_tick = np.sum(values**2, axis=1)  # (T,)
+
     return float(np.nanmean(per_tick) * len(per_tick) / CONTROL_HZ), unit
+
+
+def without_spikes(values: np.ndarray) -> np.ndarray:
+    """Replace each reading by the median of itself and its two neighbours in time.
+
+    That removes a spike of one tick and hardly changes anything slower.
+
+    Args:
+        values: Readings, shape (T, 5), any unit.
+
+    Returns:
+        Filtered readings, same shape and unit.
+    """
+    before = np.vstack([values[:1], values[:-1]])
+    after = np.vstack([values[1:], values[-1:]])
+
+    return np.median(np.stack([before, values, after]), axis=0)

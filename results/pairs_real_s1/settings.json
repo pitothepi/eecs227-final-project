@@ -1,0 +1,12 @@
+{
+  "arm": "real",
+  "speed": 1.0,
+  "controllers": [
+    "naive",
+    "fitted",
+    "v31",
+    "v35",
+    "v36_sw"
+  ],
+  "pairs_crc": 259397691
+}

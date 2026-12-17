@@ -75,3 +75,13 @@ def test_effort_adds_squares_over_joints_and_time():
     assert np.isclose(effort({"current": current})[0], 60.0)
     current[:50] = np.nan
     assert np.isnan(effort({"current": current})[0])
+
+
+def test_effort_ignores_one_tick_current_spikes():
+    """A single odd current reading doesn't count; the same current held for a while does."""
+    current = np.zeros((90, 5))
+    current[40, 2] = 3.0
+    assert effort({"current": current})[0] == 0.0
+
+    current[40:70, 2] = 3.0
+    assert np.isclose(effort({"current": current})[0], 9.0)

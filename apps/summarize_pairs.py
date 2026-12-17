@@ -121,7 +121,8 @@ def shared_median(legs: list[dict], baseline: list[dict], key: str) -> str:
     if not both or not np.isfinite(own).any() or not np.isfinite(other).any():
         return "-"
 
-    return f"{np.nanmedian(own):.2f} ({np.nanmedian(other):.2f})"
+    # Three significant digits: real effort is around 0.03 A^2 s, the sim's around 5 N^2 m^2 s.
+    return f"{np.nanmedian(own):.3g} ({np.nanmedian(other):.3g})"
 
 
 def add_effort(folder: Path, rows: list[dict]) -> str:
